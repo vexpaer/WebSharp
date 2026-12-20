@@ -1,0 +1,8 @@
+target/
+node_modules/
+dist/
+release/
+*.log
+*.pem
+*.key
+.env*
