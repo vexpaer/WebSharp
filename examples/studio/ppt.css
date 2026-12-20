@@ -210,3 +210,31 @@
     width: 200px;
   }
 }
+.ppt .pptSave {
+  color: var(--mute);
+  font-size: 12px;
+  gap: 5px;
+  padding-inline: 6px;
+}
+.pptSave svg {
+  width: 15px;
+  height: 15px;
+}
+.pptSave[data-status="已保存"] svg {
+  color: #16844a;
+}
+.pptSave[data-status="保存失败"] {
+  color: #c53124;
+}
+@media (max-width: 540px) {
+  .ppt .top .pptSave {
+    padding: 2px;
+    font-size: 11px;
+  }
+  .ppt .pptSave svg {
+    display: none;
+  }
+  .ppt .rightBar button {
+    padding-inline: 5px;
+  }
+}

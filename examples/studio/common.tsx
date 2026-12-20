@@ -405,6 +405,11 @@ export function useProject<T>(key: string, initial: () => T) {
   return {
     data,
     change,
+    replace: (value: T) => {
+      prev.current = [];
+      next.current = [];
+      apply(value);
+    },
     ready,
     status,
     undo,
@@ -433,11 +438,15 @@ export async function saveNative(rt: Session, blob: Blob, name: string) {
 }
 export function Files({
   open,
+  pick,
+  pickNative,
   accept,
   reset,
   extra,
 }: {
   open: (file: File) => Promise<void>;
+  pick?: () => Promise<void>;
+  pickNative?: () => Promise<void>;
   accept: string;
   reset: () => void;
   extra?: ReactNode;
@@ -457,6 +466,7 @@ export function Files({
       <button
         onClick={() =>
           run(async () => {
+            if (pick) return pick();
             const [file] = await choose(accept);
             if (file) await open(file);
           })
@@ -466,7 +476,11 @@ export function Files({
         打开文件…
       </button>
       {rt && (
-        <button onClick={() => run(async () => open(await nativeFile(rt)))}>
+        <button
+          onClick={() =>
+            run(pickNative ?? (async () => open(await nativeFile(rt))))
+          }
+        >
           通过 Positron 打开…
         </button>
       )}

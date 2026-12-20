@@ -16,6 +16,11 @@ async function open(name) {
     errors.push(e.message);
   });
   p.on("dialog", (d) => d.accept());
+  if (name === "ppt")
+    await p.addInitScript(() => {
+      window.showOpenFilePicker = undefined;
+      window.showSaveFilePicker = undefined;
+    });
   await p.goto(
     pathToFileURL(
       resolve(process.env.STUDIO_DIR || "dist/examples", name + ".html"),
@@ -85,6 +90,11 @@ async function ppt() {
   await click(p, "复制对象");
   await click(p, "删除对象");
   await p.locator(".notes").fill("speaker note");
+  const [save] = await Promise.all([
+    p.waitForEvent("download"),
+    p.keyboard.press("Control+s"),
+  ]);
+  assert.match(save.suggestedFilename(), /\.pptx$/i);
   await click(p, "导出");
   const path = await download(p, "PPTX", "slides.pptx");
   const z = await JSZip.loadAsync(readFileSync(path));

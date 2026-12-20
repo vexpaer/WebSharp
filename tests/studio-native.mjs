@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { readdirSync, statSync, copyFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import JSZip from "jszip";
+import { readFileSync } from "node:fs";
 const rt = await runtime(),
   browser = await chromium.launch({ channel: "chromium" });
 const click = (p, name) =>
@@ -39,8 +41,16 @@ async function app(name) {
   await p.exposeFunction("testCall", async (q) => {
     if (!/^(session|process|job|fs|environment)\./.test(q.op))
       throw Error("bad op");
-    if (q.op === "fs.select")
-      return { ok: true, result: { path: rt.root }, id: q.id };
+    if (q.op === "fs.select") {
+      const path =
+        q.params.kind === "file"
+          ? join(
+              rt.root,
+              readdirSync(rt.root).find((f) => f.endsWith(".pptx")),
+            )
+          : rt.root;
+      return { ok: true, result: { path }, id: q.id };
+    }
     if (q.op === "process.shell")
       assert.equal(q.params.command, "Write-Output PositronTest");
     if (q.op === "process.spawn")
@@ -96,32 +106,56 @@ try {
       ).size > 5000,
     );
     console.log("PASS", ext, "native save via SDK");
+    if (name === "ppt") {
+      const original = join(
+        rt.root,
+        readdirSync(rt.root).find((f) => f.endsWith(".pptx")),
+      );
+      page.on("dialog", (d) => d.accept());
+      await click(page, "文件");
+      await click(page, "通过 Positron 打开…");
+      const saved = page.locator(".pptSave span").filter({ hasText: "已保存" });
+      await saved.waitFor();
+      await page.locator(".notes").fill("local-save-check");
+      await page.keyboard.press("Control+s");
+      await saved.waitFor();
+      const zip = await JSZip.loadAsync(readFileSync(original));
+      assert.match(
+        await zip.file("ppt/notesSlides/notesSlide1.xml").async("string"),
+        /local-save-check/,
+      );
+      console.log(
+        "PASS original PPTX updated in place via native file channel",
+      );
+    }
     await page.close();
   }
-  const page = await app("video");
-  await click(page, "导出");
-  await click(page, "用本机 FFmpeg 逐帧导出 MP4…");
-  const toast = await page.locator(".toast").innerText({ timeout: 150000 });
-  assert.match(toast, /已保存/);
-  const out = join(
-    rt.root,
-    readdirSync(rt.root).find((f) => f.endsWith(".mp4")),
-  );
-  mkdirSync("dist/qa", { recursive: true });
-  copyFileSync(out, "dist/qa/film-native.mp4");
-  const media = JSON.parse(
-    execFileSync(
-      "ffprobe",
-      ["-v", "error", "-show_streams", "-of", "json", out],
-      { encoding: "utf8" },
-    ),
-  );
-  assert.equal(media.streams[0].nb_frames, "360");
-  assert.equal(media.streams[1].codec_name, "aac");
-  assert.ok(!readdirSync(rt.root).some((f) => f.startsWith("Positron-")));
-  console.log(
-    "PASS native 12 s H264/AAC export, 360 frames, no render folder left",
-  );
+  if (process.env.APP !== "ppt") {
+    const page = await app("video");
+    await click(page, "导出");
+    await click(page, "用本机 FFmpeg 逐帧导出 MP4…");
+    const toast = await page.locator(".toast").innerText({ timeout: 150000 });
+    assert.match(toast, /已保存/);
+    const out = join(
+      rt.root,
+      readdirSync(rt.root).find((f) => f.endsWith(".mp4")),
+    );
+    mkdirSync("dist/qa", { recursive: true });
+    copyFileSync(out, "dist/qa/film-native.mp4");
+    const media = JSON.parse(
+      execFileSync(
+        "ffprobe",
+        ["-v", "error", "-show_streams", "-of", "json", out],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(media.streams[0].nb_frames, "360");
+    assert.equal(media.streams[1].codec_name, "aac");
+    assert.ok(!readdirSync(rt.root).some((f) => f.startsWith("Positron-")));
+    console.log(
+      "PASS native 12 s H264/AAC export, 360 frames, no render folder left",
+    );
+  }
 } finally {
   await browser.close();
   await rt.close();

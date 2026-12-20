@@ -21,6 +21,9 @@ import {
   ChevronRight,
   ChevronLeft,
   StickyNote,
+  Save,
+  Check,
+  AlertCircle,
 } from "lucide-react";
 import {
   mount,
@@ -46,6 +49,7 @@ import {
   type Slide,
 } from "./deck";
 import "./ppt.css";
+import { useDeckSave, pptName, type Target } from "./saveDeck";
 function block(it: Item): React.CSSProperties {
   return {
     width: it.w,
@@ -111,6 +115,21 @@ function Slides() {
   const h = useProject("studio.ppt.1", starter),
     { run } = useApp(),
     d = h.data;
+  const disk = useDeckSave(d);
+  async function openDeck(f: File, target?: Target) {
+    const deck = await importDeck(f);
+    if (
+      confirm(
+        target
+          ? "打开此演示并替换当前内容？Ctrl+S 会直接写回原件，未支持的动画、图表和版式可能丢失。保留原件请用 Ctrl+Shift+S 另存为。"
+          : "导入常用文本、形状和图片，替换当前演示？",
+      ) &&
+      disk.bind(deck, target)
+    ) {
+      h.replace(deck);
+      go(0);
+    }
+  }
   const [idx, navigate] = useState(0),
     [selected, select] = useState(""),
     [text, edit] = useState(""),
@@ -180,8 +199,8 @@ function Slides() {
     go(n);
   }
   function reset() {
-    if (confirm("替换当前演示文稿？")) {
-      h.change({ title: "未命名演示", slides: [slide()] });
+    if (confirm("替换当前演示文稿？") && disk.bind()) {
+      h.replace({ title: "未命名演示", slides: [slide()] });
       go(0);
     }
   }
@@ -226,6 +245,15 @@ function Slides() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === "s"
+      ) {
+        e.preventDefault();
+        if (h.ready && !e.repeat) void disk.save(e.shiftKey);
+        return;
+      }
       if (editing(e)) return;
       if (e.key === "Escape") {
         if (present) stop();
@@ -254,8 +282,8 @@ function Slides() {
         });
       }
     }
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
   });
   if (!h.ready) return null;
   if (present)
@@ -286,25 +314,49 @@ function Slides() {
             <Files
               accept=".pptx"
               reset={reset}
-              open={async (f) => {
-                const deck = await importDeck(f);
-                if (confirm("导入常用文本、形状和图片，替换当前演示？")) {
-                  h.change(deck);
-                  go(0);
-                }
-              }}
+              open={openDeck}
+              pick={disk.pick ? () => disk.pick!(openDeck) : undefined}
+              pickNative={
+                disk.pickNative ? () => disk.pickNative!(openDeck) : undefined
+              }
               extra={
-                <button
-                  onClick={() => {
-                    h.change(starter());
-                    go(0);
-                  }}
-                >
-                  载入示例
-                </button>
+                <>
+                  <button onClick={() => void disk.save()}>
+                    保存 <small>Ctrl+S</small>
+                  </button>
+                  <button onClick={() => void disk.save(true)}>
+                    另存为… <small>Ctrl+Shift+S</small>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!confirm("用示例替换当前演示文稿？") || !disk.bind())
+                        return;
+                      h.replace(starter());
+                      go(0);
+                    }}
+                  >
+                    载入示例
+                  </button>
+                </>
               }
             />
             <History history={h} />
+            <button
+              className="pptSave"
+              title={`保存到本地 · Ctrl+S · ${disk.filename ?? pptName(d.title)}`}
+              onClick={() => void disk.save()}
+              data-status={disk.status}
+              aria-label="保存演示文稿"
+            >
+              {disk.status === "已保存" ? (
+                <Check />
+              ) : disk.status === "保存失败" ? (
+                <AlertCircle />
+              ) : (
+                <Save />
+              )}
+              <span role="status">{disk.status}</span>
+            </button>
           </>
         }
       >
@@ -317,7 +369,7 @@ function Slides() {
           <Play />
           放映
         </button>
-        <Export items={{ [d.title + ".pptx"]: () => exportDeck(d) }} />
+        <Export items={{ [pptName(d.title)]: () => exportDeck(d) }} />
       </Header>
       <div className="toolbar">
         <button onClick={() => insert(slide(page.bg))}>
@@ -689,7 +741,11 @@ function Slides() {
       </div>
       <footer className="foot">
         第 {index + 1} 页，共 {d.slides.length} 页<span className="fill" />
-        {h.status}
+        {h.status === "已存于此设备"
+          ? "草稿已自动保存"
+          : h.status === "保存中…"
+            ? "正在保存草稿…"
+            : h.status}
         <button onClick={() => note(!notes)}>
           <StickyNote />
           备注

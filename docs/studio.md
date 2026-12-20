@@ -7,7 +7,7 @@
 | agent.html | 配置模型、流式对话、Markdown、附加文本文件、切换和导出会话 | 选择工作区、读取文件、列目录、新建文件、执行 PowerShell |
 | video.html | 导入素材、排序、分割、入点和出点、速度、调色、字幕、配乐、项目存取、逐帧 MP4 与实时录制 | 从本机导入素材，使用 FFmpeg 逐帧输出 H.264 / AAC |
 | word.html | 富文本、标题大纲、字体字号、查找替换、图片、表格、链接、DOCX、HTML、TXT、打印 PDF | 从本机读取文稿，导出到用户选择的目录 |
-| ppt.html | 多页、布局、形状、图片、文字、缩略图排序、图层、演讲者备注、放映、PPTX | 从本机读取演示，导出到用户选择的目录 |
+| ppt.html | Ctrl+S 保存本地 PPTX、Ctrl+Shift+S 另存为、多页、布局、形状、图片、文字、缩略图排序、图层、演讲者备注、放映、PPTX | 从本机读取演示，导出到用户选择的目录 |
 
 ## 保存和恢复
 
@@ -34,3 +34,5 @@
 ## 开发验证
 
 安装锁定依赖后执行 `pnpm build:web` 构建网页和单文件 ZIP。运行 `pnpm exec playwright install chromium --no-shell` 后用 `pnpm test:studio` 验证交互。Windows 上另执行 `pnpm build`、安装 FFmpeg 及 FFprobe 后运行 `pnpm test:studio:native`。后者使用隔离控制适配器与临时输出目录连接真实 Native Host 和 Supervisor。测试不会向外部模型发送内容。
+
+演示文稿左上角显示 PPTX 文件保存状态，底部显示浏览器草稿状态。在 Edge 中从「文件 → 打开文件」或完全访问模式下「通过 Positron 打开」的 PPTX，Ctrl+S 直接写回原件。浏览器可能提示授予写入权限。新建文稿首次保存时选择位置，Ctrl+Shift+S 另存为。刷新后从草稿恢复需重新选择位置。不支持文件选择 API 的浏览器会下载 PPTX 副本。导入含动画、图表等复杂内容的文件时建议另存副本。
