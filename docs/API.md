@@ -1,5 +1,7 @@
 # 0.1.0 接口与限制
 
+需要持续传输原生进程标准输入时，使用 `const writer = (await job.openStdin(signal)).getWriter()`。依次等待 `writer.write(bytes)`、`writer.close()` 和 `job.closeStdin()`。前者关闭当前数据通道，最后一步才向子进程发送 EOF。该通道应由一个写入者独占。
+
 完整类型见 [types.ts](../packages/web-sdk/types.ts)。以下为当前实现边界。
 
 - connect 只在顶层 HTTPS 页工作。NOT_CONNECTED 表示先打开工具栏连接，AUTH_REQUIRED 表示需要授权，SESSION_EXPIRED 后显式重新连接。断线不重放写入。COMMIT_UNKNOWN 后先核对任务或目标文件。发现与握手默认 5 秒，一般调用 10 秒。

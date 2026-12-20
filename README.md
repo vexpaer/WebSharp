@@ -19,7 +19,11 @@ Windows x64 开发预览版 0.1.0。Chrome MV3 扩展为经过授权的 HTTPS �
 5. 打开示例页，点击工具栏 Positron → Connect，核对完整来源并选择授权。回到原网页再点 Connect。只在明确需要刷新后保留授权时选 Remember。可从 Dashboard → Applications 撤权，Processes 中查看或停止任务。
 6. 卸载时先关闭网页会话并处理任务，再运行 `& "$env:LOCALAPPDATA\Positron\Uninstall.ps1"` 并在 Chrome 移除扩展。卸载会清除授权、历史和平台日志。未知状态的外部进程需自行核查。没有运行过的安装器和卸载器需先在隔离环境验证。
 
-## 示例
+## 官方应用示例
+
+[Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成四个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。网页可本地编辑，原生连接需要受信 HTTPS 来源。Windows 包的 examples 目录也包含这些页面。
+
+## 基础 SDK 示例
 
 - `terminal-workspace.html` 选择目录、分页浏览、编辑不超过 1 MiB 的 UTF-8 文件，使用 xterm.js 连接 ConPTY。
 - `data-lab.html` 将后端路径设为安装目录 bin 下的 positron-backend.exe 完整路径。读取 64 KiB 分页预览，对简单数字 CSV 的行数、总和和均值做原生聚合。未支持引号、转义或嵌套换行。

@@ -9,6 +9,8 @@ New-Item -ItemType Directory -Path "$out\bin" -Force | Out-Null
 foreach ($exe in 'positron','supervisor','positron-host','positron-backend') {Copy-Item -LiteralPath "target\release\$exe.exe" -Destination "$out\bin" -Force}
 Copy-Item -LiteralPath installer\Install.ps1,installer\Start.ps1,installer\Uninstall.ps1,README.md -Destination $out -Force
 Copy-Item -LiteralPath dist\extension,dist\examples -Destination $out -Recurse -Force
+New-Item -ItemType Directory -Path "$out\docs" -Force | Out-Null
+Copy-Item -LiteralPath docs\studio.md,docs\API.md -Destination "$out\docs" -Force
 New-Item -ItemType Directory -Path "$out\sdk" -Force | Out-Null
 Copy-Item -LiteralPath packages\web-sdk\dist,packages\web-sdk\package.json -Destination "$out\sdk" -Recurse -Force
 Compress-Archive -LiteralPath $out -DestinationPath "$out.zip" -Force

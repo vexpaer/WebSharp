@@ -27,4 +27,5 @@ jobs:
       - run: pnpm test
       - run: pnpm exec playwright install chromium --no-shell
       - run: pnpm test:e2e
+      - run: pnpm test:studio
       - run: pnpm package:windows

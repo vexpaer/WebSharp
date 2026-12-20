@@ -1,0 +1,184 @@
+.agent {
+  background: #fff;
+  --accent: #222328;
+}
+.agent .top {
+  border: 0;
+}
+.agentDesk {
+  display: flex;
+  min-height: 0;
+}
+.agent .pane {
+  width: 260px;
+  background: #f8f8fa;
+}
+.agent .pane button.fill {
+  justify-content: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agentMain {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 20px;
+}
+.agentMain.empty {
+  justify-content: center;
+  padding-bottom: 12vh;
+}
+.composerArea,
+.conversation {
+  width: min(720px, 92%);
+  margin-inline: auto;
+}
+.welcome {
+  text-align: center;
+  margin: 0 auto 32px;
+}
+.welcome svg {
+  height: 57px;
+  width: 57px;
+  fill: none;
+  stroke: #292a2c;
+  stroke-width: 1.05;
+}
+.welcome h1 {
+  margin: 18px 0 0;
+  font-size: clamp(26px, 4vw, 35px);
+  font-weight: 550;
+  letter-spacing: -1px;
+}
+.composer {
+  padding: 12px 13px;
+  border-radius: 23px;
+  background: #fff;
+  border: 1px solid #dedfe2;
+  box-shadow:
+    0 5px 24px #1a24330c,
+    0 1px 4px #1a243308;
+}
+.composer:focus-within {
+  border-color: #aaadb4;
+}
+.composer textarea {
+  width: 100%;
+  min-height: 68px;
+  max-height: 32vh;
+  field-sizing: content;
+  font-size: 16px;
+  border: 0;
+  resize: none;
+  outline: none;
+  padding: 6px 9px;
+}
+.composer .line {
+  gap: 2px;
+}
+.composer button {
+  color: #61656b;
+  max-width: 35%;
+  overflow: hidden;
+}
+.composer .send {
+  background: #212225;
+  color: white;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.send svg {
+  stroke-width: 2.4;
+  width: 19px;
+  height: 19px;
+}
+.prompts {
+  justify-content: center;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.prompts button {
+  color: #60646b;
+  font-size: 12px;
+}
+.conversation {
+  padding-top: 25px;
+  padding-bottom: 18px;
+}
+.conversation article {
+  margin: 0 0 14px;
+  line-height: 1.8;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.conversation .user {
+  margin-left: auto;
+  width: fit-content;
+  max-width: 87%;
+  white-space: pre-wrap;
+  background: #f4f5f7;
+  padding: 12px 18px;
+  border-radius: 18px;
+}
+.messageActions {
+  display: flex;
+  color: var(--mute);
+  margin-top: 5px;
+}
+.user .messageActions {
+  display: none;
+}
+.user:hover .messageActions {
+  display: flex;
+}
+.conversation pre,
+.request,
+.conversation details {
+  background: #f5f6f8;
+  border-radius: 14px;
+  padding: 14px;
+  overflow: auto;
+  max-height: 36vh;
+}
+.conversation p {
+  margin-bottom: 12px;
+}
+.conversation code {
+  background: #f4f5f7;
+  padding: 3px;
+  border-radius: 5px;
+}
+.generating {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.request .line {
+  justify-content: end;
+}
+.request p {
+  color: var(--mute);
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .agent .pane {
+    position: absolute;
+    z-index: 5;
+    height: 85%;
+    box-shadow: var(--shadow);
+  }
+  .agent .top .line {
+    gap: 0;
+  }
+  .composer .line button {
+    font-size: 11px;
+    padding: 6px;
+  }
+  .prompts {
+    gap: 1px;
+  }
+  .agentMain.empty {
+    padding-bottom: 5vh;
+  }
+}

@@ -154,10 +154,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           if (!finished) await sleep(100);
         }
       },
+      async openStdin(signal) {
+        return writable(
+          await rpc("job.input.open", { id }, { signal }),
+          signal,
+        );
+      },
       async write(bytes) {
-        const w = (
-          await writable(await rpc("job.input.open", { id }))
-        ).getWriter();
+        const w = (await this.openStdin()).getWriter();
         await w.write(
           typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes,
         );

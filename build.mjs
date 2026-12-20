@@ -1,6 +1,7 @@
 import { build } from "vite";
 import sharp from "sharp";
-import { copyFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import JSZip from "jszip";
 import { resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 execFileSync(process.execPath, [
@@ -72,3 +73,30 @@ await bundle(
 );
 for (const name of ["terminal-workspace", "data-lab", "compute-agent"])
   writeFileSync("dist/examples/" + name + ".html", html(name, "examples"));
+const studio = new JSZip();
+mkdirSync("release/Positron-Studio", { recursive: true });
+for (const name of ["agent", "word", "ppt", "video"]) {
+  await bundle(
+    "examples/studio/" + name + ".tsx",
+    "dist/examples",
+    name,
+    "PositronStudio",
+  );
+  const page = html(name, name).replace('lang="en"', 'lang="zh-CN"');
+  writeFileSync("dist/examples/" + name + ".html", page);
+  const css = readFileSync("dist/examples/" + name + ".css", "utf8");
+  const js = readFileSync("dist/examples/" + name + ".js", "utf8").replace(
+    /<\/script/gi,
+    "<\\/script",
+  );
+  const single = page
+    .replace(/<link [^>]*>/, () => "<style>" + css + "</style>")
+    .replace(/<script [^>]*><\/script>/, () => "<script>" + js + "</script>");
+  writeFileSync("release/Positron-Studio/" + name + ".html", single);
+  studio.file(name + ".html", single);
+}
+studio.file("README.md", readFileSync("docs/studio.md"));
+writeFileSync(
+  "release/Positron-Studio.zip",
+  await studio.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
+);

@@ -60,6 +60,7 @@ export interface Job {
     signal?: AbortSignal;
   }): AsyncIterable<OutputEvent>;
   write(bytes: Uint8Array | string): Promise<void>;
+  openStdin(signal?: AbortSignal): Promise<WritableStream<Uint8Array>>;
   closeStdin(): Promise<void>;
   stop(options?: { force?: boolean; graceMs?: number }): Promise<JobInfo>;
 }

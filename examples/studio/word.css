@@ -1,0 +1,181 @@
+.desk {
+  display: flex;
+  min-height: 0;
+}
+.word .pane {
+  width: 220px;
+  background: #fafafb;
+  padding: 26px 14px;
+}
+.word .pane h3 {
+  margin: 0 10px 14px;
+}
+.word .pane button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  color: #50545b;
+}
+.word .toolbar {
+  justify-content: safe center;
+}
+.paperScroll {
+  padding: 28px 5% 80px;
+  background: #eff0f3;
+}
+.paper {
+  background: white;
+  max-width: 794px;
+  min-height: 1123px;
+  margin: auto;
+  box-shadow:
+    0 1px 4px #1225441a,
+    0 10px 30px #10274706;
+  padding: 74px 10%;
+  padding-inline: min(10%, 84px);
+  border-radius: 3px;
+}
+.tiptap {
+  outline: none;
+  min-height: 960px;
+  line-height: 1.95;
+  font-size: 16px;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+  color: #24272c;
+  caret-color: var(--accent);
+}
+.tiptap h1 {
+  font-size: 36px;
+  letter-spacing: -1px;
+  line-height: 1.32;
+  margin: 0 0 16px;
+}
+.tiptap h2 {
+  font-size: 23px;
+  line-height: 1.5;
+  margin: 32px 0 12px;
+}
+.tiptap h3 {
+  font-size: 19px;
+  margin: 22px 0 10px;
+}
+.tiptap p {
+  margin: 0 0 16px;
+}
+.tiptap h1 + p:has(em) {
+  font-size: 14px;
+  color: #686b74;
+  margin-bottom: 35px;
+}
+.tiptap blockquote {
+  margin: 26px 0;
+  padding: 12px 24px;
+  background: #f5f8fd;
+  color: #295383;
+  font-family: Georgia, STKaiti, KaiTi, serif;
+  font-size: 20px;
+}
+.tiptap blockquote p,
+.tiptap li p,
+.tiptap td p,
+.tiptap th p {
+  margin: 0;
+}
+.tiptap li::marker {
+  color: #0764bb;
+}
+.tiptap img {
+  max-width: 100%;
+}
+.tiptap table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  margin: 16px 0;
+}
+.tiptap th,
+.tiptap td {
+  border: 1px solid #ced4df;
+  padding: 7px;
+  position: relative;
+}
+.tiptap th,
+.tiptap .selectedCell {
+  background: #edf2f7;
+}
+.tiptap .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  width: 4px;
+  height: 100%;
+  background: #0071e3;
+  cursor: col-resize;
+}
+.tiptap .ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}
+.word .search {
+  background: #fafafb;
+}
+@media (max-width: 700px) {
+  .word .pane {
+    position: absolute;
+    z-index: 5;
+    height: 70%;
+    box-shadow: var(--shadow);
+  }
+  .paperScroll {
+    padding: 9px;
+  }
+  .paper {
+    padding: 32px 22px;
+  }
+  .tiptap {
+    font-size: 15px;
+  }
+  .tiptap h1 {
+    font-size: 28px;
+  }
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 2cm;
+  }
+  body,
+  html,
+  #root,
+  .shell,
+  .paperScroll,
+  .paper,
+  .desk,
+  .tiptap {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    zoom: 1 !important;
+    background: white;
+  }
+  .top,
+  .foot,
+  .pane,
+  .toolbar,
+  .toast {
+    display: none !important;
+  }
+  .tiptap h1,
+  .tiptap h2 {
+    break-after: avoid;
+  }
+  tr,
+  img {
+    break-inside: avoid;
+  }
+}
