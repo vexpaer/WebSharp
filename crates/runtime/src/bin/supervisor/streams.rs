@@ -113,8 +113,15 @@ fn handle(socket: TcpStream, st: Shared) -> Result<()> {
         .tickets
         .remove(s(&request, "ticket")?)
         .ok_or(anyhow::anyhow!("DENIED"))?;
+    // File documents have an opaque browser origin. Only a previously
+    // authorized file session can mint a matching one-use data ticket.
+    let matches_origin = if t.origin.starts_with("file:///") {
+        matches!(origin.as_str(), "null" | "file://")
+    } else {
+        origin == t.origin
+    };
     ensure!(
-        origin == t.origin && request["sessionId"] == t.session && t.expires > Instant::now(),
+        matches_origin && request["sessionId"] == t.session && t.expires > Instant::now(),
         "DENIED"
     );
     ws.get_mut()

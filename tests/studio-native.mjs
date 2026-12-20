@@ -1,6 +1,7 @@
 import { runtime, uuid } from "./runtime.mjs";
 import { chromium } from "playwright";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { readdirSync, statSync, copyFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -11,21 +12,27 @@ const click = (p, name) =>
 async function app(name) {
   const p = await browser.newPage(),
     host = await rt.host();
-  const origin = "https://" + name + ".positron.test",
+  const local = process.argv.includes("--local");
+  const origin = local
+      ? pathToFileURL(resolve("release/Positron-Studio", name + ".html")).href
+      : "https://" + name + ".positron.test",
     ctx = { origin, doc: uuid() };
-  await p.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (
-      url.origin !== origin ||
-      ![".html", ".js", ".css"].includes(url.pathname.slice(name.length + 1)) ||
-      !url.pathname.startsWith("/" + name)
-    )
-      return route.abort();
-    return route.fulfill({
-      path: resolve("dist/examples", url.pathname.slice(1)),
+  if (!local)
+    await p.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (
+        url.origin !== origin ||
+        ![".html", ".js", ".css"].includes(
+          url.pathname.slice(name.length + 1),
+        ) ||
+        !url.pathname.startsWith("/" + name)
+      )
+        return route.abort();
+      return route.fulfill({
+        path: resolve("dist/examples", url.pathname.slice(1)),
+      });
     });
-  });
-  await p.goto(origin + "/" + name + ".html");
+  await p.goto(local ? origin : origin + "/" + name + ".html");
   p.setDefaultTimeout(9000);
   p.on("pageerror", console.error);
   assert((await host.call("grant.approve", { mode: "full" }, ctx)).ok);
@@ -51,7 +58,7 @@ async function app(name) {
       if (e.data?.bridge === "positron.request")
         postMessage(
           { ...(await window.testCall(e.data)), bridge: "positron.response" },
-          location.origin,
+          location.protocol === "file:" ? "/" : location.origin,
         );
     }),
   );

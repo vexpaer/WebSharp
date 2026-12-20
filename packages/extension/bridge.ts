@@ -1,14 +1,17 @@
+import { siteKey } from "./site";
 const scope = globalThis as typeof globalThis & {
   positronInjected?: boolean;
   positronDoc?: string;
 };
-if (self === top && location.protocol === "https:" && !scope.positronInjected) {
+if (self === top && siteKey(location.href) && !scope.positronInjected) {
   scope.positronInjected = true;
   const name = chrome.runtime.getURL("").startsWith("moz-extension:")
     ? "positron.web:" + (scope.positronDoc ??= crypto.randomUUID())
     : "positron.web";
   let port: chrome.runtime.Port | undefined;
-  const reply = (data: unknown) => window.postMessage(data, location.origin);
+  const local = location.protocol === "file:";
+  const reply = (data: unknown) =>
+    window.postMessage(data, local ? "/" : location.origin);
   function open() {
     const channel = chrome.runtime.connect({ name });
     channel.onMessage.addListener(reply);
@@ -21,7 +24,9 @@ if (self === top && location.protocol === "https:" && !scope.positronInjected) {
   window.addEventListener("message", (e) => {
     if (
       e.source !== self ||
-      e.origin !== location.origin ||
+      (local
+        ? !["null", "file://"].includes(e.origin)
+        : e.origin !== location.origin) ||
       e.data?.bridge !== "positron.request"
     )
       return;

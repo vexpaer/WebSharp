@@ -37,6 +37,10 @@ class Check {
             }
             rt.Start();
             Require(rt.Doctor());
+            rt.StopForUpgrade(new byte[0]);
+            Require(!rt.Doctor());
+            rt.Start();
+            Require(rt.Doctor());
             foreach(var file in rt.Registrations.Values) {
                 var host=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
                 var args=host.ContainsKey("allowed_extensions") ? new[]{"\""+file+"\" "+Runtime.Gecko} :

@@ -144,13 +144,13 @@ function Example() {
       )}
       {!rt ? (
         <p className="card">
-          Open Positron in your browser toolbar to authorize this HTTPS site,
+          Open Positron in your browser toolbar to authorize this local HTML document or HTTPS site,
           then connect.
         </p>
       ) : (
         <>
           <div className="row">
-            <code>{location.origin}</code>
+            <code>{location.protocol === "file:" ? location.pathname : location.origin}</code>
             <b>{state}</b>
           </div>
           {workspace ? (

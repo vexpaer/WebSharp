@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { siteKey, displaySite } from "./site";
 import { createRoot } from "react-dom/client";
 import {
   Settings,
@@ -82,9 +83,9 @@ function App() {
     }
     if (popup)
       chrome.tabs.query({ active: true, currentWindow: true }).then(([a]) => {
-        if (!a?.incognito && a?.url?.startsWith("https://")) {
+        if (a && !a.incognito && siteKey(a.url)) {
           target(a.id);
-          site(new URL(a.url).origin);
+          site(siteKey(a.url));
         }
       });
     let pending = false;
@@ -104,7 +105,8 @@ function App() {
       theme === "normal" ? "light dark" : theme;
     document.documentElement.lang = lang;
   }, [theme, lang]);
-  const grant = status?.grants.find((g) => g.origin === origin);
+  const local = origin.startsWith("file:");
+  const grant = !local && status?.grants.find((g) => g.origin === origin);
   const active =
     status?.jobs.filter((j) =>
       ["running", "starting", "stopping"].includes(j.state),
@@ -123,7 +125,15 @@ function App() {
         <div>
           {logo}
           <h1>{t("Connect to Positron", "连接 Positron")}</h1>
-          <p dir="ltr">{origin}</p>
+          <p dir="ltr">{displaySite(origin)}</p>
+          {local && (
+            <small>
+              {t(
+                "This HTML document only. Reloading requires new approval.",
+                "仅限当前 HTML 文档，刷新后需重新授权。",
+              )}
+            </small>
+          )}
         </div>
         <section>
           {(["full", "limited"] as const).map((m) => (
@@ -160,19 +170,26 @@ function App() {
         {mode === "full" && (
           <section>
             <p className="card grow">
-              {t(
-                "This site and future code from the same origin can run Bash or PowerShell as your Windows user, use the GPU and network, and change your files without further prompts. Revoking access cannot undo earlier actions.",
-                "此来源和后续同源代码可用你的 Windows 权限执行 Bash 或 PowerShell、调用 GPU 和网络、修改文件，无需逐条确认。撤销无法回退已执行的操作。",
-              )}
+              {local
+                ? t(
+                    "All scripts in this document can run programs and change files as your Windows user. Only allow HTML you trust.",
+                    "此文档内的所有脚本都能以你的 Windows 身份运行程序和修改文件。请仅授权可信的 HTML。",
+                  )
+                : t(
+                    "This site and future code from the same origin can run Bash or PowerShell as your Windows user, use the GPU and network, and change your files without further prompts. Revoking access cannot undo earlier actions.",
+                    "此来源和后续同源代码可用你的 Windows 权限执行 Bash 或 PowerShell、调用 GPU 和网络、修改文件，无需逐条确认。撤销无法回退已执行的操作。",
+                  )}
             </p>
-            <label>
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => save(e.target.checked)}
-              />
-              {t("Remember this decision", "记住此授权")}
-            </label>
+            {!local && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => save(e.target.checked)}
+                />
+                {t("Remember this decision", "记住此授权")}
+              </label>
+            )}
           </section>
         )}
         {alert}
@@ -276,28 +293,55 @@ function App() {
               <Globe size={20} />
             </span>
             <div className="grow">
-              <b>{origin || t("HTTPS site required", "需要 HTTPS 网页")}</b>
+              <b>
+                {displaySite(origin) ||
+                  t(
+                    "Open local HTML or HTTPS",
+                    "请打开本地 HTML 或 HTTPS 网页",
+                  )}
+              </b>
               <small>
-                {grant
-                  ? grant.mode + " access"
-                  : status
-                    ? t("Not authorized", "未授权")
-                    : "—"}
+                {local
+                  ? t("This document only", "仅当前文档")
+                  : grant
+                    ? grant.mode + " access"
+                    : status
+                      ? t("Not authorized", "未授权")
+                      : "—"}
               </small>
             </div>
             <button
               disabled={busy || !status || !origin}
               onClick={() =>
-                run(() =>
-                  grant
-                    ? ask("attach", { tabId }).then(() => dashboard())
-                    : ask("begin", { tabId }),
-                )
+                run(async () => {
+                  if (
+                    local &&
+                    !chrome.runtime.getURL("").startsWith("moz-extension:") &&
+                    !(await chrome.extension.isAllowedFileSchemeAccess())
+                  )
+                    throw Error(
+                      t(
+                        "Enable access to file URLs in the extension details.",
+                        "请在扩展详情中开启「允许访问文件网址」。",
+                      ),
+                    );
+                  return grant
+                    ? ask("attach", { tabId, origin }).then(() => dashboard())
+                    : ask("begin", { tabId, origin });
+                })
               }
             >
               {grant ? t("Manage", "管理") : t("Connect", "连接")}
             </button>
           </div>
+          {(local || !origin) && (
+            <small>
+              {t(
+                "For local HTML, enable access to file URLs in the extension details.",
+                "使用本地 HTML 时，请在扩展详情中开启「允许访问文件网址」。",
+              )}
+            </small>
+          )}
         </section>
       )}
       <section>
@@ -382,7 +426,7 @@ function App() {
                 <div className="row card" key={g.origin}>
                   <Globe />
                   <div className="grow">
-                    <b>{g.origin}</b>
+                    <b>{displaySite(g.origin)}</b>
                     <small>
                       {g.mode} ·{" "}
                       {g.remember

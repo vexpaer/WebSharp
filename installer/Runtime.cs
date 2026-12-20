@@ -73,6 +73,25 @@ internal sealed class Runtime {
         if (exists) File.Replace(tmp,path,null); else File.Move(tmp,path);
     }
     void SaveJson(string path, object obj) { Save(path, Encoding.UTF8.GetBytes(json.Serialize(obj))); }
+    // Ask the installed supervisor to exit only when the binary changes.
+    // Its authenticated shutdown operation refuses active sessions and jobs.
+    internal void StopForUpgrade(byte[] replacement) {
+        var exe=Bin("supervisor");
+        Guard(exe);
+        if(!File.Exists(exe) || File.ReadAllBytes(exe).SequenceEqual(replacement)) return;
+        using(var running=Process.GetProcessesByName("supervisor").FirstOrDefault(p=>{
+            try {return String.Equals(p.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase);}
+            catch {return false;}
+        })) {
+            if(running==null) return;
+            var cli=Bin("positron");
+            Guard(cli);
+            var info=new ProcessStartInfo(cli,"shutdown --json"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true};
+            using(var p=Process.Start(info))
+                if(!p.WaitForExit(5000) || p.ExitCode!=0 || !running.WaitForExit(5000))
+                    throw new IOException("当前服务仍在使用。请先断开网页连接并等待本机任务完成。");
+        }
+    }
     static byte[] Bytes(ZipArchiveEntry entry) {
         using(var stream = entry.Open())
         using(var buffer = new MemoryStream()) { stream.CopyTo(buffer); return buffer.ToArray(); }
@@ -122,6 +141,7 @@ internal sealed class Runtime {
                 Save(FirefoxPackage,xpi);
             }
             var keys=json.Deserialize<Dictionary<string,string>>(Encoding.UTF8.GetString(Bytes(zip.GetEntry("browser-keys.json"))));
+            StopForUpgrade(Bytes(zip.GetEntry("bin/supervisor.exe")));
             foreach(var browser in all) {
                 var dest=Folder(browser);
                 Guard(dest); Directory.CreateDirectory(dest);

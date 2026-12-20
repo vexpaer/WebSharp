@@ -202,9 +202,15 @@ export function mount(app: App, View: ComponentType) {
             <p>
               {rt
                 ? "已连接 · " + mode
-                : "在可信 HTTPS 站点打开扩展，核对来源并授权，然后点击连接。完全访问允许当前来源使用你的 Windows 用户权限。"}
+                : location.protocol === "file:"
+                  ? "先在浏览器的 Positron 扩展详情中开启「允许访问文件网址」。回到此页，点击工具栏里的 Positron，核对文件路径并授权，再点下方连接。刷新后需重新授权。"
+                  : "在可信 HTTPS 站点打开扩展，核对来源并授权，然后点击连接。完全访问允许当前来源使用你的 Windows 用户权限。"}
             </p>
-            <code>{location.origin}</code>
+            <code style={{ overflowWrap: "anywhere" }}>
+              {location.protocol === "file:"
+                ? decodeURI(location.pathname)
+                : location.origin}
+            </code>
             <button
               className="primary"
               disabled={busy}

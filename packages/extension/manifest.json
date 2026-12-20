@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Positron",
-  "version": "0.1.0",
-  "description": "Connect a trusted HTTPS site to your Windows runtime.",
+  "version": "0.1.1",
+  "description": "Connect a trusted local HTML file or HTTPS site to your Windows runtime.",
   "permissions": [
     "nativeMessaging",
     "storage",
@@ -11,7 +11,8 @@
     "webNavigation"
   ],
   "optional_host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "file:///*"
   ],
   "icons": {
     "16": "icon16.png",

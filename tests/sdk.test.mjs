@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { connect } from "../packages/web-sdk/dist/index.js";
-test("SSR imports and rejects discovery outside a top-level HTTPS page", async () => {
+test("SSR imports and rejects discovery outside a supported browser document", async () => {
   await assert.rejects(connect(), (e) => e.code === "NOT_CONNECTED");
 });
 test("public protocol has no management methods", () => {

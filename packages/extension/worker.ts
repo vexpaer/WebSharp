@@ -1,3 +1,4 @@
+import { siteKey } from "./site";
 type Args = Record<string, unknown>;
 const uuid = () => crypto.randomUUID();
 const firefox = chrome.runtime.getURL("").startsWith("moz-extension:");
@@ -82,27 +83,30 @@ async function current(tabId: number) {
     const [probe] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: () => {
-        if (location.protocol !== "https:" || self !== top) return null;
+        if (self !== top) return null;
         const scope = globalThis as typeof globalThis & {
           positronDoc?: string;
         };
         return {
-          origin: location.origin,
+          href: location.href,
           doc: (scope.positronDoc ??= crypto.randomUUID()),
         };
       },
     });
     if (!probe?.result || probe.frameId !== 0) throw Error("DENIED");
-    return { ...probe.result, tabId };
+    const origin = siteKey(probe.result.href);
+    if (!origin) throw Error("DENIED");
+    return { origin, doc: probe.result.doc, tabId };
   }
   const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
   if (
     !frame ||
     frame.documentLifecycle !== "active" ||
-    !frame.url.startsWith("https://")
+    !siteKey(frame.url) ||
+    !frame.documentId
   )
     throw Error("DENIED");
-  return { origin: new URL(frame.url).origin, doc: frame.documentId, tabId };
+  return { origin: siteKey(frame.url), doc: frame.documentId, tabId };
 }
 chrome.runtime.onConnect.addListener((port) => {
   const sender = port.sender,
@@ -110,8 +114,7 @@ chrome.runtime.onConnect.addListener((port) => {
     doc = firefox
       ? /^positron\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
       : sender?.documentId,
-    origin =
-      firefox && sender?.url ? new URL(sender.url).origin : sender?.origin;
+    origin = siteKey(sender?.url);
   if (
     (!firefox && port.name !== "positron.web") ||
     sender?.id !== chrome.runtime.id ||
@@ -119,8 +122,8 @@ chrome.runtime.onConnect.addListener((port) => {
     tab.incognito ||
     sender?.frameId !== 0 ||
     !doc ||
-    !origin?.startsWith("https://") ||
-    new URL(sender.url!).origin !== origin
+    !origin ||
+    (!firefox && !origin.startsWith("file:") && sender.origin !== origin)
   ) {
     port.disconnect();
     return;
@@ -202,9 +205,9 @@ async function ui(m: any) {
   }
   if (m.op === "begin" || m.op === "attach") {
     const tab = await chrome.tabs.get(m.tabId);
-    if (tab.incognito || !tab.url?.startsWith("https://"))
-      throw Error("DENIED");
+    if (tab.incognito || !siteKey(tab.url)) throw Error("DENIED");
     const ctx = await current(m.tabId);
+    if (ctx.origin !== m.origin) throw Error("SESSION_EXPIRED");
     await chrome.scripting.executeScript({
       target: firefox
         ? { tabId: m.tabId, frameIds: [0] }
@@ -229,6 +232,7 @@ async function ui(m: any) {
     if (m.op === "intent") return ctx;
     await chrome.storage.session.remove(m.key);
     if (m.remember) {
+      if (ctx.origin.startsWith("file:")) throw Error("DENIED");
       const match = "https://" + new URL(ctx.origin).hostname + "/*";
       if (!(await chrome.permissions.contains({ origins: [match] })))
         throw Error("DENIED");
@@ -266,6 +270,7 @@ async function ui(m: any) {
   }
   if (m.op === "revoke") {
     await admin("grant.revoke", { stop: m.stop }, { origin: m.origin });
+    if (m.origin.startsWith("file:")) return;
     const host = new URL(m.origin).hostname;
     const status = await admin("admin.status");
     if (

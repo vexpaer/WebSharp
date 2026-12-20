@@ -166,8 +166,25 @@ impl State {
         ) {
             let origin = s(q, "origin")?;
             let url = url::Url::parse(origin)?;
+            let local = url.scheme() == "file";
+            if local {
+                let path = url.path().to_ascii_lowercase();
+                let bytes = path.as_bytes();
+                ensure!(
+                    origin == url.as_str()
+                        && url.host().is_none()
+                        && url.query().is_none()
+                        && url.fragment().is_none()
+                        && bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
+                        && bytes.get(2..4) == Some(b":/")
+                        && (path.ends_with(".html") || path.ends_with(".htm"))
+                        && !["%00", "%2f", "%5c"].iter().any(|s| path.contains(s))
+                        && !flag(p, "remember"),
+                    "DENIED"
+                );
+            }
             ensure!(
-                url.scheme() == "https" && url.origin().ascii_serialization() == origin,
+                local || (url.scheme() == "https" && url.origin().ascii_serialization() == origin),
                 "DENIED"
             );
             let app = format!("{prefix}{origin}");
@@ -176,6 +193,7 @@ impl State {
                 return Ok(V::Null);
             }
             let doc = s(q, "doc")?;
+            ensure!(!doc.is_empty(), "DENIED");
             if op == "grant.expire" {
                 if self
                     .grants
@@ -215,7 +233,10 @@ impl State {
                 .grants
                 .get(&app)
                 .ok_or(anyhow::anyhow!("AUTH_REQUIRED"))?;
-            ensure!(flag(g, "remember") || g["doc"] == doc, "AUTH_REQUIRED");
+            ensure!(
+                (!local && flag(g, "remember")) || g["doc"] == doc,
+                "AUTH_REQUIRED"
+            );
             let session = json!({"app":app,"origin":origin,"mode":g["mode"],"doc":doc,"sessionId":id(),"generation":g["generation"],"capabilities":if g["mode"]=="full"{vec!["fs","terminal","process","stdio-framed-v1"]}else{vec!["fs.read"]}});
             self.sessions.insert(conn.into(), session.clone());
             return Ok(session["sessionId"].clone());

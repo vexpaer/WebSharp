@@ -24,3 +24,9 @@
 - 参考 [使用说明](../docs/studio.md)。运行 pnpm test:studio、pnpm test:studio:native 和 node tests/studio-view.mjs。STUDIO_DIR 可指向解压后的独立 HTML 目录。可选视频输入为 dist/qa/fixture.webm。
 - Native 测试以受控适配器转发浏览器消息，临时目录代替系统选择器，实际调用 Native Host、Supervisor、WebSocket、PowerShell 和 FFmpeg。Chrome 正式注册授权、真实云端模型和 Office 桌面软件的兼容性没有由该测试覆盖。
 - Office 编辑器支持常用内容，导入复杂格式会有损失。视频使用单画面轨、独立定时字幕和单配乐，不提供专业多轨合成。没有对外发布网页或自动注册本机插件。
+
+## 0.1.1 本地 HTML
+
+在隔离 Chromium 中用 file: 打开带中文和空格路径的独立 Agent，核验扩展授权界面、真实 PowerShell 输出、SDK 文件读写及刷新失效。拒绝记住本地授权、跨文件或跨文档复用、UNC 和普通 HTTP。tests/local-html.mjs 仅为测试副本显式赋予文件注入权限，并用测试传输将扩展的 Native Messaging 端口连接到临时 Host，未改用户浏览器配置。
+
+运行 node tests/studio-native.mjs --local 验证四个独立 HTML 文件。使用测试控制通道、模拟文件夹选择和真实的 Host、Supervisor 与数据通道，验证 Agent 命令、DOCX 和 PPTX 写盘及 360 帧视频输出。尚未在已安装的 Edge、Opera、Chrome 上逐一点击工具栏验证。

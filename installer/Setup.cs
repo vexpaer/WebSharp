@@ -109,7 +109,7 @@ internal class Setup : Form {
         Line(ff?"2    点击齿轮 →「从文件安装附加组件」，打开下面的文件":"2    开启开发者模式，选择「加载已解压的扩展」，粘贴目录",292,15,true,44);
         var folder=runtime.Folder(browser);
         Field(ff?runtime.FirefoxPackage:folder,340,ff?"复制路径":"复制目录");
-        Line(ff?"核对扩展名 Positron 并确认添加。Firefox 会校验签名，安装后重启仍可使用。":"如已有相同 ID 的扩展，请在扩展管理页点击重新加载。",420,13,false,50);
+        Line(ff?"核对扩展名 Positron 并确认添加。Firefox 会校验签名，安装后重启仍可使用。":"升级后请点「重新加载」。双击本地 HTML 使用时，还需在扩展详情中开启「允许访问文件网址」。",420,13,false,58);
         Action("打开目录",40,496,110,false,(s,e)=>Process.Start("explorer.exe","\""+folder+"\""));
         var exe=Find(i);
         if(exe!=null) Action("打开浏览器",162,496,120,false,(s,e)=>{try{Process.Start(exe);}catch(Exception err){MessageBox.Show(err.Message);}});

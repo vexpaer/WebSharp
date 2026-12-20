@@ -1,6 +1,6 @@
 # Positron
 
-Windows x64 开发预览版 0.1.0。Chrome MV3 扩展为经过授权的 HTTPS 来源提供本机进程、交互终端、文件流和自定义后端。项目处于开发验证阶段，尚未达到 PRD 发布标准。安装包未签名。
+Windows x64 开发预览版 0.1.1。MV3 扩展为经过授权的本地 HTML 文档和 HTTPS 来源提供本机进程、交互终端、文件流和自定义后端。项目处于开发验证阶段，尚未达到 PRD 发布标准。安装包未签名。
 
 **只对自己控制并审查过的网页授予 Full。** 同源后续代码、第三方脚本或 XSS 都可直接以当前 Windows 用户权限执行程序、读写文件和联网。撤权不会撤销已产生的副作用。Limited 只允许读取通过 Windows 选择器选定的单个文件。不要将 Full 授给公共演示站、公共托管域名或共享开发服务器。
 
@@ -19,6 +19,14 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 完成浏览器中的加载后，打开扩展，检查「运行时已连接」。浏览器授权、卸载步骤见下文。卸载需从各浏览器移除扩展。
 
+## 直接打开本地 HTML
+
+1. 安装或更新 0.1.1 的运行时、扩展和网页。已加载的扩展在管理页点一次「重新加载」。
+2. 在浏览器的 Positron 扩展详情中开启「允许访问文件网址」。解压 Positron-Studio.zip，双击任意 HTML。
+3. 点击工具栏 Positron → Connect，核对完整文件路径后授权。回到网页点「本地连接」→「连接 Positron」。刷新、关闭或断开后需要重新授权。
+
+仅允许顶层本地盘符路径的 .html / .htm 文件。不会授予整个目录或所有 file: 页面权限。Full 允许当前文档的全部脚本操作本机，包括网页引入的远程脚本。请只授权你信任的文件。连接模型仍受服务端 CORS 限制。
+
 ## 从 Windows ZIP 手动安装 Chrome 版
 
 1. 将整个 ZIP 解压到固定目录。在 Chrome 打开 `chrome://extensions`，启用开发者模式，选择“加载已解压的扩展程序”，选择包内 `extension` 目录，复制扩展 ID。
@@ -36,7 +44,7 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 ## 官方应用示例
 
-[Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成四个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。网页可本地编辑，原生连接需要受信 HTTPS 来源。Windows 包的 examples 目录也包含这些页面。
+[Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成四个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。本地 HTML 和受信 HTTPS 站点均可连接。Windows 包的 examples 目录也包含这些页面。
 
 ## 基础 SDK 示例
 

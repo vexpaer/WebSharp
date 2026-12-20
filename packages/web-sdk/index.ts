@@ -16,7 +16,12 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
   if (
     typeof window === "undefined" ||
     self !== top ||
-    location.protocol !== "https:"
+    !(
+      location.protocol === "https:" ||
+      (location.protocol === "file:" &&
+        !location.host &&
+        /^\/[a-z]:\/.+\.html?$/i.test(location.pathname))
+    )
   )
     throw new PositronError("NOT_CONNECTED");
   let sessionId = "";
@@ -27,7 +32,8 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID(),
-        origin = location.origin;
+        origin = location.origin,
+        local = location.protocol === "file:";
       const done = (code?: string, value?: T) => {
         clearTimeout(timer);
         removeEventListener("message", listener);
@@ -63,7 +69,9 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         const m = e.data;
         if (
           e.source === window &&
-          e.origin === origin &&
+          (local
+            ? ["null", "file://"].includes(e.origin)
+            : e.origin === origin) &&
           m?.bridge === "positron.response" &&
           m.id === id
         )
@@ -83,7 +91,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           sessionId,
           operationKey: call.operationKey,
         },
-        origin,
+        local ? "/" : origin,
       );
     });
   }
