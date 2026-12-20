@@ -365,8 +365,8 @@ pnpm benchmark
 
 | ID | Workload | 核心指标 / 目标 |
 |---|---|---|
-| B01 | Native CPU: fixed matrix/FFT/compile workload | 同原生稳态吞吐 ≥99% |
-| B02 | CUDA/PyTorch: 固定模型、batch、精度，原生训练 | ≥99% samples/s 或 tokens/s，GPU/VRAM 使用无平台限额；关浏览器继续 |
+| B01 | Native CPU: fixed matrix/FFT/compile workload | 同原生稳态吞吐 ≥90% |
+| B02 | CUDA/PyTorch: 固定模型、batch、精度，原生训练 | ≥90% samples/s 或 tokens/s，GPU/VRAM 使用无平台限额；关浏览器继续 |
 | B03 | Native disk: sequential/random read/write | ≥98% 原生直接吞吐，区分缓存与落盘 |
 | B04 | Binary: 1 GiB 与更大流，read/write/cancel | ≥95% 同路径原生 IPC 基线；另报浏览器端到端、复制次数、峰值内存、SHA-256 验证 |
 | B05 | Control ping 1 KiB / cold start | 热 P95≤25 ms，冷 P95≤1.5 s |

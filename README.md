@@ -1,0 +1,60 @@
+# Positron
+
+Windows x64 开发预览版 0.1.0。Chrome MV3 扩展为经过授权的 HTTPS 来源提供本机进程、交互终端、文件流和自定义后端。项目处于开发验证阶段，尚未达到 PRD 发布标准。安装包未签名。
+
+**只对自己控制并审查过的网页授予 Full。** 同源后续代码、第三方脚本或 XSS 都可直接以当前 Windows 用户权限执行程序、读写文件和联网。撤权不会撤销已产生的副作用。Limited 只允许读取通过 Windows 选择器选定的单个文件。不要将 Full 授给公共演示站、公共托管域名或共享开发服务器。
+
+## 从 Windows 包运行
+
+1. 将整个 ZIP 解压到固定目录。在 Chrome 打开 `chrome://extensions`，启用开发者模式，选择“加载已解压的扩展程序”，选择包内 `extension` 目录，复制扩展 ID。
+2. 在解压目录用普通用户 PowerShell 运行以下命令。安装脚本创建用户专属目录与 Chrome 的 HKCU Native Messaging 登记，启动独立 Supervisor。无需安装 Node 或 Rust。扩展路径改变导致 ID 改变时需重新登记。
+
+```powershell
+.\Install.ps1 -ExtensionId '替换为扩展ID'
+& "$env:LOCALAPPDATA\Positron\bin\positron.exe" doctor --json
+```
+
+3. 每次 Windows 重新登录后运行 `& "$env:LOCALAPPDATA\Positron\Start.ps1"`。此版本没有登录自启。Host 未连接时先检查诊断结果、扩展 ID 和启动状态。
+4. 将包内 `examples` 目录作为静态文件放到你控制的独立 HTTPS 测试站点，使用浏览器正常信任的证书。站点 CSP 需允许连接本机随机端口 `ws://127.0.0.1:*`。若浏览器要求本地网络访问权限，需正常授权。不要关闭 TLS 或浏览器安全功能。
+5. 打开示例页，点击工具栏 Positron → Connect，核对完整来源并选择授权。回到原网页再点 Connect。只在明确需要刷新后保留授权时选 Remember。可从 Dashboard → Applications 撤权，Processes 中查看或停止任务。
+6. 卸载时先关闭网页会话并处理任务，再运行 `& "$env:LOCALAPPDATA\Positron\Uninstall.ps1"` 并在 Chrome 移除扩展。卸载会清除授权、历史和平台日志。未知状态的外部进程需自行核查。没有运行过的安装器和卸载器需先在隔离环境验证。
+
+## 示例
+
+- `terminal-workspace.html` 选择目录、分页浏览、编辑不超过 1 MiB 的 UTF-8 文件，使用 xterm.js 连接 ConPTY。
+- `data-lab.html` 将后端路径设为安装目录 bin 下的 positron-backend.exe 完整路径。读取 64 KiB 分页预览，对简单数字 CSV 的行数、总和和均值做原生聚合。未支持引号、转义或嵌套换行。
+- `compute-agent.html` 可指定 Python、工作目录和 JSON 参数列表。模型请求为可选的 HTTPS POST，仅发送输入的 prompt，不自动执行返回文本。Restore last job 使用当前来源保存在 localStorage 的任务 ID。
+
+## SDK
+
+包内 `sdk/dist/index.js` 是 ESM，`index.iife.js` 暴露全局 Positron，类型声明位于同一目录。仓库使用本地包 @positron/sdk。未发布 npm 包。
+
+```js
+import { connect } from './sdk/dist/index.js'
+const rt = await connect()
+const job = await rt.process.spawn({executable: 'python', args: ['-c', 'print(42)']})
+const decode = new TextDecoder()
+for await (const event of job.output({follow:true})) {
+  console.log(decode.decode(event.bytes, {stream:true}))
+}
+console.log(await job.wait())
+await rt.disconnect()
+```
+
+## 开发构建
+
+使用 Windows 11 x64、Rust GNU 工具链及 MinGW-w64 GCC。实测 Rust 1.96.0、Node 22.23.1、pnpm 11.5.0。工具链文件选择 stable GNU，CI 使用指定版本。原生代码集中在 crates/runtime，按二进制和模块划分。数据通道使用独立阻塞线程和每块确认。SDK、扩展、示例由 Vite 构建并在本地打包。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+cargo test --workspace --locked
+pnpm exec playwright install chromium --no-shell
+pnpm test:e2e
+pnpm package:windows
+# 可选。Python 需已装 PyTorch，CUDA 测试需要真实的 NVIDIA CUDA 环境
+pnpm benchmark
+```
+
+输出为 `release/Positron-Windows-x64.zip` 和 `release/extension.zip`。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。

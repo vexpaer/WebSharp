@@ -1,0 +1,30 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.1'
+      - run: npm install -g pnpm@11.5.0
+      - run: |
+          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          "RUSTUP_TOOLCHAIN=1.96.0-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
+          "C:\mingw64\bin" >> $env:GITHUB_PATH
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: pnpm test
+      - run: pnpm exec playwright install chromium --no-shell
+      - run: pnpm test:e2e
+      - run: pnpm package:windows

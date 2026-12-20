@@ -19,8 +19,8 @@ pub enum Resource {
 pub struct Ticket {
     pub conn: String,
     origin: String,
-    expires: Instant,
-    resource: Resource,
+    pub expires: Instant,
+    pub resource: Resource,
     session: String,
 }
 impl State {
@@ -229,4 +229,3 @@ pub fn range(mut f: File, offset: u64, length: u64) -> Result<Resource> {
     f.seek(SeekFrom::Start(offset))?;
     Ok(Resource::Read(f, length))
 }
-

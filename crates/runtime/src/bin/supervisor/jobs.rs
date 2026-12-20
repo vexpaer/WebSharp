@@ -149,6 +149,8 @@ pub fn monitor(st: Shared) {
         thread::sleep(Duration::from_millis(50));
         let mut state = st.lock().unwrap();
         let state = &mut *state;
+        state.tickets.retain(|_, t| t.expires > Instant::now());
+        state.cursors.retain(|_, c| c.expires > Instant::now());
         for job in state.jobs.values_mut().filter(|j| j.child.is_some()) {
             if job.deadline.is_some_and(|t| t <= Instant::now()) {
                 let _ = job.stop(true);
@@ -161,6 +163,23 @@ pub fn monitor(st: Shared) {
             match result {
                 Ok(None) => continue,
                 Ok(Some(code)) => {
+                    if let Some(handle) = &job.handle {
+                        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                            unsafe { std::mem::zeroed() };
+                        let result = unsafe {
+                            QueryInformationJobObject(
+                                handle.as_raw_handle(),
+                                JobObjectBasicAccountingInformation,
+                                (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)
+                                    .cast(),
+                                std::mem::size_of_val(&accounting) as u32,
+                                std::ptr::null_mut(),
+                            )
+                        };
+                        if result != 0 && accounting.ActiveProcesses > 0 {
+                            continue;
+                        }
+                    }
                     job.master = None;
                     job.input = None;
                     if !job.readers.iter().all(|r| r.is_finished()) {

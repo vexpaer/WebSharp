@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Positron v1 public request",
+  "type": "object",
+  "required": [
+    "id",
+    "v",
+    "type",
+    "sessionId",
+    "op",
+    "params"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "v": {
+      "const": 1
+    },
+    "type": {
+      "const": "request"
+    },
+    "sessionId": {
+      "type": "string"
+    },
+    "params": {
+      "type": "object"
+    },
+    "operationKey": {
+      "type": "string"
+    },
+    "op": {
+      "enum": [
+        "session.open",
+        "session.info",
+        "session.close",
+        "process.spawn",
+        "process.shell",
+        "terminal.open",
+        "terminal.resize",
+        "job.get",
+        "job.list",
+        "job.stop",
+        "job.forget",
+        "job.output.open",
+        "job.input.open",
+        "job.closeStdin",
+        "fs.select",
+        "fs.read.open",
+        "fs.write.open",
+        "fs.list",
+        "fs.stat",
+        "fs.mkdir",
+        "fs.move",
+        "fs.remove",
+        "fs.watch.subscribe",
+        "fs.watch.next",
+        "subscription.close",
+        "service.launch",
+        "service.list",
+        "service.get",
+        "service.channel.open",
+        "service.stop",
+        "environment.inspect",
+        "environment.resolve",
+        "system.snapshot"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

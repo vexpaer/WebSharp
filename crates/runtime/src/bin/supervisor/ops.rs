@@ -1,7 +1,15 @@
 use super::*;
 use notify::Watcher;
 use streams::Resource;
+pub struct Cursor {
+    owner: String,
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    entries: std::iter::Peekable<fs::ReadDir>,
+    pub expires: Instant,
+}
 pub struct Watch {
+    overflow: Arc<std::sync::atomic::AtomicBool>,
     pub owner: String,
     _handle: notify::RecommendedWatcher,
     events: std::sync::mpsc::Receiver<V>,
@@ -28,6 +36,7 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
 impl State {
     pub fn close(&mut self, conn: &str) {
         self.tickets.retain(|_, x| x.conn != conn);
+        self.cursors.retain(|_, x| x.owner != conn);
         self.watches.retain(|_, x| x.owner != conn);
         if let Some(v) = self.sessions.remove(conn) {
             for j in self
@@ -80,7 +89,12 @@ impl State {
             self.system.refresh_memory();
             let total = self.system.total_memory();
             let used = self.system.used_memory();
-            self.snapshot = json!({"timestamp":now(),"sampleIntervalMs":self.sampled.elapsed().as_millis() as u64,"cpu":{"logicalCores":self.system.cpus().len(),"usage":if self.snapshot.is_null(){None}else{Some(self.system.global_cpu_usage())}},"memory":{"usedBytes":used.to_string(),"totalBytes":total.to_string()},"gpu":[],"gpuStatus":"unknown"});
+            let gpu = self
+                .gpu
+                .as_ref()
+                .and_then(gpu::Nvml::sample)
+                .unwrap_or_default();
+            self.snapshot = json!({"timestamp":now(),"sampleIntervalMs":self.sampled.elapsed().as_millis() as u64,"cpu":{"logicalCores":self.system.cpus().len(),"usage":if self.snapshot.is_null(){None}else{Some(self.system.global_cpu_usage())}},"memory":{"usedBytes":used.to_string(),"totalBytes":total.to_string()},"gpu":gpu,"gpuStatus":if gpu.is_empty(){"unknown"}else{"available"}});
             self.sampled = Instant::now();
         }
         self.snapshot.clone()
@@ -235,7 +249,18 @@ impl State {
                     && p["ref"]["relative"].as_str().unwrap_or("").is_empty(),
                 "DENIED"
             );
-            let f = self.limited[app].try_clone()?;
+            use std::os::windows::io::{AsRawHandle, FromRawHandle};
+            use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
+            let handle = unsafe {
+                ReOpenFile(
+                    self.limited[app].as_raw_handle(),
+                    GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    0,
+                )
+            };
+            ensure!(handle != INVALID_HANDLE_VALUE, "IO_ERROR");
+            let f = unsafe { File::from_raw_handle(handle) };
             return self.read_file(conn, p, f);
         }
         match op {
@@ -246,7 +271,8 @@ impl State {
             ),
             "process.spawn" | "process.shell" | "terminal.open" | "service.launch" => {
                 if let Some(key) = q["operationKey"].as_str() {
-                    let payload = json!([op, p]).to_string();
+                    use sha2::{Digest, Sha256};
+                    let payload = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
                     if self.db.execute(
                         "INSERT OR IGNORE INTO operations VALUES(?,?,?,NULL)",
                         params![app, key, payload],
@@ -393,6 +419,10 @@ impl State {
                     .get(s(p, "id")?)
                     .filter(|w| w.owner == conn)
                     .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
+                if w.overflow.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                    while w.events.try_recv().is_ok() {}
+                    return Ok(json!({"kind":"reset"}));
+                }
                 Ok(w.events.try_recv().unwrap_or(V::Null))
             }
             "subscription.close" => {
@@ -406,12 +436,7 @@ impl State {
                 let path = self.path(app, &p["ref"])?;
                 match op {
                     "fs.stat" => entry(&path),
-                    "fs.list" => page(
-                        p,
-                        fs::read_dir(path)?
-                            .flatten()
-                            .filter_map(|e| entry(&e.path()).ok()),
-                    ),
+                    "fs.list" => self.list_dir(conn, p, path),
                     "fs.mkdir" => {
                         if flag(p, "recursive") {
                             fs::create_dir_all(path)?
@@ -443,13 +468,17 @@ impl State {
                     }
                     "fs.watch.subscribe" => {
                         let (tx, rx) = std::sync::mpsc::sync_channel(512);
+                        let overflow = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let lost = overflow.clone();
                         let mut watcher = notify::recommended_watcher(
                             move |res: notify::Result<notify::Event>| {
                                 let data = match res {
                                     Ok(e) => json!({"kind":format!("{:?}",e.kind),"paths":e.paths}),
                                     Err(_) => json!({"kind":"reset"}),
                                 };
-                                let _ = tx.try_send(data);
+                                if tx.try_send(data).is_err() {
+                                    lost.store(true, std::sync::atomic::Ordering::Release)
+                                }
                             },
                         )?;
                         watcher.watch(
@@ -465,6 +494,7 @@ impl State {
                             key.clone(),
                             Watch {
                                 owner: conn.into(),
+                                overflow,
                                 _handle: watcher,
                                 events: rx,
                             },
@@ -476,6 +506,47 @@ impl State {
             }
             _ => bail!("NOT_SUPPORTED"),
         }
+    }
+    fn list_dir(&mut self, conn: &str, p: &V, path: PathBuf) -> Result<V> {
+        let now = Instant::now();
+        self.cursors.retain(|_, x| x.expires > now);
+        let modified = path.metadata()?.modified()?;
+        let mut cursor = if p["cursor"].is_null() {
+            Cursor {
+                owner: conn.into(),
+                entries: fs::read_dir(&path)?.peekable(),
+                path,
+                modified,
+                expires: now,
+            }
+        } else {
+            let key = s(p, "cursor")?;
+            ensure!(
+                self.cursors
+                    .get(key)
+                    .is_some_and(|x| x.owner == conn && x.path == path && x.modified == modified),
+                "CONFLICT"
+            );
+            self.cursors.remove(key).unwrap()
+        };
+        let limit = p["limit"].as_u64().unwrap_or(200).clamp(1, 1000) as usize;
+        let mut items = Vec::new();
+        let mut bytes = 0;
+        while let Some(row) = cursor.entries.peek() {
+            let dirent = row.as_ref().map_err(|_| anyhow::anyhow!("IO_ERROR"))?;
+            let m = dirent.metadata()?;
+            let value = json!({"name":dirent.file_name().to_string_lossy(),"kind":if m.is_file(){"file"}else if m.is_dir(){"directory"}else{"other"},"size":m.len().to_string(),"modifiedAt":m.modified().ok().map(chrono::DateTime::<chrono::Utc>::from).map(|x|x.to_rfc3339())});
+            bytes += value.to_string().len() + 1;
+            if bytes > 220000 || items.len() >= limit {
+                let key = id();
+                cursor.expires = now + Duration::from_secs(120);
+                self.cursors.insert(key.clone(), cursor);
+                return Ok(json!({"items":items,"next":key}));
+            }
+            items.push(value);
+            cursor.entries.next();
+        }
+        Ok(json!({"items":items}))
     }
     fn read_file(&mut self, conn: &str, p: &V, f: File) -> Result<V> {
         let start = offset(p, "offset", 0)?;
@@ -501,4 +572,3 @@ fn page(p: &V, items: impl Iterator<Item = V>) -> Result<V> {
     }
     Ok(json!({"items":result}))
 }
-

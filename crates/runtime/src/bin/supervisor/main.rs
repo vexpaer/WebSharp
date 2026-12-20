@@ -11,6 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod gpu;
 mod jobs;
 mod ops;
 mod streams;
@@ -38,12 +39,14 @@ struct State {
     tickets: Map<streams::Ticket>,
     port: u16,
     resources: Map<(String, PathBuf)>,
+    gpu: Option<gpu::Nvml>,
     system: sysinfo::System,
     sampled: Instant,
     snapshot: V,
     pending: Map<File>,
     limited: Map<File>,
     picked: Map<PathBuf>,
+    cursors: Map<ops::Cursor>,
     watches: Map<ops::Watch>,
 }
 fn listen(name: &str) -> Result<File> {
@@ -101,39 +104,7 @@ fn main() -> Result<()> {
         .share_mode(0)
         .open(home().join("state/lock"))?;
     let db = Connection::open(home().join("state/db.sqlite"))?;
-    db.execute_batch("PRAGMA journal_mode=WAL;
- CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,secret TEXT);
- CREATE TABLE IF NOT EXISTS grants(app TEXT PRIMARY KEY,data TEXT);
- CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,app TEXT,data TEXT);
- CREATE TABLE IF NOT EXISTS operations(app TEXT,key TEXT,payload TEXT,result TEXT,PRIMARY KEY(app,key));
- PRAGMA user_version=1;")?;
-    let tcp = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let mut state = State {
-        db,
-        grants: Map::new(),
-        sessions: Map::new(),
-        jobs: Map::new(),
-        tickets: Map::new(),
-        port: tcp.local_addr()?.port(),
-        resources: Map::new(),
-        system: sysinfo::System::new(),
-        sampled: Instant::now() - Duration::from_secs(2),
-        snapshot: V::Null,
-        pending: Map::new(),
-        limited: Map::new(),
-        picked: Map::new(),
-        watches: Map::new(),
-    };
-    {
-        let mut q = state.db.prepare("SELECT app,data FROM grants")?;
-        let mut rows = q.query([])?;
-        while let Some(r) = rows.next()? {
-            state
-                .grants
-                .insert(r.get(0)?, serde_json::from_str(&r.get::<_, String>(1)?)?);
-        }
-    }
-    jobs::restore(&mut state)?;
+    let (state, tcp) = initialize(db)?;
     let st = Arc::new(Mutex::new(state));
     streams::serve(tcp, st.clone());
     jobs::monitor(st.clone());
@@ -146,6 +117,8 @@ fn main() -> Result<()> {
             let _ = run(&mut p, &st, &secret, &conn);
             let mut state = st.lock().unwrap();
             state.close(&conn);
+            state.pending.remove(&conn);
+            state.picked.remove(&conn);
         });
     }
 }
@@ -159,7 +132,28 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
         let result = (|| -> Result<V> {
             ensure!(q["v"] == 1, "VERSION_MISMATCH");
             let mut state = st.lock().unwrap();
+            if q["op"] == "local.shutdown" && q["auth"] == *secret {
+                ensure!(
+                    state.sessions.is_empty()
+                        && state
+                            .jobs
+                            .values()
+                            .all(|j| !j.info["endedAt"].is_null() || j.info["state"] == "unknown"),
+                    "BUSY"
+                );
+                send(p, &json!({"ok":true}))?;
+                unsafe {
+                    windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(
+                        std::os::windows::io::AsRawHandle::as_raw_handle(p),
+                    );
+                }
+                std::process::exit(0)
+            }
             if q["op"] == "hello" {
+                ensure!(
+                    q["params"]["major"].is_null() || q["params"]["major"] == 1,
+                    "VERSION_MISMATCH"
+                );
                 ensure!(profile.is_empty(), "CONFLICT");
                 if q["profile"].is_string() {
                     let key = s(&q, "profile")?;
@@ -189,7 +183,13 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
             let rid = s(&q, "id")?;
             if let Some((old, res)) = cache.get(rid) {
                 ensure!(old == &q, "CONFLICT");
-                ensure!(state.sessions.contains_key(conn), "SESSION_EXPIRED");
+                ensure!(
+                    state
+                        .sessions
+                        .get(conn)
+                        .is_some_and(|v| v["sessionId"] == q["sessionId"]),
+                    "SESSION_EXPIRED"
+                );
                 return Ok(res.clone());
             }
             if q["op"] == "grant.approve" && q["params"]["mode"] == "limited" {
@@ -262,4 +262,108 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
         send(p, &reply)?;
     }
     Ok(())
+}
+
+fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
+    db.execute_batch("PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,secret TEXT);
+ CREATE TABLE IF NOT EXISTS grants(app TEXT PRIMARY KEY,data TEXT);
+ CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,app TEXT,data TEXT);
+ CREATE TABLE IF NOT EXISTS operations(app TEXT,key TEXT,payload TEXT,result TEXT,PRIMARY KEY(app,key));
+ PRAGMA user_version=1;")?;
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut state = State {
+        db,
+        grants: Map::new(),
+        sessions: Map::new(),
+        jobs: Map::new(),
+        tickets: Map::new(),
+        port: tcp.local_addr()?.port(),
+        resources: Map::new(),
+        gpu: gpu::Nvml::load(),
+        system: sysinfo::System::new(),
+        sampled: Instant::now() - Duration::from_secs(2),
+        snapshot: V::Null,
+        pending: Map::new(),
+        limited: Map::new(),
+        picked: Map::new(),
+        cursors: Map::new(),
+        watches: Map::new(),
+    };
+    {
+        let mut q = state.db.prepare("SELECT app,data FROM grants")?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            state
+                .grants
+                .insert(r.get(0)?, serde_json::from_str(&r.get::<_, String>(1)?)?);
+        }
+    }
+    jobs::restore(&mut state)?;
+    Ok((state, tcp))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn limited_uses_the_chosen_handle_only() -> Result<()> {
+        let (mut st, _listener) = initialize(Connection::open_in_memory()?)?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.txt");
+        fs::write(&path, b"authorized")?;
+        st.pending.insert("ui".into(), File::open(&path)?);
+        let grant=st.request("ui","a",&json!({"origin":"https://local.test","doc":"1","op":"grant.approve","params":{"mode":"limited"}}))?;
+        fs::rename(&path, dir.path().join("old.txt"))?;
+        fs::write(&path, b"replacement")?;
+        let sid = st.request(
+            "conn",
+            "a",
+            &json!({"origin":"https://local.test","doc":"1","op":"session.open"}),
+        )?;
+        let good = json!({"resourceId":grant["resourceId"],"relative":""});
+        for op in [
+            "process.spawn",
+            "terminal.open",
+            "fs.write.open",
+            "environment.inspect",
+            "service.launch",
+            "fs.remove",
+        ] {
+            assert!(st
+                .request(
+                    "conn",
+                    "a",
+                    &json!({"op":op,"sessionId":sid,"params":{"ref":good}})
+                )
+                .is_err());
+        }
+        for bad in [
+            json!({"path":path}),
+            json!({"resourceId":grant["resourceId"],"relative":"../other"}),
+            json!({"resourceId":"wrong"}),
+        ] {
+            assert!(st
+                .request(
+                    "conn",
+                    "a",
+                    &json!({"op":"fs.read.open","sessionId":sid,"params":{"ref":bad}})
+                )
+                .is_err());
+        }
+        let t = st.request(
+            "conn",
+            "a",
+            &json!({"op":"fs.read.open","sessionId":sid,"params":{"ref":good}}),
+        )?;
+        let mut text = String::new();
+        if let streams::Resource::Read(mut file, _) =
+            st.tickets.remove(s(&t, "ticket")?).unwrap().resource
+        {
+            file.read_to_string(&mut text)?;
+        }
+        assert_eq!(text, "authorized");
+        st.close("conn");
+        assert!(st.grants.is_empty());
+        Ok(())
+    }
 }

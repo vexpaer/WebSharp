@@ -5,9 +5,10 @@
   "packageManager": "pnpm@11.5.0",
   "scripts": {
     "build": "tsc && node build.mjs && cargo build --workspace --locked",
-    "test": "node --test tests/*.test.mjs",
-    "test:e2e": "node tests/integration.mjs",
-    "package:windows": "pwsh -File installer/package.ps1"
+    "test": "node --test tests/sdk.test.mjs",
+    "test:e2e": "node tests/integration.mjs && node tests/extension.mjs && node tests/browser.mjs",
+    "package:windows": "pwsh -File installer/package.ps1",
+    "benchmark": "node benchmarks/run.mjs"
   },
   "devDependencies": {
     "@types/chrome": "0.0.315",
