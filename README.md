@@ -4,7 +4,22 @@ Windows x64 开发预览版 0.1.0。Chrome MV3 扩展为经过授权的 HTTPS �
 
 **只对自己控制并审查过的网页授予 Full。** 同源后续代码、第三方脚本或 XSS 都可直接以当前 Windows 用户权限执行程序、读写文件和联网。撤权不会撤销已产生的副作用。Limited 只允许读取通过 Windows 选择器选定的单个文件。不要将 Full 授给公共演示站、公共托管域名或共享开发服务器。
 
-## 从 Windows 包运行
+## Windows 安装向导
+
+双击 <code>release/Positron-Setup.exe</code>，选择一个或多个浏览器。程序将运行时和扩展解压到当前用户的 <code>%LOCALAPPDATA%\Positron</code>，登记 Native Messaging，启动服务并检查握手。再次运行可以追加浏览器，未勾选的已有配置会保留。服务未设为登录自启，重新登录后运行安装目录中的 <code>Start.ps1</code>。
+
+| 浏览器 | 加载方式 |
+| --- | --- |
+| Edge | 在 <code>edge://extensions</code> 开启开发人员模式并加载向导指定的目录 |
+| Opera | 在 <code>opera://extensions</code> 开启开发者模式并加载指定目录 |
+| Chrome | 在 <code>chrome://extensions</code> 开启开发者模式并加载指定目录 |
+| Firefox 140+ | 当前缺少 Mozilla 签名。正式安装需同一构建的已签名 XPI，在 <code>about:addons</code> 选择从文件安装 |
+
+Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏览器生成独立扩展 ID。Edge 独立登记。Firefox 的已签名文件可放在 EXE 旁命名为 <code>Positron-Firefox.xpi</code>，也可以在向导中选择。打包前放入 release 目录会自动嵌入。向导比对内容，由 Firefox 验证签名。不要将未签名的 ZIP 改名安装。
+
+完成浏览器中的加载后，打开扩展，检查「运行时已连接」。浏览器授权、卸载步骤见下文。卸载需从各浏览器移除扩展。
+
+## 从 Windows ZIP 手动安装 Chrome 版
 
 1. 将整个 ZIP 解压到固定目录。在 Chrome 打开 `chrome://extensions`，启用开发者模式，选择“加载已解压的扩展程序”，选择包内 `extension` 目录，复制扩展 ID。
 2. 在解压目录用普通用户 PowerShell 运行以下命令。安装脚本创建用户专属目录与 Chrome 的 HKCU Native Messaging 登记，启动独立 Supervisor。无需安装 Node 或 Rust。扩展路径改变导致 ID 改变时需重新登记。
@@ -61,4 +76,4 @@ pnpm package:windows
 pnpm benchmark
 ```
 
-输出为 `release/Positron-Windows-x64.zip` 和 `release/extension.zip`。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
+输出为 `release/Positron-Setup.exe`、`release/Positron-Windows-x64.zip` 和 `release/extension.zip`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。

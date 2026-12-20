@@ -1,9 +1,11 @@
 type Args = Record<string, unknown>;
 const uuid = () => crypto.randomUUID();
+const firefox = chrome.runtime.getURL("").startsWith("moz-extension:");
 const credentials = (async () => {
-  await chrome.storage.local.setAccessLevel({
-    accessLevel: "TRUSTED_CONTEXTS",
-  });
+  if (!firefox)
+    await chrome.storage.local.setAccessLevel({
+      accessLevel: "TRUSTED_CONTEXTS",
+    });
   let { profile, token } = await chrome.storage.local.get(["profile", "token"]);
   if (!profile || !token) {
     profile = uuid();
@@ -74,6 +76,25 @@ const methods = new Set(
 );
 const peers = new Map<string, () => void>();
 async function current(tabId: number) {
+  // Firefox lacks Chromium's documentLifecycle. Probe the top frame's
+  // isolated world on each request, including after the consent prompt.
+  if (firefox) {
+    const [probe] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: () => {
+        if (location.protocol !== "https:" || self !== top) return null;
+        const scope = globalThis as typeof globalThis & {
+          positronDoc?: string;
+        };
+        return {
+          origin: location.origin,
+          doc: (scope.positronDoc ??= crypto.randomUUID()),
+        };
+      },
+    });
+    if (!probe?.result || probe.frameId !== 0) throw Error("DENIED");
+    return { ...probe.result, tabId };
+  }
   const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
   if (
     !frame ||
@@ -86,10 +107,14 @@ async function current(tabId: number) {
 chrome.runtime.onConnect.addListener((port) => {
   const sender = port.sender,
     tab = sender?.tab,
-    doc = sender?.documentId,
-    origin = sender?.origin;
+    doc = firefox
+      ? /^positron\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
+      : sender?.documentId,
+    origin =
+      firefox && sender?.url ? new URL(sender.url).origin : sender?.origin;
   if (
-    port.name !== "positron.web" ||
+    (!firefox && port.name !== "positron.web") ||
+    sender?.id !== chrome.runtime.id ||
     !tab?.id ||
     tab.incognito ||
     sender?.frameId !== 0 ||
@@ -181,9 +206,13 @@ async function ui(m: any) {
       throw Error("DENIED");
     const ctx = await current(m.tabId);
     await chrome.scripting.executeScript({
-      target: { tabId: m.tabId, documentIds: [ctx.doc] },
+      target: firefox
+        ? { tabId: m.tabId, frameIds: [0] }
+        : { tabId: m.tabId, documentIds: [ctx.doc] },
       files: ["bridge.js"],
     });
+    if (firefox && (await current(m.tabId)).doc !== ctx.doc)
+      throw Error("SESSION_EXPIRED");
     if (m.op === "attach") return true;
     const key = uuid();
     await chrome.storage.session.set({

@@ -16,3 +16,4 @@ Copy-Item -LiteralPath packages\web-sdk\dist,packages\web-sdk\package.json -Dest
 Compress-Archive -LiteralPath $out -DestinationPath "$out.zip" -Force
 Compress-Archive -Path 'dist\extension\*' -DestinationPath 'release\extension.zip' -Force
 Get-FileHash -LiteralPath "$out.zip",'release\extension.zip'
+& "$PSScriptRoot\build-setup.ps1"

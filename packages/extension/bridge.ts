@@ -1,10 +1,16 @@
-const scope = globalThis as typeof globalThis & { positronInjected?: boolean };
+const scope = globalThis as typeof globalThis & {
+  positronInjected?: boolean;
+  positronDoc?: string;
+};
 if (self === top && location.protocol === "https:" && !scope.positronInjected) {
   scope.positronInjected = true;
+  const name = chrome.runtime.getURL("").startsWith("moz-extension:")
+    ? "positron.web:" + (scope.positronDoc ??= crypto.randomUUID())
+    : "positron.web";
   let port: chrome.runtime.Port | undefined;
   const reply = (data: unknown) => window.postMessage(data, location.origin);
   function open() {
-    const channel = chrome.runtime.connect({ name: "positron.web" });
+    const channel = chrome.runtime.connect({ name });
     channel.onMessage.addListener(reply);
     channel.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;

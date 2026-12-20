@@ -2,7 +2,6 @@
 param()
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:LOCALAPPDATA Positron
-$reg='HKCU:\Software\Google\Chrome\NativeMessagingHosts\dev.positron.runtime'
 if (!(Test-Path -LiteralPath "$root\config\install.json")) { throw 'No installation found' }
 foreach ($folder in $root,"$root\bin","$root\config","$root\state","$root\spool") {
  if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link at $folder" }
@@ -15,7 +14,31 @@ if ($running) {
  $running.WaitForExit(5000) | Out-Null
  if (!$running.HasExited) { throw 'Supervisor is still running' }
 }
-if ((Test-Path $reg) -and ((Get-Item $reg).GetValue('') -eq "$root\config\host.json")) { Remove-Item -LiteralPath $reg -Confirm:$false }
+$manifests=foreach ($name in 'host','edge','chromium','dev.positron.runtime') { "$root\config\$name.json" }
+foreach ($vendor in 'Google\Chrome','Microsoft\Edge','Mozilla') {
+ $reg="HKCU:\Software\$vendor\NativeMessagingHosts\dev.positron.runtime"
+ if ((Test-Path -LiteralPath $reg) -and ((Get-Item -LiteralPath $reg).GetValue('') -in $manifests)) {
+  Remove-Item -LiteralPath $reg -Confirm:$false
+ }
+}
+foreach ($path in $manifests) {
+ if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
+}
+$extensions="$root\extensions"
+if (Test-Path -LiteralPath $extensions) {
+ if ((Get-Item -LiteralPath $extensions -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected extension link' }
+ foreach ($browser in 'Edge','Chrome','Opera','Firefox') {
+  $folder=Join-Path $extensions $browser
+  if (!(Test-Path -LiteralPath $folder)) { continue }
+  if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected browser link' }
+  foreach ($name in 'Positron-Firefox.xpi','manifest.json','ui.js','ui.css','popup.html','dashboard.html','trust.html','worker.js','bridge.js','icon16.png','icon32.png','icon48.png','icon128.png') {
+   $path=Join-Path $folder $name
+   if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
+  }
+  if (!(Get-ChildItem -LiteralPath $folder -Force)) { [IO.Directory]::Delete($folder) }
+ }
+ if (!(Get-ChildItem -LiteralPath $extensions -Force)) { [IO.Directory]::Delete($extensions) }
+}
 foreach ($file in 'bin\positron.exe','bin\positron-host.exe','bin\supervisor.exe','bin\positron-backend.exe','config\install.json','config\host.json','state\db.sqlite','state\db.sqlite-wal','state\db.sqlite-shm','state\lock','Start.ps1','Uninstall.ps1') {
  $path=Join-Path $root $file
  if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
