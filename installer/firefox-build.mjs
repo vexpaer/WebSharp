@@ -24,6 +24,27 @@ async function bundle(entry, outDir, file, name, formats = ["iife"]) {
 }
 const out = "dist/extension";
 mkdirSync(out, { recursive: true });
+const indicators = [];
+for (const [state, color] of Object.entries({
+  healthy: "#24d17c",
+  error: "#ff434d",
+  active: "#c14bff",
+})) {
+  for (const n of [16, 32, 48]) {
+    const name = state + n + ".png";
+    const svg = readFileSync("packages/ui/logo.svg", "utf8").replace(
+      "</svg>",
+      '<circle cx="50" cy="50" r="12" stroke="white" stroke-width="4" fill="' +
+        color +
+        '"/></svg>',
+    );
+    await sharp(Buffer.from(svg))
+      .resize(n)
+      .png()
+      .toFile(out + "/" + name);
+    indicators.push(name);
+  }
+}
 copyFileSync("packages/extension/manifest.json", out + "/manifest.json");
 for (const n of [16, 32, 48, 128])
   await sharp("packages/ui/logo.svg")
@@ -66,6 +87,7 @@ manifest.options_ui = { page: "dashboard.html", open_in_tab: true };
 writeFileSync(gecko + "/manifest.json", JSON.stringify(manifest, null, 2));
 for (const file of [
   ...Object.values(manifest.icons),
+  ...indicators,
   "popup.html",
   "dashboard.html",
   "trust.html",

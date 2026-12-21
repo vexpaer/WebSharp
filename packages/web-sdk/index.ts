@@ -43,25 +43,34 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
             new PositronError(
               code,
               ["NOT_CONNECTED", "AUTH_REQUIRED"].includes(code)
-                ? "Open the Positron extension to connect"
+                ? "Positron is unavailable. Check the extension and site access."
                 : code,
               id,
             ),
           );
         else resolve(value!);
       };
-      const abort = () => done("CANCELLED");
-      const timer = setTimeout(
-        () =>
-          done(
-            op === "session.open"
-              ? "NOT_CONNECTED"
-              : /spawn|shell|launch|terminal.open|fs.(move|remove|mkdir)/.test(
-                    op,
-                  )
-                ? "COMMIT_UNKNOWN"
-                : "TIMEOUT",
-          ),
+      const cancel = () =>
+        window.postMessage(
+          { bridge: "positron.cancel", id },
+          local ? "/" : origin,
+        );
+      const abort = () => {
+        cancel();
+        done("CANCELLED");
+      };
+      const timeout = () => {
+        cancel();
+        done(
+          op === "session.open"
+            ? "NOT_CONNECTED"
+            : /spawn|shell|launch|terminal.open|fs.(move|remove|mkdir)/.test(op)
+              ? "COMMIT_UNKNOWN"
+              : "TIMEOUT",
+        );
+      };
+      let timer = setTimeout(
+        timeout,
         call.timeoutMs ??
           (op === "session.open" ? 5000 : op === "fs.select" ? 120000 : 10000),
       );
@@ -72,10 +81,15 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           (local
             ? ["null", "file://"].includes(e.origin)
             : e.origin === origin) &&
-          m?.bridge === "positron.response" &&
-          m.id === id
-        )
-          done(m.ok ? undefined : (m.error?.code ?? "INTERNAL"), m.result);
+          m?.id === id
+        ) {
+          if (m.bridge === "positron.pending" && call.timeoutMs === undefined) {
+            clearTimeout(timer);
+            timer = setTimeout(timeout, op === "fs.select" ? 240000 : 125000);
+          }
+          if (m.bridge === "positron.response")
+            done(m.ok ? undefined : (m.error?.code ?? "INTERNAL"), m.result);
+        }
       }
       if (call.signal?.aborted) return abort();
       call.signal?.addEventListener("abort", abort, { once: true });

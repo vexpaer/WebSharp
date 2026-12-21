@@ -27,11 +27,15 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
       (local
         ? !["null", "file://"].includes(e.origin)
         : e.origin !== location.origin) ||
-      e.data?.bridge !== "positron.request"
+      !["positron.request", "positron.cancel"].includes(e.data?.bridge)
     )
       return;
     const { id, op, params, sessionId, v, operationKey } = e.data;
     if (typeof id !== "string" || id.length > 128) return;
+    if (e.data.bridge === "positron.cancel") {
+      port?.postMessage({ id, cancel: true });
+      return;
+    }
     try {
       const q = { v, id, op, params, sessionId, operationKey };
       if (new TextEncoder().encode(JSON.stringify(q)).length > 254000)

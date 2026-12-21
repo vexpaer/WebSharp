@@ -255,7 +255,7 @@ function Agent() {
       config(true);
       return;
     }
-    if (direct && (!rt || mode !== "full")) {
+    if (direct && (!rt || mode === "limited")) {
       settings();
       return;
     }
@@ -320,7 +320,7 @@ function Agent() {
                 },
                 ...messages,
               ],
-              !!rt && mode === "full" && allow,
+              !!rt && mode !== "limited" && allow,
               ctrl.signal,
               paint,
             );
@@ -334,9 +334,12 @@ function Agent() {
           ctrl.signal.throwIfAborted();
           const ok =
             !!rt &&
-            mode === "full" &&
-            (direct || allow) &&
-            (await new Promise<boolean>((resolve) => ask({ call, resolve })));
+            mode !== "limited" &&
+            (direct ||
+              (allow &&
+                (await new Promise<boolean>((resolve) =>
+                  ask({ call, resolve }),
+                ))));
           ask(undefined);
           let result = "用户拒绝了操作";
           ctrl.signal.throwIfAborted();
@@ -599,7 +602,7 @@ function Agent() {
                   title={cwd || "选择工作目录"}
                   onClick={() =>
                     run(async () => {
-                      if (!rt || mode !== "full") return settings();
+                      if (!rt || mode === "limited") return settings();
                       folder(
                         (
                           await rt.fs.select({

@@ -73,7 +73,7 @@ internal class Setup : Form {
         }
         next.EnabledChanged+=(s,e)=>next.BackColor=next.Enabled?Accent:Color.FromArgb(225,227,237);
         next.Enabled=false;
-        Line("安装本机服务并登记浏览器连接。最后一步需在浏览器内确认。",435,13,false,48);
+        Line("登录 Windows 时自动启动 Positron。安装后需在浏览器确认一次站点与文件访问权限。",435,13,false,48);
         Action("取消",40,496,96,false,(s,e)=>Close());
     }
     async void Install(object sender,EventArgs e) {
@@ -109,7 +109,7 @@ internal class Setup : Form {
         Line(ff?"2    点击齿轮 →「从文件安装附加组件」，打开下面的文件":"2    开启开发者模式，选择「加载已解压的扩展」，粘贴目录",292,15,true,44);
         var folder=runtime.Folder(browser);
         Field(ff?runtime.FirefoxPackage:folder,340,ff?"复制路径":"复制目录");
-        Line(ff?"核对扩展名 Positron 并确认添加。Firefox 会校验签名，安装后重启仍可使用。":"升级后请点「重新加载」。双击本地 HTML 使用时，还需在扩展详情中开启「允许访问文件网址」。",420,13,false,58);
+        Line(ff?"核对扩展名 Positron 并确认添加。Firefox 会校验签名，安装后重启仍可使用。":"升级后点「重新加载」。在详情中允许站点访问和「允许访问文件网址」。之后网页会自动请求连接。",420,13,false,58);
         Action("打开目录",40,496,110,false,(s,e)=>Process.Start("explorer.exe","\""+folder+"\""));
         var exe=Find(i);
         if(exe!=null) Action("打开浏览器",162,496,120,false,(s,e)=>{try{Process.Start(exe);}catch(Exception err){MessageBox.Show(err.Message);}});

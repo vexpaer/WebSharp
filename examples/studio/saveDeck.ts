@@ -69,8 +69,8 @@ export function useDeckSave(deck: Deck) {
       const destination = as ? null : previous;
       const conflict = "磁盘文件已变更，请用 Ctrl+Shift+S 另存副本";
       if (destination && "path" in destination) {
-        if (!rt || mode !== "full")
-          throw Error("请重新连接 Positron 并授予完全访问，或另存副本");
+        if (!rt || mode === "limited")
+          throw Error("请重新连接 Positron，或另存副本");
         const ref = { path: destination.path };
         const blob = await exportDeck(deck);
         if ((await rt.fs.stat(ref)).modifiedAt !== destination.modified)
@@ -162,7 +162,7 @@ export function useDeckSave(deck: Deck) {
         ? target.current.path
         : target.current.handle.name),
     pickNative:
-      rt && mode === "full"
+      rt && mode !== "limited"
         ? async (open: Open) => {
             const { path } = await rt.fs.select({
               kind: "file",

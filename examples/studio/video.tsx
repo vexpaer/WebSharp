@@ -437,7 +437,7 @@ function Video() {
             <FolderPlus />
             导入素材
           </button>
-          {rt && mode === "full" && (
+          {rt && mode !== "limited" && (
             <button
               onClick={() => run(async () => files([await nativeFile(rt)]))}
             >
@@ -763,7 +763,7 @@ function Video() {
             开始导出
           </button>
           <button onClick={() => run(() => start(true))}>实时录制</button>
-          {rt && mode === "full" && (
+          {rt && mode !== "limited" && (
             <button onClick={() => run(nativeRender)}>
               用本机 FFmpeg 逐帧导出 MP4…
             </button>

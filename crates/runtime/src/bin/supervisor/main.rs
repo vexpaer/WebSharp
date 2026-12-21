@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 use anyhow::{bail, ensure, Result};
 use positron::{home, read, send};
 use rusqlite::{params, Connection};
@@ -176,7 +177,7 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     profile = key.into();
                 }
                 return Ok(
-                    json!({"version":"0.1.0","major":1,"minor":0,"connectionId":conn,"maxControlBytes":positron::MAX,"port":state.port,"capabilities":["process","terminal","fs","stdio-framed-v1"]}),
+                    json!({"version":env!("CARGO_PKG_VERSION"),"major":1,"minor":0,"connectionId":conn,"maxControlBytes":positron::MAX,"port":state.port,"capabilities":["process","terminal","fs","stdio-framed-v1"]}),
                 );
             }
             ensure!(!profile.is_empty(), "DENIED");
@@ -206,8 +207,9 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                 && state
                     .sessions
                     .get(conn)
-                    .is_some_and(|v| v["sessionId"] == q["sessionId"] && v["mode"] == "full")
+                    .is_some_and(|v| v["sessionId"] == q["sessionId"] && v["mode"] != "limited")
             {
+                state.authorize(conn, &q)?;
                 drop(state);
                 let dialog = rfd::FileDialog::new();
                 let path = if q["params"]["kind"] == "directory" {

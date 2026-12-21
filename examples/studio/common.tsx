@@ -25,6 +25,7 @@ import {
   Download,
 } from "lucide-react";
 import "./studio.css";
+import { autoConnect } from "../autoConnect";
 export const apps = {
   agent: ["Agent", Sparkles, "#272729"],
   video: ["剪辑", Clapperboard, "#008979"],
@@ -174,6 +175,14 @@ export function mount(app: App, View: ComponentType) {
       [text, notice] = useState(""),
       [modal, settings] = useState(false),
       [busy, wait] = useState(false);
+    useEffect(
+      () =>
+        autoConnect((s, level) => {
+          session(s);
+          access(level);
+        }),
+      [],
+    );
     useEffect(() => {
       if (text) {
         const id = setTimeout(() => notice(""), 5500);
@@ -203,8 +212,8 @@ export function mount(app: App, View: ComponentType) {
               {rt
                 ? "已连接 · " + mode
                 : location.protocol === "file:"
-                  ? "先在浏览器的 Positron 扩展详情中开启「允许访问文件网址」。回到此页，点击工具栏里的 Positron，核对文件路径并授权，再点下方连接。刷新后需重新授权。"
-                  : "在可信 HTTPS 站点打开扩展，核对来源并授权，然后点击连接。完全访问允许当前来源使用你的 Windows 用户权限。"}
+                  ? "在扩展详情中开启「允许访问文件网址」后刷新。首次允许后自动连接，权限按文件路径保存。"
+                  : "确认扩展有权访问当前站点。首次允许后自动连接，可在扩展设置中更改权限。"}
             </p>
             <code style={{ overflowWrap: "anywhere" }}>
               {location.protocol === "file:"
@@ -512,7 +521,7 @@ export function Export({
         </button>
       ))}
       {rt &&
-        mode === "full" &&
+        mode !== "limited" &&
         Object.entries(items).map(([name, build]) => (
           <button
             key={name}

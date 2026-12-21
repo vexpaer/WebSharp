@@ -34,7 +34,7 @@ async function app(name) {
         path: resolve("dist/examples", url.pathname.slice(1)),
       });
     });
-  await p.goto(local ? origin : origin + "/" + name + ".html");
+
   p.setDefaultTimeout(9000);
   p.on("pageerror", console.error);
   assert((await host.call("grant.approve", { mode: "full" }, ctx)).ok);
@@ -63,7 +63,7 @@ async function app(name) {
     if (!r.ok && r.error.code !== "NOT_FOUND") console.log(q.op, r.error);
     return r;
   });
-  await p.evaluate(() =>
+  await p.addInitScript(() =>
     addEventListener("message", async (e) => {
       if (e.data?.bridge === "positron.request")
         postMessage(
@@ -72,8 +72,7 @@ async function app(name) {
         );
     }),
   );
-  await click(p, "本地连接");
-  await click(p, "连接 Positron");
+  await p.goto(local ? origin : origin + "/" + name + ".html");
   await p.getByText("已连接", { exact: true }).waitFor();
   return p;
 }
@@ -81,7 +80,6 @@ try {
   const agent = await app("agent");
   await agent.locator("textarea").fill("/run Write-Output PositronTest");
   await click(agent, "发送");
-  await click(agent, "允许本次");
   await agent.locator(".tool").waitFor();
   assert.match(
     await agent.locator(".tool pre").textContent(),

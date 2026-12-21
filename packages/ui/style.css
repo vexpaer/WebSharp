@@ -273,3 +273,32 @@ a {
     transition: none !important;
   }
 }
+.trust {
+  margin: 0 auto;
+  gap: 16px;
+  padding: 22px;
+}
+.trust img {
+  margin-bottom: 10px;
+}
+.trust pre {
+  max-height: 175px;
+  unicode-bidi: plaintext;
+}
+.trust .choices {
+  display: flex;
+  gap: 8px;
+}
+.trust .choices button {
+  flex: 1;
+  min-height: 40px;
+}
+.trust .card {
+  gap: 12px;
+}
+details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  margin: 8px 0;
+}

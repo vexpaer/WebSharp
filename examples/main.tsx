@@ -1,3 +1,4 @@
+import {autoConnect} from "./autoConnect";
 import { connect, type Session, type Job } from "@positron/sdk";
 import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,6 +28,7 @@ function Example() {
     [api, url] = useState(""),
     [prompt, question] = useState("");
   const [page, setPage] = useState(0);
+  useEffect(()=>autoConnect((s,level)=>{set(s);status(level);}),[]);
   const box = useRef<HTMLDivElement>(null);
   const run = (f: () => Promise<unknown>) => {
     error("");
@@ -144,8 +146,7 @@ function Example() {
       )}
       {!rt ? (
         <p className="card">
-          Open Positron in your browser toolbar to authorize this local HTML document or HTTPS site,
-          then connect.
+          Connecting automatically. Allow the first request in Positron. If no prompt appears, check site or file access.
         </p>
       ) : (
         <>

@@ -14,11 +14,18 @@ test("public protocol has no management methods", () => {
     methods.every((o) => !o.startsWith("admin.") && !o.startsWith("grant.")),
   );
 });
-test("no permanent host access at install", () => {
+test("automatic bridge is top-level only on HTTPS and local files", () => {
   const manifest = JSON.parse(readFileSync("dist/extension/manifest.json"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.host_permissions, undefined);
-  assert.equal(manifest.content_scripts, undefined);
+  assert.deepEqual(manifest.host_permissions, ["https://*/*", "file:///*"]);
+  assert.deepEqual(manifest.content_scripts, [
+    {
+      matches: manifest.host_permissions,
+      js: ["bridge.js"],
+      all_frames: false,
+      run_at: "document_start",
+    },
+  ]);
 });
 test("compute threshold is inclusive and does not override acceptance status", async () => {
   const { compare } = await import("../benchmarks/targets.mjs");

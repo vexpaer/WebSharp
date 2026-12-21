@@ -20,6 +20,7 @@ type Grant = {
   mode: string;
   remember: boolean;
   createdAt: string;
+  rules?: Record<string, { op: string; decision: string; at: string }>;
 };
 type Status = {
   snapshot: SystemSnapshot;
@@ -42,14 +43,15 @@ function App() {
   const [status, set] = useState<Status>(),
     [tab, setTab] = useState(key || "Applications"),
     [origin, site] = useState(""),
-    [tabId, target] = useState<number>(),
-    [mode, select] = useState(""),
-    [remember, save] = useState(false),
+    [intent, setIntent] = useState<{ op: string; params: unknown }>(),
+    [address, addressChange] = useState(""),
     [error, fail] = useState(""),
     [offline, lost] = useState(""),
     [busy, lock] = useState(false),
     [theme, appearance] = useState("normal"),
-    [lang, language] = useState("en"),
+    [lang, language] = useState(
+      navigator.language.startsWith("zh") ? "zh" : "en",
+    ),
     [logs, show] = useState(""),
     [query, filter] = useState("");
   const t = (en: string, zh: string) => (lang === "zh" ? zh : en);
@@ -72,19 +74,22 @@ function App() {
   useEffect(() => {
     chrome.storage.local.get(["theme", "lang"]).then((x) => {
       appearance(x.theme ?? "normal");
-      language(x.lang ?? "en");
+      if (x.lang) language(x.lang);
     });
     if (trust) {
       addEventListener("keydown", (e) => {
         if (e.key === "Escape") window.close();
       });
-      run(async () => site((await ask("intent", { key })).origin));
+      run(async () => {
+        const info = await ask("intent", { key });
+        site(info.origin);
+        setIntent(info);
+      });
       return;
     }
     if (popup)
       chrome.tabs.query({ active: true, currentWindow: true }).then(([a]) => {
         if (a && !a.incognito && siteKey(a.url)) {
-          target(a.id);
           site(siteKey(a.url));
         }
       });
@@ -106,7 +111,7 @@ function App() {
     document.documentElement.lang = lang;
   }, [theme, lang]);
   const local = origin.startsWith("file:");
-  const grant = !local && status?.grants.find((g) => g.origin === origin);
+  const grant = status?.grants.find((g) => g.origin === origin);
   const active =
     status?.jobs.filter((j) =>
       ["running", "starting", "stopping"].includes(j.state),
@@ -119,106 +124,171 @@ function App() {
     </p>
   );
   const logo = <img alt="" width="48" src="icon128.png" />;
-  if (trust)
+
+  function setMode(origin: string, mode: string) {
+    if (!origin) return;
+    if (
+      mode === "full" &&
+      !confirm(
+        displaySite(origin) +
+          "\n\n" +
+          t(
+            "Full access lets all scripts at this address execute commands and modify local files without further prompts, including after a restart. Continue?",
+            "完全访问允许此地址的所有脚本执行命令和修改文件，以后无需确认，重启后仍然有效。是否继续？",
+          ),
+      )
+    )
+      return;
+    run(async () => {
+      await ask("mode", { origin, mode });
+      addressChange("");
+      await refresh();
+    });
+  }
+  function selector(origin: string, mode?: string) {
+    return (
+      <select
+        disabled={busy || !status || !origin}
+        aria-label={t("Access level", "权限模式")}
+        value={mode ?? ""}
+        onChange={(e) => setMode(origin, e.target.value)}
+      >
+        {!mode && (
+          <option disabled value="">
+            {t("Ask on first use", "首次询问")}
+          </option>
+        )}
+        {mode === "limited" && (
+          <option disabled value="limited">
+            {t("Read only", "只读")}
+          </option>
+        )}
+        <option value="basic">{t("Basic", "基础权限")}</option>
+        <option value="full">{t("Full access", "完全访问")}</option>
+        <option value="blocked">{t("Blocked", "已拒绝")}</option>
+      </select>
+    );
+  }
+  if (trust) {
+    const connecting = !intent || intent.op === "session.open";
+    const labels: Record<string, string> = {
+      "process.spawn": "运行程序",
+      "process.shell": "执行命令",
+      "terminal.open": "启动交互终端",
+      "service.launch": "启动本机服务",
+      "fs.select": "打开文件选择器",
+      "fs.stat": "查看文件信息",
+      "fs.list": "列出目录",
+      "fs.read.open": "读取文件",
+      "fs.write.open": "写入文件",
+      "fs.remove": "删除文件或目录",
+      "fs.move": "移动文件或目录",
+      "fs.mkdir": "创建目录",
+      "fs.watch.subscribe": "监听文件变化",
+      "system.snapshot": "读取硬件使用情况",
+      "environment.inspect": "读取系统环境",
+      "environment.resolve": "查找本机程序",
+      "job.list": "读取任务列表",
+      "job.output.open": "读取任务输出",
+      "job.stop": "停止任务",
+      "job.input.open": "向任务写入数据",
+    };
+    const op = intent?.op ?? "";
+    const answer = (decision: string) =>
+      run(async () => {
+        await ask("answer", { key, decision });
+        window.close();
+      });
     return (
       <main className="trust">
         <div>
           {logo}
-          <h1>{t("Connect to Positron", "连接 Positron")}</h1>
-          <p dir="ltr">{displaySite(origin)}</p>
-          {local && (
-            <small>
-              {t(
-                "This HTML document only. Reloading requires new approval.",
-                "仅限当前 HTML 文档，刷新后需重新授权。",
-              )}
-            </small>
-          )}
-        </div>
-        <section>
-          {(["full", "limited"] as const).map((m) => (
-            <button
-              className="choice"
-              key={m}
-              aria-pressed={mode === m}
-              onClick={() => {
-                select(m);
-                save(false);
-              }}
-            >
-              {m === "full" ? <Zap /> : <Shield />}
-              <span className="grow">
-                {m === "full"
-                  ? t("Full access", "完全访问")
-                  : t("Limited access", "受限访问")}
-                <small>
-                  {m === "full"
-                    ? t(
-                        "Run programs, use hardware and read or write files.",
-                        "运行程序、使用硬件和读写文件。",
-                      )
-                    : t(
-                        "Read one file you choose in Windows. This document only.",
-                        "仅当前文档可读取你在 Windows 中选择的单个文件。",
-                      )}
-                </small>
-              </span>
-              {mode === m ? <CheckCircle2 /> : <Circle />}
-            </button>
-          ))}
-        </section>
-        {mode === "full" && (
-          <section>
-            <p className="card grow">
-              {local
-                ? t(
-                    "All scripts in this document can run programs and change files as your Windows user. Only allow HTML you trust.",
-                    "此文档内的所有脚本都能以你的 Windows 身份运行程序和修改文件。请仅授权可信的 HTML。",
-                  )
-                : t(
-                    "This site and future code from the same origin can run Bash or PowerShell as your Windows user, use the GPU and network, and change your files without further prompts. Revoking access cannot undo earlier actions.",
-                    "此来源和后续同源代码可用你的 Windows 权限执行 Bash 或 PowerShell、调用 GPU 和网络、修改文件，无需逐条确认。撤销无法回退已执行的操作。",
-                  )}
-            </p>
-            {!local && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => save(e.target.checked)}
-                />
-                {t("Remember this decision", "记住此授权")}
-              </label>
-            )}
-          </section>
-        )}
-        {alert}
-        <section>
-          <button
-            disabled={!origin || !mode || busy}
-            className="primary"
-            onClick={() =>
-              run(async () => {
-                if (
-                  remember &&
-                  !(await chrome.permissions.request({
-                    origins: ["https://" + new URL(origin).hostname + "/*"],
-                  }))
+          <h1>
+            {connecting
+              ? t(
+                  "Allow this page to use Positron?",
+                  "允许此网页使用 Positron？",
                 )
-                  throw Error("DENIED");
-                await ask("approve", { key, mode, remember });
-                window.close();
-              })
-            }
-          >
-            {t("Allow access", "允许访问")}
-          </button>
-          <button onClick={() => window.close()}>
-            {t("Don't allow", "拒绝")}
-          </button>
+              : t(
+                  "Allow this operation?",
+                  "允许" + (labels[op] ?? "此操作") + "？",
+                )}
+          </h1>
+        </div>
+        <section className="card">
+          <b dir="ltr">{displaySite(origin)}</b>
+          {connecting ? (
+            <p>
+              {t(
+                "Basic access connects automatically on future visits. Files and commands require separate permission.",
+                "允许后将自动连接。访问文件、运行程序等操作仍会单独询问。",
+              )}
+            </p>
+          ) : (
+            <>
+              <small>{op}</small>
+              <pre dir="ltr">
+                {JSON.stringify(intent.params ?? {}, null, 2).replace(
+                  /[\u202a-\u202e\u2066-\u2069]/g,
+                  (c) => encodeURIComponent(c),
+                )}
+              </pre>
+              {[
+                "process.spawn",
+                "process.shell",
+                "terminal.open",
+                "service.launch",
+              ].includes(op) && (
+                <b className="danger">
+                  {t(
+                    "This process can access your computer, including files and network. Approval includes its input and output.",
+                    "程序能以你的身份访问文件和网络。授权包含本次任务的输入、输出和控制。",
+                  )}
+                </b>
+              )}
+            </>
+          )}
+          <small>
+            {connecting
+              ? t(
+                  "You can change this later in Applications.",
+                  "可在扩展的应用设置中更改。",
+                )
+              : t(
+                  "Always and deny remember this operation with these exact parameters.",
+                  "始终及拒绝仅记住当前操作和相同参数，可在应用设置中重置。",
+                )}
+          </small>
         </section>
+        {alert}
+        <div className="choices">
+          {!connecting && (
+            <button
+              className="primary"
+              disabled={!intent || busy}
+              onClick={() => answer("once")}
+            >
+              {t("Only this time", "仅本次")}
+            </button>
+          )}
+          <button
+            disabled={!intent || busy}
+            className={connecting ? "primary" : ""}
+            onClick={() => answer("always")}
+          >
+            {connecting ? t("Allow access", "允许") : t("Always", "始终")}
+          </button>
+          <button
+            className="danger"
+            disabled={!intent || busy}
+            onClick={() => answer("deny")}
+          >
+            {t("Deny", "拒绝")}
+          </button>
+        </div>
       </main>
     );
+  }
   return (
     <main className={popup ? "popup" : ""}>
       <header>
@@ -300,39 +370,9 @@ function App() {
                     "请打开本地 HTML 或 HTTPS 网页",
                   )}
               </b>
-              <small>
-                {local
-                  ? t("This document only", "仅当前文档")
-                  : grant
-                    ? grant.mode + " access"
-                    : status
-                      ? t("Not authorized", "未授权")
-                      : "—"}
-              </small>
+              <small>{t("Automatic connection", "自动连接")}</small>
             </div>
-            <button
-              disabled={busy || !status || !origin}
-              onClick={() =>
-                run(async () => {
-                  if (
-                    local &&
-                    !chrome.runtime.getURL("").startsWith("moz-extension:") &&
-                    !(await chrome.extension.isAllowedFileSchemeAccess())
-                  )
-                    throw Error(
-                      t(
-                        "Enable access to file URLs in the extension details.",
-                        "请在扩展详情中开启「允许访问文件网址」。",
-                      ),
-                    );
-                  return grant
-                    ? ask("attach", { tabId, origin }).then(() => dashboard())
-                    : ask("begin", { tabId, origin });
-                })
-              }
-            >
-              {grant ? t("Manage", "管理") : t("Connect", "连接")}
-            </button>
+            {selector(origin, grant?.mode)}
           </div>
           {(local || !origin) && (
             <small>
@@ -417,8 +457,8 @@ function App() {
               {status && !status.grants.length && (
                 <p className="card">
                   {t(
-                    "No authorized sites. Open the toolbar on an HTTPS page to connect.",
-                    "暂无授权。请在 HTTPS 网页上打开扩展连接。",
+                    "Sites appear here after their first request.",
+                    "网页首次请求连接后会显示在这里。",
                   )}
                 </p>
               )}
@@ -427,6 +467,35 @@ function App() {
                   <Globe />
                   <div className="grow">
                     <b>{displaySite(g.origin)}</b>
+                    {Object.keys(g.rules ?? {}).length > 0 && (
+                      <details>
+                        <summary>
+                          {t("Remembered rules", "已记住的权限")} ·{" "}
+                          {Object.keys(g.rules ?? {}).length}
+                        </summary>
+                        {Object.entries(g.rules ?? {}).map(([key, r]) => (
+                          <div className="row" key={key}>
+                            <small>
+                              {r.op} ·{" "}
+                              {r.decision === "always"
+                                ? t("Always", "始终")
+                                : t("Deny", "拒绝")}{" "}
+                              · {new Date(r.at).toLocaleString()}
+                            </small>
+                            <button
+                              onClick={() =>
+                                run(async () => {
+                                  await ask("reset", { origin: g.origin, key });
+                                  await refresh();
+                                })
+                              }
+                            >
+                              {t("Reset", "重置")}
+                            </button>
+                          </div>
+                        ))}
+                      </details>
+                    )}
                     <small>
                       {g.mode} ·{" "}
                       {g.remember
@@ -435,6 +504,7 @@ function App() {
                       · {new Date(g.createdAt).toLocaleString()}
                     </small>
                   </div>
+                  {selector(g.origin, g.mode)}
                   {[false, true].map((stop) => (
                     <button
                       key={String(stop)}
@@ -553,6 +623,30 @@ function App() {
           )}
           {tab === "Settings" && (
             <section className="card">
+              <h2>{t("Website permissions", "网页权限")}</h2>
+              <div className="row">
+                <input
+                  className="grow"
+                  placeholder="https://…  /  file:///C:/…/demo.html"
+                  value={address}
+                  onChange={(e) => addressChange(e.target.value)}
+                />
+                {selector(
+                  siteKey(address),
+                  status?.grants.find((g) => g.origin === siteKey(address))
+                    ?.mode,
+                )}
+              </div>
+              <small>
+                {displaySite(siteKey(address)) ||
+                  t(
+                    "Enter an HTTPS address or a local HTML URL. Manage existing rules under Applications.",
+                    "填写 HTTPS 地址或本地 HTML 的文件网址。在「应用」中可管理已保存的权限。",
+                  )}
+              </small>
+              <button onClick={() => setTab("Applications")}>
+                {t("Manage permissions", "管理已授权网页")}
+              </button>
               <label>
                 {t("Appearance", "外观")}
                 <select

@@ -29,7 +29,27 @@ fn main() -> Result<()> {
         ),
         "DENIED"
     );
-    let mut p = pipe(&c)?;
+    // Browser startup can race Windows logon. The supervisor's exclusive
+    // lock makes simultaneous starts safe across browsers.
+    let mut p = match pipe(&c) {
+        Ok(p) => p,
+        Err(_) if c["autoStart"] == true => {
+            use std::process::{Command, Stdio};
+            Command::new(home().join("bin/supervisor.exe"))
+                .current_dir(home().join("bin"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            (0..50)
+                .find_map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    pipe(&c).ok()
+                })
+                .ok_or_else(|| anyhow::anyhow!("NOT_CONNECTED"))?
+        }
+        Err(e) => return Err(e),
+    };
     auth(&mut p, &c)?;
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();

@@ -34,6 +34,76 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
     }
 }
 impl State {
+    // Only the extension worker may attach a decision. Page messages are
+    // reconstructed from an allowlist and never supply this envelope.
+    pub fn authorize(&mut self, conn: &str, q: &V) -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let session = self
+            .sessions
+            .get(conn)
+            .ok_or(anyhow::anyhow!("SESSION_EXPIRED"))?;
+        ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
+        if session["mode"] != "basic" {
+            return Ok(());
+        }
+        let op = s(q, "op")?;
+        let p = &q["params"];
+        if matches!(
+            op,
+            "session.info" | "session.close" | "fs.watch.next" | "subscription.close"
+        ) {
+            return Ok(());
+        }
+        // A launched task includes its own streams and lifecycle, never
+        // another document's tasks or the account-wide job list.
+        if matches!(
+            op,
+            "job.get"
+                | "job.stop"
+                | "job.output.open"
+                | "job.input.open"
+                | "job.closeStdin"
+                | "terminal.resize"
+                | "service.get"
+                | "service.stop"
+                | "service.channel.open"
+        ) && p["id"]
+            .as_str()
+            .and_then(|k| self.jobs.get(k))
+            .is_some_and(|j| j.owner == session["sessionId"])
+        {
+            return Ok(());
+        }
+        let app = s(session, "app")?;
+        let key = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
+        let grant = self.grants.get_mut(app).ok_or(anyhow::anyhow!("REVOKED"))?;
+        ensure!(grant["generation"] == session["generation"], "REVOKED");
+        match grant["rules"][&key]["decision"].as_str() {
+            Some("always") => return Ok(()),
+            Some("deny") => bail!("DENIED"),
+            _ => {}
+        }
+        let decision = q["decision"].as_str().unwrap_or("");
+        if decision == "once" {
+            return Ok(());
+        }
+        ensure!(matches!(decision, "always" | "deny"), "PERMISSION_REQUIRED");
+        ensure!(
+            grant["rules"].as_object().map_or(0, |r| r.len()) < 256,
+            "RESOURCE_EXHAUSTED"
+        );
+        let mut next = grant.clone();
+        next["rules"][&key] = json!({"op":op,"decision":decision,"at":now()});
+        if flag(grant, "remember") {
+            self.db.execute(
+                "UPDATE grants SET data=? WHERE app=?",
+                params![next.to_string(), app],
+            )?;
+        }
+        *grant = next;
+        ensure!(decision == "always", "DENIED");
+        Ok(())
+    }
     pub fn close(&mut self, conn: &str) {
         self.tickets.retain(|_, x| x.conn != conn);
         self.cursors.retain(|_, x| x.owner != conn);
@@ -118,6 +188,14 @@ impl State {
         let op = s(q, "op")?;
         let p = &q["params"];
         let prefix = format!("{profile}|");
+        if op == "admin.ping" {
+            let active = self.jobs.values().any(|j| {
+                j.app.starts_with(&prefix)
+                    && j.info["endedAt"].is_null()
+                    && j.info["state"] != "unknown"
+            });
+            return Ok(json!({"active":active,"version":env!("CARGO_PKG_VERSION")}));
+        }
         if op == "admin.status" {
             let snapshot = self.snapshot();
             let grants: Vec<_> = self
@@ -138,7 +216,7 @@ impl State {
                 })
                 .collect();
             return Ok(
-                json!({"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":"0.1.0","sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
+                json!({"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
             );
         }
         if op == "admin.stop" || op == "admin.logs" {
@@ -162,7 +240,7 @@ impl State {
         }
         if matches!(
             op,
-            "grant.approve" | "grant.revoke" | "session.open" | "grant.expire"
+            "grant.approve" | "grant.revoke" | "session.open" | "grant.expire" | "grant.reset"
         ) {
             let origin = s(q, "origin")?;
             let url = url::Url::parse(origin)?;
@@ -178,8 +256,7 @@ impl State {
                         && bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
                         && bytes.get(2..4) == Some(b":/")
                         && (path.ends_with(".html") || path.ends_with(".htm"))
-                        && !["%00", "%2f", "%5c"].iter().any(|s| path.contains(s))
-                        && !flag(p, "remember"),
+                        && !["%00", "%2f", "%5c"].iter().any(|s| path.contains(s)),
                     "DENIED"
                 );
             }
@@ -188,6 +265,26 @@ impl State {
                 "DENIED"
             );
             let app = format!("{prefix}{origin}");
+            if op == "grant.reset" {
+                let grant = self
+                    .grants
+                    .get_mut(&app)
+                    .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
+                let mut next = grant.clone();
+                if let Some(key) = p["key"].as_str() {
+                    if let Some(rules) = next["rules"].as_object_mut() {
+                        rules.remove(key);
+                    }
+                } else {
+                    next["rules"] = json!({});
+                }
+                self.db.execute(
+                    "UPDATE grants SET data=? WHERE app=?",
+                    params![next.to_string(), app],
+                )?;
+                *grant = next;
+                return Ok(V::Null);
+            }
             if op == "grant.revoke" {
                 self.revoke(&app, flag(p, "stop"))?;
                 return Ok(V::Null);
@@ -208,12 +305,21 @@ impl State {
                 let mode = s(p, "mode")?;
                 let remember = flag(p, "remember");
                 ensure!(
-                    mode == "full"
+                    matches!(mode, "full" | "basic" | "blocked")
                         || (mode == "limited" && !remember && self.pending.contains_key(conn)),
                     "INVALID_ARGUMENT"
                 );
+                let rules = self
+                    .grants
+                    .get(&app)
+                    .filter(|g| remember && flag(g, "remember"))
+                    .and_then(|g| g.get("rules"))
+                    .cloned();
                 self.revoke(&app, false)?;
                 let mut grant = json!({"origin":origin,"doc":doc,"mode":mode,"remember":remember,"generation":id(),"createdAt":now()});
+                if let Some(rules) = rules {
+                    grant["rules"] = rules;
+                }
                 if mode == "limited" {
                     let file = self.pending.remove(conn).unwrap();
                     self.limited.insert(app.clone(), file);
@@ -233,11 +339,9 @@ impl State {
                 .grants
                 .get(&app)
                 .ok_or(anyhow::anyhow!("AUTH_REQUIRED"))?;
-            ensure!(
-                (!local && flag(g, "remember")) || g["doc"] == doc,
-                "AUTH_REQUIRED"
-            );
-            let session = json!({"app":app,"origin":origin,"mode":g["mode"],"doc":doc,"sessionId":id(),"generation":g["generation"],"capabilities":if g["mode"]=="full"{vec!["fs","terminal","process","stdio-framed-v1"]}else{vec!["fs.read"]}});
+            ensure!(g["mode"] != "blocked", "DENIED");
+            ensure!(flag(g, "remember") || g["doc"] == doc, "AUTH_REQUIRED");
+            let session = json!({"app":app,"origin":origin,"mode":g["mode"],"doc":doc,"sessionId":id(),"generation":g["generation"],"capabilities":if g["mode"]=="full"{vec!["fs","terminal","process","stdio-framed-v1"]}else if g["mode"]=="basic"{vec!["ask"]}else{vec!["fs.read"]}});
             self.sessions.insert(conn.into(), session.clone());
             return Ok(session["sessionId"].clone());
         }
@@ -248,6 +352,9 @@ impl State {
             .clone();
         ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
         let app = s(&session, "app")?;
+        if op != "fs.select" || !self.picked.contains_key(conn) {
+            self.authorize(conn, q)?;
+        }
         let owner = s(&session, "sessionId")?;
         if op == "session.info" {
             return Ok(
@@ -288,7 +395,7 @@ impl State {
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
             "environment.inspect" => Ok(
-                json!({"platform":"windows","arch":std::env::consts::ARCH,"runtimeVersion":"0.1.0","osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
+                json!({"platform":"windows","arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
             ),
             "process.spawn" | "process.shell" | "terminal.open" | "service.launch" => {
                 if let Some(key) = q["operationKey"].as_str() {

@@ -14,6 +14,10 @@ if ($running) {
  $running.WaitForExit(5000) | Out-Null
  if (!$running.HasExited) { throw 'Supervisor is still running' }
 }
+$run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if ((Get-ItemPropertyValue -LiteralPath $run -Name 'Positron Supervisor' -ErrorAction SilentlyContinue) -eq ('"'+$root+'\bin\supervisor.exe"')) {
+ Remove-ItemProperty -LiteralPath $run -Name 'Positron Supervisor' -Confirm:$false
+}
 $manifests=foreach ($name in 'host','edge','chromium','dev.positron.runtime') { "$root\config\$name.json" }
 foreach ($vendor in 'Google\Chrome','Microsoft\Edge','Mozilla') {
  $reg="HKCU:\Software\$vendor\NativeMessagingHosts\dev.positron.runtime"
@@ -31,7 +35,7 @@ if (Test-Path -LiteralPath $extensions) {
   $folder=Join-Path $extensions $browser
   if (!(Test-Path -LiteralPath $folder)) { continue }
   if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected browser link' }
-  foreach ($name in 'Positron-Firefox.xpi','manifest.json','ui.js','ui.css','popup.html','dashboard.html','trust.html','worker.js','bridge.js','icon16.png','icon32.png','icon48.png','icon128.png') {
+  foreach ($name in 'Positron-Firefox.xpi','manifest.json','ui.js','ui.css','popup.html','dashboard.html','trust.html','worker.js','bridge.js','icon16.png','icon32.png','icon48.png','icon128.png','healthy16.png','healthy32.png','healthy48.png','active16.png','active32.png','active48.png','error16.png','error32.png','error48.png') {
    $path=Join-Path $folder $name
    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
   }

@@ -1,18 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Positron",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Connect a trusted local HTML file or HTTPS site to your Windows runtime.",
   "permissions": [
     "nativeMessaging",
     "storage",
-    "activeTab",
+    "alarms",
     "scripting",
     "webNavigation"
   ],
-  "optional_host_permissions": [
-    "https://*/*",
-    "file:///*"
+  "host_permissions": ["https://*/*", "file:///*"],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "file:///*"],
+      "js": ["bridge.js"],
+      "all_frames": false,
+      "run_at": "document_start"
+    }
   ],
   "icons": {
     "16": "icon16.png",

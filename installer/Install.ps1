@@ -15,9 +15,12 @@ foreach ($exe in 'positron','supervisor','positron-host','positron-backend') { C
 Copy-Item -LiteralPath "$PSScriptRoot\Start.ps1","$PSScriptRoot\Uninstall.ps1" -Destination $root
 $origin="chrome-extension://$($ExtensionId.ToLowerInvariant())/"
 $utf8=New-Object System.Text.UTF8Encoding($false)
-$install=@{origin=$origin;pipe="\\.\pipe\positron-$sid-$([guid]::NewGuid())";secret="$([guid]::NewGuid())$([guid]::NewGuid())"}
+$install=@{autoStart=$true;origin=$origin;pipe="\\.\pipe\positron-$sid-$([guid]::NewGuid())";secret="$([guid]::NewGuid())$([guid]::NewGuid())"}
 [IO.File]::WriteAllText("$root\config\install.json",($install|ConvertTo-Json),$utf8)
 $manifest=@{name='dev.positron.runtime';description='Positron Native Host';path="$root\bin\positron-host.exe";type='stdio';allowed_origins=@($origin)}
 [IO.File]::WriteAllText("$root\config\host.json",($manifest|ConvertTo-Json),$utf8)
 New-Item -Path $reg -Value "$root\config\host.json" -Force | Out-Null
+$run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (!(Test-Path -LiteralPath $run)) {New-Item -Path $run | Out-Null}
+Set-ItemProperty -LiteralPath $run -Name 'Positron Supervisor' -Value ('"'+$root+'\bin\supervisor.exe"')
 & "$root\Start.ps1"

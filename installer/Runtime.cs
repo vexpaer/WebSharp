@@ -179,7 +179,10 @@ internal sealed class Runtime {
             }
             SaveJson(path,host);
         }
+        config["autoStart"]=true;
         SaveJson(install,config);
+        if(!sandbox) using(var run=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+            run.SetValue("Positron Supervisor","\""+Bin("supervisor")+"\"",RegistryValueKind.String);
         if(!sandbox) foreach(var pair in Registrations)
             using(var key=Registry.CurrentUser.CreateSubKey(pair.Key)) key.SetValue("",pair.Value,RegistryValueKind.String);
     }

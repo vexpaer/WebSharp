@@ -39,8 +39,7 @@ class Check {
             Require(rt.Doctor());
             rt.StopForUpgrade(new byte[0]);
             Require(!rt.Doctor());
-            rt.Start();
-            Require(rt.Doctor());
+            // The first authorized native host should recover the runtime.
             foreach(var file in rt.Registrations.Values) {
                 var host=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
                 var args=host.ContainsKey("allowed_extensions") ? new[]{"\""+file+"\" "+Runtime.Gecko} :
@@ -58,7 +57,8 @@ class Check {
                     }
                 }
             }
-            Console.WriteLine("PASS setup + upgrade + 4 browser host handshakes");
+            Require(rt.Doctor());
+            Console.WriteLine("PASS setup + upgrade + cold start + 4 browser host handshakes");
         } finally {
             var cli=Path.Combine(root,"bin","positron.exe");
             if(File.Exists(cli)) {

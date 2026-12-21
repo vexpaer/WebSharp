@@ -86,7 +86,7 @@ export interface FileStat extends FileEntry {
 export interface Session {
   info(): Promise<{
     origin: string;
-    mode: "full" | "limited";
+    mode: "full" | "limited" | "basic";
     capabilities: string[];
   }>;
   disconnect(): Promise<void>;

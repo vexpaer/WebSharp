@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 const extension = resolve("dist/extension");
 const ctx = await chromium.launchPersistentContext("", {
   channel: "chromium",
+  locale: "en-US",
   headless: true,
   ignoreDefaultArgs: ["--disable-extensions"],
   args: ["--load-extension=" + extension],

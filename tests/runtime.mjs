@@ -31,10 +31,12 @@ export async function runtime(extension = "a".repeat(32)) {
     origin: "chrome-extension://" + extension + "/",
   };
   writeFileSync(join(root, "config/install.json"), JSON.stringify(config));
-  const server = spawn(bin("supervisor"), [], {
-    windowsHide: true,
-    stdio: "inherit",
-  });
+  const launch = () =>
+    spawn(bin("supervisor"), [], {
+      windowsHide: true,
+      stdio: "inherit",
+    });
+  let server = launch();
   const hosts = new Set();
   const close = async () => {
     for (const host of hosts) host.kill();
@@ -42,19 +44,31 @@ export async function runtime(extension = "a".repeat(32)) {
     await sleep(300);
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   };
-  for (let i = 0; i < 50; i++) {
-    try {
-      execFileSync(bin("positron"), ["doctor", "--json"], {
-        windowsHide: true,
-      });
-      break;
-    } catch {
-      await sleep(100);
-      if (i === 49) {
-        await close();
-        throw Error("Doctor failed");
+  async function ready() {
+    for (let i = 0; i < 50; i++) {
+      try {
+        execFileSync(bin("positron"), ["doctor", "--json"], {
+          windowsHide: true,
+        });
+        break;
+      } catch {
+        await sleep(100);
+        if (i === 49) {
+          await close();
+          throw Error("Doctor failed");
+        }
       }
     }
+  }
+  await ready();
+  async function restart() {
+    for (const host of hosts) host.kill();
+    await new Promise((resolve) => {
+      server.once("exit", resolve);
+      server.kill();
+    });
+    server = launch();
+    await ready();
   }
   const profile = uuid(),
     token = uuid();
@@ -99,5 +113,5 @@ export async function runtime(extension = "a".repeat(32)) {
     if (!hello.ok) throw Error(JSON.stringify(hello));
     return { call, close: () => child.stdin.end() };
   }
-  return { root, bin, host, close, config };
+  return { root, bin, host, close, config, restart };
 }
