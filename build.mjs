@@ -49,7 +49,7 @@ for (const name of ["terminal-workspace", "data-lab", "compute-agent"])
   writeFileSync("dist/examples/" + name + ".html", html(name, "examples"));
 const studio = new JSZip();
 mkdirSync("release/Positron-Studio", { recursive: true });
-for (const name of ["agent", "word", "ppt", "video"]) {
+for (const name of ["agent", "word", "ppt", "video", "code"]) {
   await bundle(
     "examples/studio/" + name + ".tsx",
     "dist/examples",

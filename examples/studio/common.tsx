@@ -12,6 +12,7 @@ import { connect, type Session } from "@positron/sdk";
 import { get, set } from "idb-keyval";
 import {
   Sparkles,
+  Code2,
   Clapperboard,
   FileText,
   Presentation,
@@ -27,6 +28,7 @@ import {
 import "./studio.css";
 import { autoConnect } from "../autoConnect";
 export const apps = {
+  code: ["代码", Code2, "#5283d5"],
   agent: ["Agent", Sparkles, "#272729"],
   video: ["剪辑", Clapperboard, "#008979"],
   word: ["文稿", FileText, "#0068d8"],

@@ -135,8 +135,8 @@ async function agent() {
     .locator("dialog input")
     .nth(0)
     .fill("https://model.test/chat/completions");
-  await p.locator("dialog input").nth(1).fill("test");
-  await p.locator("dialog input").nth(2).fill("temporary-key");
+  await p.locator("dialog input").nth(2).fill("test");
+  await p.locator("dialog input").nth(1).fill("temporary-key");
   await click(p, "完成");
   await p.locator("textarea").fill("stream");
   await click(p, "发送");

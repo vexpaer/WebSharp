@@ -58,7 +58,7 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 ## 官方应用示例
 
-[Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成四个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。本地 HTML 和受信 HTTPS 站点均可连接。Windows 包的 examples 目录也包含这些页面。
+[Code、Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成五个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。本地 HTML 和受信 HTTPS 站点均可连接。Windows 包的 examples 目录也包含这些页面。
 
 ## 基础 SDK 示例
 

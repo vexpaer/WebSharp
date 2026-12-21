@@ -182,3 +182,114 @@
     padding-bottom: 5vh;
   }
 }
+.agent dialog {
+  width: min(540px, 94vw);
+}
+.agent .dialogBody {
+  gap: 12px;
+}
+.agent dialog input[type="checkbox"] {
+  width: 16px;
+}
+.agent .tabs {
+  background: #f1f2f4;
+  padding: 3px;
+  border-radius: 10px;
+}
+.agent .tabs button {
+  flex: 1;
+}
+.agent .tabs button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 3px #0001;
+}
+.agent .composer {
+  position: relative;
+}
+.agent .commandBox {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  background: white;
+  padding: 6px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  width: 100%;
+  left: 0;
+  max-height: 38vh;
+  overflow: auto;
+  z-index: 4;
+}
+.agent .commandBox button {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  justify-content: start;
+  padding: 9px 14px;
+  white-space: normal;
+  text-align: left;
+}
+.commandBox b {
+  min-width: 80px;
+  color: #202127;
+}
+.commandBox [aria-selected="true"] {
+  background: #f2f3f6;
+}
+.agent .goal {
+  background: #f5f6f8;
+  border-radius: 12px;
+  padding: 4px 12px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+  max-height: 14vh;
+  overflow: auto;
+}
+.agent .meter {
+  display: grid;
+  place-items: center;
+  position: relative;
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.agent .meter:before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+.meter span {
+  display: none;
+  position: absolute;
+  bottom: 28px;
+  right: -54px;
+  padding: 8px 12px;
+  background: #25272b;
+  color: white;
+  border-radius: 9px;
+  width: max-content;
+  max-width: 65vw;
+  font-size: 12px;
+}
+.meter:hover span,
+.meter:focus span {
+  display: block;
+}
+.agent .shell,
+.agent .agentDesk {
+  overflow: hidden;
+}
+.agent .agentMain.empty {
+  overflow: auto;
+  justify-content: safe center;
+}
+.agent .composerArea {
+  max-height: 85vh;
+  flex: none;
+}
+.agent .pane .line {
+  flex-shrink: 0;
+}

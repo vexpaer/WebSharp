@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { runtime, uuid } from "./runtime.mjs";
 import { chromium } from "playwright";
 import { join, resolve } from "node:path";
@@ -6,7 +7,7 @@ import { readdirSync, statSync, copyFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 const rt = await runtime(),
   browser = await chromium.launch({ channel: "chromium" });
 const click = (p, name) =>
@@ -39,7 +40,7 @@ async function app(name) {
   p.on("pageerror", console.error);
   assert((await host.call("grant.approve", { mode: "full" }, ctx)).ok);
   await p.exposeFunction("testCall", async (q) => {
-    if (!/^(session|process|job|fs|environment)\./.test(q.op))
+    if (!/^(session|terminal|process|job|fs|environment)\./.test(q.op))
       throw Error("bad op");
     if (q.op === "fs.select") {
       const path =
@@ -53,7 +54,10 @@ async function app(name) {
     }
     if (q.op === "process.shell")
       assert.equal(q.params.command, "Write-Output PositronTest");
-    if (q.op === "process.spawn")
+    if (q.op === "process.spawn" && name === "agent") {
+      assert.equal(q.params.executable, "powershell.exe");
+      assert(!JSON.stringify(q.params).includes("test-key"));
+    } else if (q.op === "process.spawn")
       assert.match(q.params.executable, /ff(mpeg|probe)(\.exe)?$/i);
     const r = await host.call(q.op, q.params, {
       ...ctx,
@@ -77,6 +81,40 @@ async function app(name) {
   return p;
 }
 try {
+  const code = await app("code");
+  const file = join(rt.root, "test-editor.js");
+  writeFileSync(file, "let value = 1;\r\n");
+  await click(code, "打开文件夹");
+  await code
+    .locator(".explore")
+    .getByText("test-editor.js", { exact: true })
+    .click();
+  await code
+    .locator(".activeDoc")
+    .getByText("test-editor.js", { exact: true })
+    .waitFor();
+  await code.keyboard.press("Control+Home");
+  await code.keyboard.insertText("// edited ");
+  await code.keyboard.press("Control+s");
+  await code.getByText("已保存 test-editor.js", { exact: false }).waitFor();
+  assert.equal(readFileSync(file, "utf8"), "// edited let value = 1;\r\n");
+  await click(code, "集成终端");
+  await code.getByText("启动 PowerShell", { exact: false }).click();
+  await code
+    .locator(".xterm-rows")
+    .getByText("PS ", { exact: false })
+    .first()
+    .waitFor();
+  await code.keyboard.type("echo (12345+9876)");
+  await code.keyboard.press("Enter");
+  await code
+    .locator(".xterm-rows")
+    .getByText("22221", { exact: false })
+    .first()
+    .waitFor();
+  await click(code, "关闭面板");
+  await code.close();
+  console.log("PASS editor native folder, CRLF writeback, PowerShell PTY");
   const agent = await app("agent");
   await agent.locator("textarea").fill("/run Write-Output PositronTest");
   await click(agent, "发送");
@@ -86,6 +124,60 @@ try {
     /PositronTest\s+exit 0/,
   );
   console.log("PASS agent native PowerShell through SDK");
+  const localModel = createServer(async (req, res) => {
+    if (req.headers.authorization !== "Bearer test-key")
+      return res.writeHead(401).end();
+    if (req.url === "/v1/models")
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          data: [{ id: "local-model", context_window: 32768 }],
+        }),
+      );
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) body += chunk;
+    if (req.url !== "/v1/chat/completions" || !body.includes("你好"))
+      return res.writeHead(400).end();
+    res
+      .writeHead(200, { "Content-Type": "text/event-stream" })
+      .end(
+        'data: {"choices":[{"delta":{"content":"本地回复"}}]}\n\ndata: [DONE]\n\n',
+      );
+  });
+  await new Promise((r) => localModel.listen(0, "127.0.0.1", r));
+  try {
+    await click(agent, "新对话");
+    await click(agent, "模型设置");
+    const addr = agent.locator("dialog input").first();
+    await addr.fill("http://127.0.0.1:" + localModel.address().port);
+    await agent.locator("input[type=password]").fill("test-key");
+    await click(agent, "获取上游模型");
+    await agent.locator("dialog small").waitFor();
+    assert.match(await agent.locator("dialog small").innerText(), /已获取/);
+    assert.equal(
+      await agent.locator("input[type=number]").inputValue(),
+      "32768",
+    );
+    await click(agent, "完成");
+    await agent.locator("textarea").fill("你好");
+    await click(agent, "发送");
+    await agent.getByText("本地回复", { exact: true }).waitFor();
+    console.log(
+      "PASS local model discovery and streamed chat through native channel",
+    );
+    if (process.env.TEST_LOCAL_LIST) {
+      await click(agent, "模型设置");
+      await addr.fill("http://127.0.0.1:3425");
+      await click(agent, "获取上游模型");
+      await agent.locator("select").waitFor();
+      console.log(
+        "PASS 3425 discovery",
+        await agent.locator("select option").count(),
+      );
+    }
+  } finally {
+    localModel.close();
+  }
   await agent.close();
   for (const [name, ext] of [
     ["word", "docx"],

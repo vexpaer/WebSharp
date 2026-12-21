@@ -1,0 +1,769 @@
+import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
+import { EditorView } from "@codemirror/view";
+import { type EditorState } from "@codemirror/state";
+import { openSearchPanel, gotoLine } from "@codemirror/search";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import {
+  Files,
+  FolderOpen,
+  Search,
+  Plus,
+  X,
+  ChevronRight,
+  ChevronDown,
+  Folder,
+  FileCode2,
+  TerminalSquare,
+  Sun,
+  Moon,
+  Save,
+  PanelLeft,
+  WrapText,
+  FilePlus2,
+  Play,
+  SquareTerminal,
+  Command,
+  FileDown,
+} from "lucide-react";
+import {
+  Header,
+  Icon,
+  mount,
+  useApp,
+  uid,
+  download,
+  choose,
+  Dialog,
+} from "./common";
+import { codeState, restyle, language } from "./editor";
+import "./code.css";
+
+type Doc = {
+  id: string;
+  name: string;
+  state: EditorState;
+  initial?: EditorState["doc"];
+  path?: string;
+  handle?: FileSystemFileHandle;
+  mtime?: number | string;
+  crlf: boolean;
+  bom: boolean;
+  top?: number;
+};
+type Row = { path: string; dir: boolean; depth: number };
+const picker = window as Window & {
+  showOpenFilePicker?: (o: {
+    multiple: true;
+  }) => Promise<FileSystemFileHandle[]>;
+  showSaveFilePicker?: (o: {
+    suggestedName: string;
+  }) => Promise<FileSystemFileHandle>;
+};
+const sample = `// Aurora · 用一段时间序列计算移动平均值
+const readings = [18, 21, 20, 26, 28, 24, 31, 30];
+
+function movingAverage(values, size = 3) {
+  const result = [];
+  let sum = 0;
+
+  for (const [index, value] of values.entries()) {
+    sum += value;
+    if (index >= size) sum -= values[index - size];
+    if (index >= size - 1) {
+      result.push(Number((sum / size).toFixed(2)));
+    }
+  }
+
+  return result;
+}
+
+console.log("原始数据", readings);
+console.log("移动平均", movingAverage(readings));
+`;
+const base = (path: string) => path.split(/[\\/]/).pop() || path;
+const dirty = (d: Doc) => !d.initial || !d.initial.eq(d.state.doc);
+function ConsolePane({ cwd }: { cwd: string }) {
+  const { rt, run, settings } = useApp(),
+    ref = useRef<HTMLDivElement>(null);
+  const [active, start] = useState(false);
+  useEffect(() => {
+    if (!rt || !active || !ref.current) return;
+    const ctrl = new AbortController(),
+      node = ref.current,
+      term = new Terminal({
+        fontFamily: "Consolas,monospace",
+        fontSize: 14,
+        theme: { background: "#14171d" },
+        cursorBlink: true,
+      });
+    term.open(node);
+    term.focus();
+    let stop = () => {};
+    run(async () => {
+      const cols = () => Math.max(10, Math.floor(node.clientWidth / 8) - 2),
+        rows = () => Math.max(3, Math.floor(node.clientHeight / 17) - 1);
+      term.resize(cols(), rows());
+      try {
+        const job = await rt.terminal.open(
+          {
+            shell: "powershell",
+            cwd: cwd || undefined,
+            cols: term.cols,
+            rows: term.rows,
+            lifetime: "session",
+          },
+          { signal: ctrl.signal },
+        );
+        stop = () => void job.stop({ force: true }).catch(() => {});
+        if (ctrl.signal.aborted) {
+          stop();
+          return;
+        }
+        const observer = new ResizeObserver(() => {
+          if (!node.clientWidth) return;
+          term.resize(cols(), rows());
+          void job.resize(term.cols, term.rows).catch(() => {});
+        });
+        const writer = await job
+          .openStdin(ctrl.signal)
+          .then((s) => s.getWriter());
+        observer.observe(node);
+        const input = term.onData(
+          (data) =>
+            void writer.write(new TextEncoder().encode(data)).catch(() => {}),
+        );
+        try {
+          for await (const e of job.output({
+            follow: true,
+            signal: ctrl.signal,
+          }))
+            term.write(e.bytes);
+        } finally {
+          observer.disconnect();
+          input.dispose();
+        }
+      } catch (e) {
+        if (!ctrl.signal.aborted) throw e;
+      } finally {
+        if (!ctrl.signal.aborted) {
+          stop();
+          start(false);
+        }
+      }
+    });
+    return () => {
+      ctrl.abort();
+      stop();
+      term.dispose();
+    };
+  }, [rt, active]);
+  return active && rt ? (
+    <div className="term" ref={ref} />
+  ) : (
+    <button onClick={() => (rt ? start(true) : settings())}>
+      <TerminalSquare />
+      启动 PowerShell · {cwd || "默认目录"}
+    </button>
+  );
+}
+function Code() {
+  const { rt, run, notice, settings } = useApp();
+  const [dark, theme] = useState(
+      localStorage.getItem("code.theme") !== "light",
+    ),
+    [wrap, setWrap] = useState(false),
+    [size, font] = useState(15);
+  const [, rerender] = useState(0),
+    refresh = () => rerender((x) => x + 1);
+  const host = useRef<HTMLDivElement>(null),
+    view = useRef<EditorView | null>(null);
+  function make(name: string, text: string, existing = false): Doc {
+    const state = codeState(
+      name,
+      text,
+      (u) => {
+        if (u.docChanged || u.selectionSet) {
+          const d = docs.current.find((d) => d.id === active.current);
+          if (d) {
+            d.state = u.state;
+            refresh();
+          }
+        }
+      },
+      dark,
+      wrap,
+      size,
+    );
+    return {
+      name,
+      id: uid(),
+      state,
+      initial: existing ? state.doc : undefined,
+      crlf: text.includes("\r\n"),
+      bom: false,
+    };
+  }
+  const docs = useRef<Doc[]>([]),
+    active = useRef("");
+  if (!active.current) {
+    const d = make("moving-average.js", sample, true);
+    docs.current = [
+      d,
+      make("series.json", "[18, 21, 20, 26, 28, 24, 31, 30]", true),
+    ];
+    active.current = d.id;
+  }
+  const all = docs.current,
+    current = all.find((d) => d.id === active.current)!;
+  const [side, panel] = useState(true),
+    [root, folder] = useState(""),
+    [tree, rows] = useState<Row[]>([]),
+    [expanded, expand] = useState<string[]>([]),
+    [palette, show] = useState(false),
+    [query, filter] = useState(""),
+    [index, point] = useState(0),
+    [bottom, setBottom] = useState(""),
+    [preview, render] = useState(""),
+    [saving, wait] = useState(false);
+  const locking = useRef(false);
+  useLayoutEffect(() => {
+    const v = new EditorView({ parent: host.current!, state: current.state });
+    view.current = v;
+    v.focus();
+    const leave = (e: BeforeUnloadEvent) => {
+      if (docs.current.some(dirty)) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    };
+    window.addEventListener("beforeunload", leave);
+    return () => {
+      v.destroy();
+      window.removeEventListener("beforeunload", leave);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (view.current) restyle(view.current, dark, wrap, size);
+    localStorage.setItem("code.theme", dark ? "dark" : "light");
+  }, [dark, wrap, size]);
+  function activate(d: Doc) {
+    const v = view.current!,
+      old = docs.current.find((x) => x.id === active.current);
+    if (old) {
+      old.state = v.state;
+      old.top = v.scrollDOM.scrollTop;
+    }
+    if (!docs.current.includes(d)) docs.current = [...docs.current, d];
+    active.current = d.id;
+    v.setState(d.state);
+    restyle(v, dark, wrap, size);
+    v.scrollDOM.scrollTop = d.top || 0;
+    v.focus();
+    refresh();
+  }
+  function close(d: Doc) {
+    if (dirty(d) && !confirm("放弃 " + d.name + " 的未保存修改？")) return;
+    const rest = docs.current.filter((x) => x !== d);
+    docs.current = rest;
+    if (active.current === d.id)
+      activate(rest.at(-1) || make("未命名.txt", "", true));
+    else refresh();
+  }
+  function create() {
+    const name = prompt("文件名", "untitled.ts")?.trim();
+    if (name) activate(make(base(name), ""));
+  }
+  async function read(name: string, bytes: Uint8Array, source: Partial<Doc>) {
+    if (bytes.includes(0)) throw Error("暂不支持二进制文件");
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    activate({
+      ...make(name, text, true),
+      ...source,
+      bom: bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191,
+    });
+  }
+  async function open() {
+    const handles = picker.showOpenFilePicker
+      ? await picker.showOpenFilePicker({ multiple: true })
+      : await choose("", true);
+    for (const item of handles) {
+      const handle = item instanceof File ? undefined : item;
+      if (handle) {
+        let found = false;
+        for (const d of docs.current)
+          if (d.handle && (await d.handle.isSameEntry(handle))) {
+            activate(d);
+            found = true;
+            break;
+          }
+        if (found) continue;
+      }
+      const file = item instanceof File ? item : await item.getFile();
+      if (file.size > 16 * 1024 * 1024) throw Error("单个文件上限 16 MiB");
+      await read(file.name, new Uint8Array(await file.arrayBuffer()), {
+        handle,
+        mtime: file.lastModified,
+      });
+    }
+  }
+  async function list(path: string, depth: number) {
+    const items: Row[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await rt!.fs.list({ path }, { cursor });
+      for (const f of page.items)
+        if (f.kind !== "other")
+          items.push({
+            path: path.replace(/\\$/, "") + "\\" + f.name,
+            depth,
+            dir: f.kind === "directory",
+          });
+      cursor = page.next;
+    } while (cursor);
+    return items.sort(
+      (a, b) => Number(b.dir) - Number(a.dir) || a.path.localeCompare(b.path),
+    );
+  }
+  async function directory() {
+    if (!rt) return settings();
+    const path = (
+      await rt.fs.select({ kind: "directory", access: "readwrite" })
+    ).path;
+    if (path) {
+      const files = await list(path, 0);
+      folder(path);
+      rows(files);
+      expand([]);
+      panel(true);
+    }
+  }
+  async function visit(r: Row) {
+    if (!rt) return settings();
+    const { path, depth } = r;
+    if (r.dir) {
+      if (expanded.includes(path)) {
+        rows((a) => a.filter((x) => !x.path.startsWith(path + "\\")));
+        expand((a) =>
+          a.filter((x) => x !== path && !x.startsWith(path + "\\")),
+        );
+      } else {
+        const children = await list(path, depth + 1);
+        rows((a) =>
+          a.includes(r) && !a.some((x) => x.path.startsWith(path + "\\"))
+            ? a.flatMap((x) => (x === r ? [x, ...children] : [x]))
+            : a,
+        );
+        expand((a) => [...a, path]);
+      }
+      return;
+    }
+    const prev = docs.current.find((d) => d.path === path);
+    if (prev) return activate(prev);
+    const stat = await rt.fs.stat({ path });
+    if (Number(stat.size) > 16 * 1024 * 1024)
+      throw Error("单个文件上限 16 MiB");
+    await read(
+      base(path),
+      new Uint8Array(
+        await new Response(await rt.fs.read({ path })).arrayBuffer(),
+      ),
+      { path, mtime: stat.modifiedAt },
+    );
+  }
+  async function save(as = false) {
+    if (locking.current) return;
+    locking.current = true;
+    wait(true);
+    const d = current,
+      doc = d.state.doc;
+    try {
+      const blob = new Blob(
+        [
+          d.bom ? "\ufeff" : "",
+          doc.sliceString(0, doc.length, d.crlf ? "\r\n" : "\n"),
+        ],
+        { type: "text/plain;charset=utf-8" },
+      );
+      const conflict = "磁盘文件已修改，请另存为";
+      if (d.path && !as) {
+        if (!rt) throw Error("请连接 Positron 或另存为");
+        const ref = { path: d.path };
+        if ((await rt.fs.stat(ref)).modifiedAt !== d.mtime)
+          throw Error(conflict);
+        await blob.stream().pipeTo(await rt.fs.write(ref, { mode: "replace" }));
+        d.mtime = (await rt.fs.stat(ref)).modifiedAt;
+      } else {
+        let h = as ? undefined : d.handle;
+        if (!h) {
+          if (!picker.showSaveFilePicker) {
+            download(blob, d.name);
+            notice("已请求下载副本");
+            return;
+          }
+          h = await picker.showSaveFilePicker({ suggestedName: d.name });
+        } else if ((await h.getFile()).lastModified !== d.mtime)
+          throw Error(conflict);
+        const stream = await h.createWritable();
+        await stream.write(blob);
+        await stream.close();
+        d.handle = h;
+        d.path = undefined;
+        d.mtime = (await h.getFile()).lastModified;
+        d.name = h.name;
+      }
+      d.initial = doc;
+      notice("已保存 " + d.name);
+    } finally {
+      locking.current = false;
+      wait(false);
+    }
+  }
+  function play() {
+    const code = current.state.doc.toString();
+    const pre =
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:\"><style>body{font:14px/1.6 Consolas,monospace;color:" +
+      (dark ? "#bdd8f8" : "#28364d") +
+      ";white-space:pre-wrap}</style>";
+    const script =
+      '<script>const print=(...xs)=>document.body.append(xs.map(v=>typeof v==="object"?JSON.stringify(v):String(v)).join(" ")+"\\n");console.log=console.warn=console.error=print;window.onerror=m=>print(m)</script>';
+    render(
+      pre +
+        "<body>" +
+        (current.name.endsWith(".html")
+          ? code
+          : script +
+            "<script>" +
+            code.replace(/<\/script/gi, "<\\/script") +
+            "</script>") +
+        "<!--" +
+        uid() +
+        "-->",
+    );
+    setBottom("输出");
+  }
+  const canRun = /\.(js|html)$/.test(current.name);
+  const commands: [string, () => void, string][] = [
+    ["新建文件", create, "Ctrl N"],
+    ["打开文件", () => run(open), "Ctrl O"],
+    ["打开文件夹", () => run(directory), "Positron"],
+    ["保存", () => run(() => save()), "Ctrl S"],
+    ["另存为", () => run(() => save(true)), "Ctrl ⇧ S"],
+    ["查找和替换", () => openSearchPanel(view.current!), "Ctrl F"],
+    ["转到行", () => gotoLine(view.current!), "Ctrl G"],
+    ["切换终端", () => setBottom(bottom === "终端" ? "" : "终端"), "Ctrl `"],
+    ["切换自动换行", () => setWrap(!wrap), "Alt Z"],
+    ["切换主题", () => theme(!dark), ""],
+    ["放大字体", () => font(Math.min(26, size + 1)), ""],
+    ["缩小字体", () => font(Math.max(11, size - 1)), ""],
+  ];
+  const options: [string, () => void, string][] = [
+    ...all.map((d): [string, () => void, string] => [
+      d.name,
+      () => activate(d),
+      "已打开",
+    ]),
+    ...tree
+      .filter((r) => !r.dir)
+      .map((r): [string, () => void, string] => [
+        r.path.slice(root.length + 1),
+        () => run(() => visit(r)),
+        "文件",
+      ]),
+    ...commands,
+  ].filter(([label]) => label.toLowerCase().includes(query.toLowerCase()));
+  function quick() {
+    filter("");
+    point(0);
+    show(true);
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (palette || e.isComposing) return;
+      const k = e.key.toLowerCase();
+      if (e.altKey && k === "z") {
+        e.preventDefault();
+        setWrap(!wrap);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey) return;
+      if ((e.target as Element)?.closest?.(".term") && k !== "`") return;
+      const action: Record<string, () => void> = {
+        s: () => run(() => save(e.shiftKey)),
+        o: () => run(open),
+        n: create,
+        p: quick,
+        b: () => panel(!side),
+        g: () => gotoLine(view.current!),
+        f: () => openSearchPanel(view.current!),
+        "`": () => setBottom(bottom === "终端" ? "" : "终端"),
+      };
+      if (action[k]) {
+        e.preventDefault();
+        e.stopPropagation();
+        action[k]();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  });
+  const syntax = useMemo(() => language(current.name).name, [current.name]);
+  const pos = current.state.selection.main.head,
+    line = current.state.doc.lineAt(pos);
+  return (
+    <div className={"shell studioCode " + (dark ? "night" : "day")}>
+      <Header
+        leading={
+          <>
+            <Icon label="切换侧栏" onClick={() => panel(!side)}>
+              <PanelLeft />
+            </Icon>
+            <button className="quick" onClick={quick}>
+              <Search />
+              {base(root) || "搜索文件和命令"}
+              <kbd>Ctrl P</kbd>
+            </button>
+          </>
+        }
+      >
+        <Icon label="打开文件" onClick={() => run(open)}>
+          <FileDown />
+        </Icon>
+        <Icon label="保存" disabled={saving} onClick={() => run(() => save())}>
+          <Save />
+        </Icon>
+        <Icon label="切换主题" onClick={() => theme(!dark)}>
+          {dark ? <Sun /> : <Moon />}
+        </Icon>
+        {canRun && (
+          <Icon label="运行预览" onClick={play}>
+            <Play color="#42bf8b" />
+          </Icon>
+        )}
+      </Header>
+      <div className="workspace fill">
+        {side && (
+          <aside className="explore scroll">
+            <div className="line">
+              <b className="fill">资源管理器</b>
+              <Icon label="新建文件" onClick={create}>
+                <FilePlus2 />
+              </Icon>
+              <Icon label="打开文件夹" onClick={() => run(directory)}>
+                <FolderOpen />
+              </Icon>
+            </div>
+            <h3>已打开</h3>
+            {all.map((d) => (
+              <button
+                key={d.id}
+                className="rowFile"
+                aria-pressed={d === current}
+                onClick={() => activate(d)}
+              >
+                <FileCode2 />
+                {d.name}
+                {dirty(d) ? " •" : ""}
+              </button>
+            ))}
+            {root ? (
+              <>
+                <h3>{base(root)}</h3>
+                {tree.map((r) => (
+                  <button
+                    className="rowFile"
+                    title={r.path}
+                    key={r.path}
+                    style={{ paddingLeft: 8 + 12 * r.depth }}
+                    onClick={() => run(() => visit(r))}
+                  >
+                    {r.dir ? (
+                      <>
+                        {expanded.includes(r.path) ? (
+                          <ChevronDown />
+                        ) : (
+                          <ChevronRight />
+                        )}
+                        <Folder />
+                      </>
+                    ) : (
+                      <FileCode2 />
+                    )}
+                    {base(r.path)}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <div className="openFolder">
+                <FolderOpen />
+                <p>打开本地项目，浏览文件与目录。</p>
+                <button onClick={() => run(directory)}>打开文件夹</button>
+              </div>
+            )}
+            <div className="shortcuts">
+              <button onClick={quick}>
+                <Command />
+                命令面板
+              </button>
+              <button onClick={() => setBottom("终端")}>
+                <TerminalSquare />
+                集成终端
+              </button>
+            </div>
+          </aside>
+        )}
+        <main className="editStack fill">
+          <div className="docTabs">
+            {all.map((d) => (
+              <div key={d.id} className={d === current ? "activeDoc" : ""}>
+                <button onClick={() => activate(d)} title={d.path || d.name}>
+                  <FileCode2 />
+                  {d.name}
+                  {dirty(d) ? " •" : ""}
+                </button>
+                <Icon label={"关闭 " + d.name} onClick={() => close(d)}>
+                  <X />
+                </Icon>
+              </div>
+            ))}
+            <Icon label="新增标签" onClick={create}>
+              <Plus />
+            </Icon>
+          </div>
+          <div className="crumb line">
+            <Files />
+            {root && current.path?.startsWith(root + "\\")
+              ? current.path
+                  .slice(root.length + 1)
+                  .split("\\")
+                  .join("  /  ")
+              : current.name}
+            <span className="fill" />
+            <Icon
+              label="查找和替换"
+              onClick={() => openSearchPanel(view.current!)}
+            >
+              <Search />
+            </Icon>
+          </div>
+          <div ref={host} className="editorHost fill" />
+          {bottom && (
+            <section className="bottomPanel">
+              <div className="line">
+                <button
+                  aria-pressed={bottom === "终端"}
+                  onClick={() => setBottom("终端")}
+                >
+                  终端
+                </button>
+                <button
+                  aria-pressed={bottom === "输出"}
+                  onClick={() => setBottom("输出")}
+                >
+                  输出
+                </button>
+                <span className="fill" />
+                <Icon label="关闭面板" onClick={() => setBottom("")}>
+                  <X />
+                </Icon>
+              </div>
+              <div
+                style={{
+                  display: bottom === "终端" ? "flex" : "none",
+                  flex: 1,
+                  minHeight: 0,
+                }}
+              >
+                <ConsolePane cwd={root} />
+              </div>
+              {bottom === "输出" && (
+                <iframe
+                  sandbox="allow-scripts"
+                  title="运行结果"
+                  srcDoc={preview}
+                />
+              )}
+            </section>
+          )}
+        </main>
+      </div>
+      <footer className="line">
+        <button onClick={() => setBottom(bottom ? "" : "终端")}>
+          <SquareTerminal />
+          面板
+        </button>
+        {saving
+          ? "保存中…"
+          : dirty(current)
+            ? "未保存"
+            : current.path || current.handle
+              ? "已保存"
+              : "就绪"}
+        <span className="fill" />
+        <button onClick={() => gotoLine(view.current!)}>
+          行 {line.number}，列 {pos - line.from + 1}
+        </button>
+        <span>{current.crlf ? "CRLF" : "LF"} · UTF-8</span>
+        <button
+          onClick={() => setWrap(!wrap)}
+          aria-pressed={wrap}
+          title="自动换行"
+        >
+          <WrapText />
+        </button>
+        {syntax}
+      </footer>
+      {palette && (
+        <Dialog title="文件与命令" close={() => show(false)}>
+          <input
+            autoFocus
+            placeholder="输入文件名或命令…"
+            value={query}
+            onChange={(e) => {
+              filter(e.target.value);
+              point(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && options[index]) {
+                show(false);
+                options[index][1]();
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const i = Math.max(
+                  0,
+                  Math.min(
+                    options.length - 1,
+                    index + (e.key === "ArrowDown" ? 1 : -1),
+                  ),
+                );
+                point(i);
+                document
+                  .querySelectorAll(".choices button")
+                  [i]?.scrollIntoView({ block: "nearest" });
+              }
+            }}
+          />
+          <div className="choices scroll">
+            {!options.length && "没有匹配的文件或命令"}
+            {options.map(([name, act, key], i) => (
+              <button
+                key={i}
+                aria-pressed={index === i}
+                onClick={() => {
+                  show(false);
+                  act();
+                }}
+              >
+                {name}
+                <span className="fill" />
+                <kbd>{key}</kbd>
+              </button>
+            ))}
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+mount("code", Code);
