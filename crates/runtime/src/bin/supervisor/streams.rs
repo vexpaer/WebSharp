@@ -12,11 +12,14 @@ use tungstenite::{
 type Socket = WebSocket<TcpStream>;
 pub enum Resource {
     Read(File, u64),
-    Write(PathBuf, String),
+    Network(network::Endpoint),
+    Write(PathBuf, String, Vec<File>),
     Input(jobs::Input, bool),
     Frames(jobs::Frames),
 }
 pub struct Ticket {
+    pub scope: permissions::Scope,
+    revision: V,
     pub conn: String,
     origin: String,
     pub expires: Instant,
@@ -24,13 +27,20 @@ pub struct Ticket {
     session: String,
 }
 impl State {
-    pub fn ticket(&mut self, conn: &str, resource: Resource) -> Result<V> {
+    pub fn ticket(
+        &mut self,
+        conn: &str,
+        scope: permissions::Scope,
+        resource: Resource,
+    ) -> Result<V> {
         self.tickets.retain(|_, v| v.expires > Instant::now());
         let session = &self.sessions[conn];
         let key = id();
         self.tickets.insert(
             key.clone(),
             Ticket {
+                scope,
+                revision: scope.revision(session),
                 conn: conn.into(),
                 origin: s(session, "origin")?.into(),
                 expires: Instant::now() + Duration::from_secs(30),
@@ -126,22 +136,47 @@ fn handle(socket: TcpStream, st: Shared) -> Result<()> {
     );
     ws.get_mut()
         .set_read_timeout(Some(Duration::from_secs(30)))?;
-    let valid = || -> Result<()> {
+    let check = |state: &State| -> Result<()> {
         ensure!(
-            st.lock()
-                .unwrap()
+            state
                 .sessions
                 .get(&t.conn)
-                .is_some_and(|v| v["sessionId"] == t.session),
+                .is_some_and(|v| v["sessionId"] == t.session && t.scope.revision(v) == t.revision),
             "REVOKED"
         );
         Ok(())
     };
+    let valid = || check(&st.lock().unwrap());
     valid()?;
     ws.send(packet(2, 0, &[]))?;
     let mut pos = 0u64;
     let result = (|| -> Result<()> {
         match t.resource {
+            Resource::Network(endpoint) => {
+                // One bounded upload frame. Response metadata and byte chunks
+                // use the normal acknowledged download stream.
+                let (kind, payload) = receive(&mut ws, 0)?;
+                ensure!(kind == 1, "INVALID_ARGUMENT");
+                valid()?;
+                let (head, mut stream) = endpoint.send(&payload)?;
+                let mut send = |data: &[u8]| -> Result<()> {
+                    valid()?;
+                    ws.send(packet(1, pos, data))?;
+                    pos += data.len() as u64;
+                    ensure!(receive(&mut ws, pos)? == (2, vec![]), "INVALID_ARGUMENT");
+                    Ok(())
+                };
+                send(head.to_string().as_bytes())?;
+                let mut buf = [0u8; 32 * 1024];
+                loop {
+                    valid()?;
+                    let n = stream.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    send(&buf[..n])?;
+                }
+            }
             Resource::Read(mut f, mut remaining) => {
                 let mut data = vec![0; LIMIT];
                 while remaining > 0 {
@@ -192,7 +227,7 @@ fn handle(socket: TcpStream, st: Shared) -> Result<()> {
                     Ok(())
                 };
                 match resource {
-                    Resource::Write(path, mode) => {
+                    Resource::Write(path, mode, _parents) => {
                         if mode == "append" {
                             upload(
                                 &mut OpenOptions::new().append(true).create(true).open(path)?,
@@ -204,7 +239,9 @@ fn handle(socket: TcpStream, st: Shared) -> Result<()> {
                             )?;
                             upload(f.as_file_mut(), false)?;
                             f.as_file().sync_all()?;
-                            valid()?;
+                            // Serialize the final rename with a permission change.
+                            let state = st.lock().unwrap();
+                            check(&state)?;
                             if mode == "create" {
                                 f.persist_noclobber(path)?
                             } else {

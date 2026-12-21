@@ -1,5 +1,11 @@
 import { siteKey } from "./site";
 type Args = Record<string, unknown>;
+type Challenge = {
+  background?: boolean;
+  canRemember: boolean;
+  category: string;
+  revision: string;
+};
 const uuid = () => crypto.randomUUID();
 const firefox = chrome.runtime.getURL("").startsWith("moz-extension:");
 const credentials = (async () => {
@@ -26,7 +32,13 @@ function native() {
     const p = pending.get(m.id);
     pending.delete(m.id);
     if (m.ok) p?.resolve(m.result);
-    else p?.reject(Error(m.error?.code ?? "INTERNAL"));
+    else
+      p?.reject(
+        Object.assign(Error(m.error?.code ?? "INTERNAL"), {
+          challenge:
+            m.error?.code === "PERMISSION_REQUIRED" ? m.error : undefined,
+        }),
+      );
   });
   function close() {
     dead = true;
@@ -72,7 +84,7 @@ function native() {
   };
 }
 const methods = new Set(
-  "session.open session.info session.close process.spawn process.shell terminal.open terminal.resize job.get job.list job.stop job.forget job.output.open job.input.open job.closeStdin fs.select fs.read.open fs.write.open fs.list fs.stat fs.mkdir fs.move fs.remove fs.watch.subscribe fs.watch.next subscription.close service.launch service.list service.get service.channel.open service.stop environment.inspect environment.resolve system.snapshot".split(
+  "session.open session.info session.close process.spawn process.shell terminal.open terminal.resize job.get job.list job.stop job.forget job.output.open job.input.open job.closeStdin fs.select fs.read.open fs.write.open fs.list fs.stat fs.mkdir fs.move fs.remove fs.watch.subscribe fs.watch.next subscription.close service.launch service.list service.get service.channel.open service.stop environment.inspect environment.resolve system.snapshot network.open".split(
     " ",
   ),
 );
@@ -115,7 +127,8 @@ type Prompt = {
   frame: Frame;
   op: string;
   params: unknown;
-  windowId?: number;
+  challenge: Challenge;
+  panel?: chrome.runtime.Port;
   expiry: number;
   finish: (decision: string) => void;
 };
@@ -205,8 +218,9 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "health") void checkHealth();
 });
-chrome.windows.onRemoved.addListener((id) => {
-  for (const p of prompts.values()) if (p.windowId === id) p.finish("cancel");
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  for (const p of prompts.values())
+    if (p.frame.tabId !== tabId) p.finish("cancel");
 });
 function cancelFor(doc: string) {
   for (const p of prompts.values()) if (p.frame.doc === doc) p.finish("cancel");
@@ -221,10 +235,16 @@ async function promptUser(
   op: string,
   params: unknown,
   signal: AbortSignal,
+  challenge: Challenge,
 ) {
   if (signal.aborted) throw Error("CANCELLED");
   const tab = await chrome.tabs.get(frame.tabId);
-  if (!tab.active || tab.incognito || signal.aborted)
+  if (
+    !tab.active ||
+    tab.incognito ||
+    !(await chrome.windows.get(tab.windowId)).focused ||
+    signal.aborted
+  )
     throw Error("INACTIVE_TAB");
   if (prompts.size) throw Error("BUSY");
   const key = uuid();
@@ -239,38 +259,78 @@ async function promptUser(
     frame,
     op,
     params,
+    challenge,
     expiry: Date.now() + 105000,
     finish(choice) {
       if (!prompts.delete(key)) return;
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
-      if (p.windowId != null)
-        void chrome.windows.remove(p.windowId).catch(() => {});
+      p.panel?.disconnect();
+      const tabId = frame.tabId;
+      void chrome.action
+        .setPopup({ tabId, popup: "popup.html" })
+        .catch(() => {});
+      void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
       settle(choice);
     },
   };
   prompts.set(key, p);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const win = await chrome.windows.create({
-      url: chrome.runtime.getURL("trust.html") + "#" + key,
-      type: "popup",
-      width: 470,
-      height: op === "session.open" ? 440 : 570,
-      focused: true,
-    });
-    p.windowId = win?.id;
-    if (!prompts.has(key) && win?.id != null)
-      void chrome.windows.remove(win.id).catch(() => {});
+    const tabId = frame.tabId;
+    await chrome.action.setPopup({ tabId, popup: "trust.html#" + key });
+    if (prompts.has(key)) {
+      try {
+        await chrome.action.openPopup(
+          firefox ? undefined : { windowId: tab.windowId },
+        );
+      } catch {
+        // Some browsers require a click on the toolbar action.
+        if (prompts.has(key))
+          await chrome.action.setBadgeText({ tabId, text: "?" });
+      }
+    }
   } catch {
     cancel();
   }
   const decision = await result;
   if (decision === "cancel" || signal.aborted) throw Error("CANCELLED");
   await fresh(frame);
+  if (!(await chrome.tabs.get(frame.tabId)).active) throw Error("INACTIVE_TAB");
   return decision;
 }
+// Only a browser-owned toolbar view may receive and decide an intent.
+function connectPanel(port: chrome.runtime.Port) {
+  const sender = port.sender;
+  const key = sender?.url?.split("#")[1] ?? "";
+  const p = prompts.get(key);
+  if (
+    !p ||
+    p.panel ||
+    sender?.id !== chrome.runtime.id ||
+    sender.tab ||
+    sender.url !== chrome.runtime.getURL("trust.html") + "#" + key
+  ) {
+    port.disconnect();
+    return;
+  }
+  p.panel = port;
+  port.onDisconnect.addListener(() => p.finish("cancel"));
+  port.onMessage.addListener((choice) => {
+    if (Date.now() <= p.expiry && ["once", "always", "deny"].includes(choice))
+      p.finish(choice);
+  });
+  port.postMessage({
+    origin: p.frame.origin,
+    op: p.op,
+    params: p.params,
+    canRemember: p.challenge.canRemember,
+    category: p.challenge.category,
+    background: p.challenge.background,
+  });
+}
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "positron.decision") return connectPanel(port);
   const sender = port.sender,
     tab = sender?.tab,
     doc = firefox
@@ -311,10 +371,7 @@ chrome.runtime.onConnect.addListener((port) => {
     reset(false);
     peers.delete(doc);
   });
-  async function open(
-    ask: (op: string) => Promise<string>,
-    valid: () => Promise<void>,
-  ) {
+  async function open() {
     if (host?.dead) {
       host = undefined;
       sessionId = "";
@@ -329,22 +386,8 @@ chrome.runtime.onConnect.addListener((port) => {
         sessionId = "";
       }
     }
-    const h = (host ??= native());
-    try {
-      return await h.call("session.open", {}, frame);
-    } catch (e) {
-      if ((e as Error).message !== "AUTH_REQUIRED") throw e;
-      const decision = await ask("session.open");
-      await valid();
-      await admin(
-        "grant.approve",
-        { mode: decision === "deny" ? "blocked" : "basic", remember: true },
-        frame,
-      );
-      if (decision === "deny") throw Error("DENIED");
-      await valid();
-      return h.call("session.open", {}, frame);
-    }
+    host ??= native();
+    return host.call("session.open", {}, frame);
   }
   port.onMessage.addListener(async (m) => {
     if (typeof m?.id !== "string" || m.id.length > 128) return;
@@ -366,15 +409,11 @@ chrome.runtime.onConnect.addListener((port) => {
       await fresh(frame);
       if (closed || ctl.signal.aborted) throw Error("SESSION_EXPIRED");
     };
-    const ask = (op: string) => {
-      port.postMessage({ bridge: "positron.pending", id: m.id });
-      return promptUser(frame, op, m.params, ctl.signal);
-    };
     try {
       if (!methods.has(m.op) || m.v !== 1) throw Error("DENIED");
       await valid();
       if (m.op === "session.open") {
-        opening ??= open(ask, valid)
+        opening ??= open()
           .catch((e) => {
             if (!sessionId) {
               host?.end();
@@ -395,17 +434,45 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       if (!host || !sessionId || sessionId !== m.sessionId)
         throw Error("SESSION_EXPIRED");
+      if (m.op === "fs.select" || m.op === "terminal.open") {
+        const active = await chrome.tabs.get(frame.tabId);
+        if (
+          !active.active ||
+          !(await chrome.windows.get(active.windowId)).focused
+        )
+          throw Error("INACTIVE_TAB");
+        if (closed || ctl.signal.aborted || !host || m.sessionId !== sessionId)
+          throw Error("SESSION_EXPIRED");
+      }
       const h = host,
         meta = { id: m.id, sessionId, operationKey: m.operationKey };
+      if (m.op === "fs.select") {
+        // A timed-out picker must never grant access to a later request.
+        ctl.signal.addEventListener(
+          "abort",
+          () => {
+            if (host === h && !closed) {
+              host.end();
+              host = undefined;
+              sessionId = "";
+            }
+          },
+          { once: true },
+        );
+      }
       const extra = !m.op.startsWith("session.");
       let result;
-      const invoke = async (decision?: string) => {
+      const invoke = async (decision?: string, revision?: string) => {
         if (extra) {
           inFlight++;
           if (decision === "once" || decision === "always") touch();
         }
         try {
-          const value = await h.call(m.op, m.params, { ...meta, decision });
+          const value = await h.call(m.op, m.params, {
+            ...meta,
+            decision,
+            revision,
+          });
           if (extra) touch();
           return value;
         } finally {
@@ -415,12 +482,20 @@ chrome.runtime.onConnect.addListener((port) => {
       try {
         result = await invoke();
       } catch (e) {
-        if ((e as Error).message !== "PERMISSION_REQUIRED") throw e;
-        const decision = await ask(m.op);
+        const challenge = (e as { challenge?: Challenge }).challenge;
+        if (!challenge?.revision) throw e;
+        port.postMessage({ bridge: "positron.pending", id: m.id });
+        const decision = await promptUser(
+          frame,
+          m.op,
+          m.params,
+          ctl.signal,
+          challenge,
+        );
         await valid();
         if (h !== host || meta.sessionId !== sessionId)
           throw Error("SESSION_EXPIRED");
-        result = await invoke(decision);
+        result = await invoke(decision, challenge.revision);
       }
       if (m.op === "session.close") {
         host.end();
@@ -440,39 +515,32 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
-async function ui(m: any, sender: chrome.runtime.MessageSender) {
-  const url = sender.url!;
-  if (url.split("#")[0] === chrome.runtime.getURL("trust.html")) {
-    const p = prompts.get(m.key);
-    if (
-      !p ||
-      url !== chrome.runtime.getURL("trust.html") + "#" + p.key ||
-      Date.now() > p.expiry ||
-      (p.windowId != null && sender.tab?.windowId !== p.windowId)
-    )
-      throw Error("SESSION_EXPIRED");
-    if (m.op === "intent")
-      return { origin: p.frame.origin, op: p.op, params: p.params };
-    if (
-      m.op !== "answer" ||
-      !(
-        p.op === "session.open"
-          ? ["always", "deny"]
-          : ["once", "always", "deny"]
-      ).includes(m.decision)
-    )
-      throw Error("DENIED");
-    p.finish(m.decision);
-    return true;
+async function ui(m: any) {
+  if (m.op === "endPage") {
+    const peer = peers.get(m.doc);
+    if (!peer) throw Error("SESSION_EXPIRED");
+    peer.reset(false);
+    return;
   }
   if (m.op === "disconnect") {
     for (const peer of peers.values()) peer.reset(false);
     return;
   }
-  if (m.op === "revoke" || m.op === "mode" || m.op === "reset") {
+  if (["revoke", "mode", "policy", "release"].includes(m.op)) {
     if (!m.origin || siteKey(m.origin) !== m.origin) throw Error("DENIED");
     const frame = { origin: m.origin, doc: uuid() };
-    if (m.op === "reset") return admin("grant.reset", { key: m.key }, frame);
+    if (m.op === "policy" || m.op === "release") {
+      if (m.op === "policy")
+        await admin(
+          "grant.policy",
+          { category: m.category, policy: m.policy, stop: m.stop === true },
+          frame,
+        );
+      else await admin("grant.release", { id: m.id }, frame);
+      for (const prompt of prompts.values())
+        if (prompt.frame.origin === m.origin) prompt.finish("cancel");
+      return;
+    }
     if (m.op === "mode") {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
       await admin("grant.approve", { mode: m.mode, remember: true }, frame);
@@ -490,12 +558,12 @@ chrome.runtime.onMessage.addListener((m, s, respond) => {
   if (
     s.id !== chrome.runtime.id ||
     !s.url ||
-    !["popup", "trust", "dashboard"].some(
+    !["popup", "dashboard"].some(
       (n) => s.url!.split("#")[0] === chrome.runtime.getURL(n + ".html"),
     )
   )
     return;
-  ui(m, s).then(
+  ui(m).then(
     (result) => respond({ ok: true, result }),
     (e) => respond({ ok: false, error: e.message }),
   );

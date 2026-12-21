@@ -8,7 +8,13 @@ import type {
   OutputEvent,
   SystemSnapshot,
 } from "./types";
-import { PositronError, readable, writable, type Ticket } from "./pb";
+import {
+  PositronError,
+  networkResponse,
+  readable,
+  writable,
+  type Ticket,
+} from "./pb";
 export type * from "./types";
 export { PositronError };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -215,6 +221,30 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
   return {
     info: () => rpc("session.info"),
     disconnect: () => rpc("session.close"),
+    network: {
+      async fetch(url, options = {}) {
+        const { method = "GET", body = "", bearer = "", signal } = options;
+        if (
+          typeof body !== "string" ||
+          typeof bearer !== "string" ||
+          (method === "GET" && body) ||
+          /[^\x21-\x7e]/.test(bearer) ||
+          bearer.length > 8192
+        )
+          throw new PositronError("INVALID_ARGUMENT");
+        const payload = new TextEncoder().encode(
+          JSON.stringify({ bearer, body }),
+        );
+        if (payload.byteLength > 1048576)
+          throw new PositronError("RESOURCE_EXHAUSTED");
+        const ticket = await rpc<Ticket>(
+          "network.open",
+          { url: new URL(url).href, method },
+          { signal },
+        );
+        return networkResponse(ticket, payload, signal);
+      },
+    },
     process: {
       spawn: async (p, o) =>
         job((await rpc<JobInfo>("process.spawn", p, o)).id),

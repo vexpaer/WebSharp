@@ -26,6 +26,7 @@ pub struct Job {
     pub info: V,
     pub app: String,
     pub owner: String,
+    pub access_revoked: bool,
     handle: Option<OwnedHandle>,
     child: Option<Child>,
     pub input: Option<Input>,
@@ -131,6 +132,7 @@ pub fn restore(st: &mut State) -> Result<()> {
                 info,
                 app: r.get(1)?,
                 owner: String::new(),
+                access_revoked: false,
                 child: None,
                 handle: None,
                 input: None,
@@ -211,6 +213,9 @@ impl Job {
             .ok_or(anyhow::anyhow!("NOT_SUPPORTED"))?
             .resize(size(p)?)
     }
+    pub fn active(&self) -> bool {
+        self.handle.is_some()
+    }
     pub fn stop(&mut self, force: bool) -> Result<V> {
         if let Some(h) = &self.handle {
             if force {
@@ -290,7 +295,11 @@ impl Job {
             s(p, "executable")?
         };
         let exe = which::which(exe).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?;
-        let lifetime = p["lifetime"].as_str().unwrap_or("persistent");
+        let lifetime = if p["lifetime"].is_null() {
+            "session"
+        } else {
+            s(p, "lifetime")?
+        };
         ensure!(
             matches!(lifetime, "persistent" | "session"),
             "INVALID_ARGUMENT"
@@ -391,6 +400,9 @@ impl Job {
             (Child::Process(c), Some(pid), input)
         };
         let mut info = json!({"id":key,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal});
+        if terminal || op == "process.shell" {
+            info["shell"] = p["shell"].clone();
+        }
         if service {
             info["protocol"] = "stdio-framed-v1".into();
             info["jobId"] = key.clone().into()
@@ -399,6 +411,7 @@ impl Job {
             info: info.clone(),
             app: app.into(),
             owner: owner.into(),
+            access_revoked: false,
             handle: Some(handle),
             child: Some(child),
             input: input.map(|i| Arc::new(Mutex::new(i))),

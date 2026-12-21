@@ -192,7 +192,17 @@
   overflow: hidden;
 }
 .term {
+  position: relative;
   background: #14171d;
+}
+.termHost {
+  height: 100%;
+}
+.term > [role="status"] {
+  position: absolute;
+  padding: 12px;
+  color: #bfc8d8;
+  font-size: 13px;
 }
 .studioCode dialog {
   width: min(600px, 94vw);

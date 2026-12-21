@@ -14,13 +14,21 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
     window.postMessage(data, local ? "/" : location.origin);
   function open() {
     const channel = chrome.runtime.connect({ name });
-    channel.onMessage.addListener(reply);
+    channel.onMessage.addListener((m) => {
+      if (m.bridge === "positron.response" && m.id === selecting)
+        selecting = undefined;
+      reply(m);
+    });
     channel.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (port === channel) port = undefined;
+      if (port === channel) {
+        port = undefined;
+        selecting = undefined;
+      }
     });
     return channel;
   }
+  let selecting: string | undefined;
   window.addEventListener("message", (e) => {
     if (
       e.source !== self ||
@@ -34,6 +42,22 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
     if (typeof id !== "string" || id.length > 128) return;
     if (e.data.bridge === "positron.cancel") {
       port?.postMessage({ id, cancel: true });
+      if (id === selecting) selecting = undefined;
+      return;
+    }
+    if (
+      (op === "fs.select" || op === "terminal.open") &&
+      (!navigator.userActivation.isActive ||
+        document.hidden ||
+        !document.hasFocus() ||
+        selecting)
+    ) {
+      reply({
+        bridge: "positron.response",
+        id,
+        ok: false,
+        error: { code: selecting ? "BUSY" : "USER_GESTURE_REQUIRED" },
+      });
       return;
     }
     try {
@@ -41,6 +65,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
       if (new TextEncoder().encode(JSON.stringify(q)).length > 254000)
         throw Error();
       (port ??= open()).postMessage(q);
+      if (op === "fs.select") selecting = id;
     } catch {
       reply({
         bridge: "positron.response",
@@ -53,6 +78,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
   addEventListener("pagehide", () => {
     port?.disconnect();
     port = undefined;
+    selecting = undefined;
   });
 }
 export {};

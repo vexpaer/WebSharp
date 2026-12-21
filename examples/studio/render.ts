@@ -25,14 +25,14 @@ export async function render(
   signal: AbortSignal,
   onProgress: (t: number) => void,
 ) {
+  const { path } = await rt.fs.select({
+    kind: "directory",
+    access: "create",
+  });
+  if (!path) throw Error("请选择输出目录");
   const exe = await rt.environment.resolve("ffmpeg");
   if (!exe.available)
     throw Error("找不到 FFmpeg，请安装并加入 PATH 后重启 Positron。");
-  const { path } = await rt.fs.select({
-    kind: "directory",
-    access: "readwrite",
-  });
-  if (!path) throw Error("请选择输出目录");
   const dir = path + "\\Positron-" + uid();
   const filename =
     film.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 90) || "影片";

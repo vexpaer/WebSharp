@@ -21,8 +21,7 @@ try {
   for (const name of ["popup", "dashboard", "trust"]) {
     await page.goto(url + name + ".html");
     await page.locator("h1").waitFor({ timeout: 5000 });
-    if (name === "trust")
-      assert.ok(await page.getByText("Allow access").isDisabled());
+    if (name === "trust") assert.equal(await page.locator("button").count(), 0);
     else
       await page
         .getByText("Runtime disconnected", { exact: false })

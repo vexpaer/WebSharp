@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { enableTestLoopback } from "../tools/test-network.mjs";
 import { runtime, uuid } from "./runtime.mjs";
 import { chromium } from "playwright";
 import { join, resolve } from "node:path";
@@ -10,6 +11,8 @@ import JSZip from "jszip";
 import { readFileSync, writeFileSync } from "node:fs";
 const rt = await runtime(),
   browser = await chromium.launch({ channel: "chromium" });
+const firstTerminalPrompt = Promise.withResolvers();
+let cancelFirstTerminal = true;
 const click = (p, name) =>
   p.getByRole("button", { name, exact: true }).first().click();
 async function app(name) {
@@ -20,7 +23,8 @@ async function app(name) {
       ? pathToFileURL(resolve("release/Positron-Studio", name + ".html")).href
       : "https://" + name + ".positron.test",
     ctx = { origin, doc: uuid() };
-  if (!local)
+  if (!local) {
+    await enableTestLoopback(p, [origin]);
     await p.route("**/*", (route) => {
       const url = new URL(route.request().url());
       if (
@@ -35,13 +39,18 @@ async function app(name) {
         path: resolve("dist/examples", url.pathname.slice(1)),
       });
     });
-
+  }
   p.setDefaultTimeout(9000);
   p.on("pageerror", console.error);
   assert((await host.call("grant.approve", { mode: "full" }, ctx)).ok);
   await p.exposeFunction("testCall", async (q) => {
-    if (!/^(session|terminal|process|job|fs|environment)\./.test(q.op))
+    if (!/^(session|terminal|process|job|fs|environment|network)\./.test(q.op))
       throw Error("bad op");
+    if (q.op === "terminal.open" && cancelFirstTerminal) {
+      cancelFirstTerminal = false;
+      await firstTerminalPrompt.promise;
+      return { ok: false, error: { code: "CANCELLED" }, id: q.id };
+    }
     if (q.op === "fs.select") {
       const path =
         q.params.kind === "file"
@@ -54,9 +63,10 @@ async function app(name) {
     }
     if (q.op === "process.shell")
       assert.equal(q.params.command, "Write-Output PositronTest");
-    if (q.op === "process.spawn" && name === "agent") {
-      assert.equal(q.params.executable, "powershell.exe");
-      assert(!JSON.stringify(q.params).includes("test-key"));
+    if (q.op === "network.open") {
+      assert.equal(name, "agent");
+      assert.deepEqual(Object.keys(q.params).sort(), ["method", "url"]);
+      assert(!JSON.stringify(q).includes("test-key"));
     } else if (q.op === "process.spawn")
       assert.match(q.params.executable, /ff(mpeg|probe)(\.exe)?$/i);
     const r = await host.call(q.op, q.params, {
@@ -99,7 +109,18 @@ try {
   await code.getByText("已保存 test-editor.js", { exact: false }).waitFor();
   assert.equal(readFileSync(file, "utf8"), "// edited let value = 1;\r\n");
   await click(code, "集成终端");
-  await code.getByText("启动 PowerShell", { exact: false }).click();
+  const launch = code.getByRole("button", { name: /启动 PowerShell/ });
+  await launch.click();
+  await code
+    .getByRole("status")
+    .filter({ hasText: "正在启动 PowerShell" })
+    .waitFor();
+  firstTerminalPrompt.resolve();
+  await code
+    .getByRole("status")
+    .filter({ hasText: "PowerShell 启动已取消" })
+    .waitFor();
+  await launch.click();
   await code
     .locator(".xterm-rows")
     .getByText("PS ", { exact: false })
@@ -118,11 +139,10 @@ try {
   const agent = await app("agent");
   await agent.locator("textarea").fill("/run Write-Output PositronTest");
   await click(agent, "发送");
-  await agent.locator(".tool").waitFor();
-  assert.match(
-    await agent.locator(".tool pre").textContent(),
-    /PositronTest\s+exit 0/,
-  );
+  await agent
+    .locator(".tool pre")
+    .filter({ hasText: /PositronTest\s+exit 0/ })
+    .waitFor({ state: "attached" });
   console.log("PASS agent native PowerShell through SDK");
   const localModel = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer test-key")

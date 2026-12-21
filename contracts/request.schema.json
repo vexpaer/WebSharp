@@ -65,7 +65,8 @@
         "service.stop",
         "environment.inspect",
         "environment.resolve",
-        "system.snapshot"
+        "system.snapshot",
+        "network.open"
       ]
     }
   },

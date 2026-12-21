@@ -8,6 +8,7 @@ export type JobState =
   | "cancelled"
   | "detached"
   | "unknown";
+/** Jobs end with the session unless persistent execution is explicitly requested. */
 export type Lifetime = "persistent" | "session";
 export type Offset = string; // non-negative decimal integer
 export type Env = Record<string, string | null>; // null deletes inherited key
@@ -34,6 +35,7 @@ export interface ShellOptions
   distribution?: string; // optional WSL distro
 }
 export interface JobInfo {
+  shell?: ShellOptions["shell"];
   id: string;
   state: JobState;
   pid?: number;
@@ -67,6 +69,9 @@ export interface Job {
 export interface Terminal extends Job {
   resize(cols: number, rows: number): Promise<void>;
 }
+export type FileSelection =
+  | { kind: "file"; access: "read" | "readwrite" }
+  | { kind: "directory"; access: "read" | "readwrite" | "create" };
 export interface PathRef {
   path?: string;
   resourceId?: string;
@@ -83,6 +88,12 @@ export interface FileStat extends FileEntry {
   createdAt?: string;
   identity?: string;
 }
+export type NetworkOptions = {
+  /** Optional bearer token. Transmitted with the body after permission is granted. */
+  bearer?: string;
+  signal?: AbortSignal;
+} & ({ method?: "GET"; body?: never } | { method: "POST"; body: string });
+
 export interface Session {
   info(): Promise<{
     origin: string;
@@ -90,6 +101,10 @@ export interface Session {
     capabilities: string[];
   }>;
   disconnect(): Promise<void>;
+  network: {
+    /** Native HTTPS or loopback HTTP. Each method and URL is separately authorized. */
+    fetch(url: string | URL, options?: NetworkOptions): Promise<Response>;
+  };
   process: {
     spawn(options: SpawnOptions, call?: CallOptions): Promise<Job>;
     shell(options: ShellOptions, call?: CallOptions): Promise<Job>;
@@ -117,10 +132,8 @@ export interface Session {
     forget(id: string): Promise<void>;
   };
   fs: {
-    select(options: {
-      kind: "file" | "directory";
-      access: "read" | "readwrite";
-    }): Promise<PathRef>;
+    /** Ask for access, then let the user pick a local item for this page. */
+    select(options: FileSelection): Promise<PathRef>;
     stat(ref: PathRef): Promise<FileStat>;
     list(
       ref: PathRef,

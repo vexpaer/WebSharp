@@ -36,8 +36,28 @@ export const apps = {
 } as const;
 export type App = keyof typeof apps;
 export const uid = () => crypto.randomUUID();
-export const errorText = (e: unknown) =>
-  e instanceof Error ? e.message : String(e);
+export function errorText(e: unknown) {
+  if (!(e instanceof Error)) return String(e);
+  if ("code" in e) {
+    switch (e.code) {
+      case "AUTH_REQUIRED":
+      case "NOT_CONNECTED":
+      case "HOST_MISSING":
+        return "无法连接本机服务。请重新运行「快速启动」，或检查 Positron 扩展是否已启用。";
+      case "INACTIVE_TAB":
+      case "USER_GESTURE_REQUIRED":
+        return "请回到当前页面，再点一次。";
+      case "DENIED":
+        return "未获许可。你可以在 Positron 管理中心查看网站权限。";
+      case "BUSY":
+        return "请先完成正在进行的操作。";
+      case "REVOKED":
+      case "SESSION_EXPIRED":
+        return "本次访问已结束，请重新连接或选择文件。";
+    }
+  }
+  return e.message;
+}
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");
@@ -193,6 +213,7 @@ export function mount(app: App, View: ComponentType) {
     }, [text]);
     const run = (fn: () => Promise<unknown>) => {
       fn().catch((e) => {
+        if (e?.code === "CANCELLED") return;
         if (["SESSION_EXPIRED", "NOT_CONNECTED", "REVOKED"].includes(e?.code))
           session(undefined);
         notice(errorText(e));
@@ -214,8 +235,8 @@ export function mount(app: App, View: ComponentType) {
               {rt
                 ? "已连接 · " + mode
                 : location.protocol === "file:"
-                  ? "在扩展详情中开启「允许访问文件网址」后刷新。首次允许后自动连接，权限按文件路径保存。"
-                  : "确认扩展有权访问当前站点。首次允许后自动连接，可在扩展设置中更改权限。"}
+                  ? "本地文件需要浏览器允许扩展访问文件网址。也可从「快速启动」打开测试应用。"
+                  : "页面会自动连接。若未连接，请检查扩展和本机服务，或在扩展中查看此站点是否被阻止。"}
             </p>
             <code style={{ overflowWrap: "anywhere" }}>
               {location.protocol === "file:"
@@ -439,7 +460,7 @@ export async function nativeFile(rt: Session) {
   return new File([blob], ref.path?.split("\\").pop() || "本地文件");
 }
 export async function saveNative(rt: Session, blob: Blob, name: string) {
-  const dir = await rt.fs.select({ kind: "directory", access: "readwrite" });
+  const dir = await rt.fs.select({ kind: "directory", access: "create" });
   if (!dir.path || /[<>:"/\\|?*]/.test(name)) throw Error("请使用有效的文件名");
   await blob
     .stream()

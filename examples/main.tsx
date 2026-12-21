@@ -327,6 +327,7 @@ function Example() {
                         await attach(
                           await rt.process.spawn({
                             executable: exe,
+                            lifetime: "persistent",
                             args: JSON.parse(args),
                             cwd: dir || undefined,
                           }),

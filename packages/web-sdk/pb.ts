@@ -96,8 +96,40 @@ async function open(t: Ticket, signal?: AbortSignal) {
   };
 }
 export async function readable(t: Ticket, signal?: AbortSignal) {
+  return download(await open(t, signal));
+}
+
+// The ticket fixes the method and URL. Credentials and body never enter
+// postMessage, the consent panel, the permission store or process arguments.
+export async function networkResponse(
+  t: Ticket,
+  payload: Uint8Array,
+  signal?: AbortSignal,
+) {
   const c = await open(t, signal);
-  let ack = false;
+  try {
+    c.send(1, payload);
+    const head = await c.next();
+    if (head[4] !== 1) throw new PositronError("INVALID_ARGUMENT");
+    const { status, contentType } = JSON.parse(
+      new TextDecoder().decode(head.subarray(24)),
+    );
+    c.advance(head.length - 24);
+    const body = download(c, true);
+    if (status === 204 || status === 205) {
+      await body.cancel();
+      return new Response(null, { status });
+    }
+    return new Response(body, {
+      status,
+      headers: { "Content-Type": contentType },
+    });
+  } catch (error) {
+    c.abort();
+    throw error;
+  }
+}
+function download(c: Awaited<ReturnType<typeof open>>, ack = false) {
   return new ReadableStream<Uint8Array>({
     async pull(ctrl) {
       if (ack) c.send(2);

@@ -1,3 +1,4 @@
+import { enableTestLoopback } from "../tools/test-network.mjs";
 import { chromium } from "playwright";
 import { runtime, uuid } from "./runtime.mjs";
 import { writeFileSync } from "node:fs";
@@ -17,6 +18,7 @@ try {
     const h = await rt.host(),
       ctx = { origin, doc: uuid() };
     const p = await browser.newPage();
+    await enableTestLoopback(p, [origin]);
     await p.route(origin + "/**", (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -31,7 +33,7 @@ try {
     // Test-only control transport for these local fixtures. The file channel uses real WebSockets.
     await p.exposeFunction("testTransport", async (m) => {
       if (
-        !/^(session|process|job|terminal|fs|service|system|environment)\./.test(
+        !/^(session|process|job|terminal|fs|service|system|environment|network)\./.test(
           m.op,
         )
       )
@@ -57,8 +59,13 @@ try {
     await p.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
     if (approve) {
       assert.equal(
-        await p.evaluate(() => Positron.connect().catch((e) => e.code)),
-        "AUTH_REQUIRED",
+        await p.evaluate(async () => {
+          const session = await Positron.connect();
+          const { mode } = await session.info();
+          await session.disconnect();
+          return mode;
+        }),
+        "basic",
       );
       assert.ok(
         (
@@ -205,6 +212,7 @@ try {
       (
         await rt.process.shell({
           shell: "powershell",
+          lifetime: "persistent",
           command: "Start-Sleep -Seconds 4; Write-Output persisted",
         })
       ).id,

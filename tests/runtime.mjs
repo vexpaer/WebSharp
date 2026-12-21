@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -39,9 +40,14 @@ export async function runtime(extension = "a".repeat(32)) {
   let server = launch();
   const hosts = new Set();
   const close = async () => {
-    for (const host of hosts) host.kill();
-    server.kill();
-    await sleep(300);
+    await Promise.all(
+      [...hosts, server].map(async (child) => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exited = once(child, "exit");
+        child.kill();
+        await exited;
+      }),
+    );
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   };
   async function ready() {

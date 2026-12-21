@@ -1,8 +1,9 @@
 use super::*;
 use notify::Watcher;
+use permissions::Scope;
 use streams::Resource;
 pub struct Cursor {
-    owner: String,
+    pub owner: String,
     path: PathBuf,
     modified: std::time::SystemTime,
     entries: std::iter::Peekable<fs::ReadDir>,
@@ -34,77 +35,8 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
     }
 }
 impl State {
-    // Only the extension worker may attach a decision. Page messages are
-    // reconstructed from an allowlist and never supply this envelope.
-    pub fn authorize(&mut self, conn: &str, q: &V) -> Result<()> {
-        use sha2::{Digest, Sha256};
-        let session = self
-            .sessions
-            .get(conn)
-            .ok_or(anyhow::anyhow!("SESSION_EXPIRED"))?;
-        ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
-        if session["mode"] != "basic" {
-            return Ok(());
-        }
-        let op = s(q, "op")?;
-        let p = &q["params"];
-        if matches!(
-            op,
-            "session.info" | "session.close" | "fs.watch.next" | "subscription.close"
-        ) {
-            return Ok(());
-        }
-        // A launched task includes its own streams and lifecycle, never
-        // another document's tasks or the account-wide job list.
-        if matches!(
-            op,
-            "job.get"
-                | "job.stop"
-                | "job.output.open"
-                | "job.input.open"
-                | "job.closeStdin"
-                | "terminal.resize"
-                | "service.get"
-                | "service.stop"
-                | "service.channel.open"
-        ) && p["id"]
-            .as_str()
-            .and_then(|k| self.jobs.get(k))
-            .is_some_and(|j| j.owner == session["sessionId"])
-        {
-            return Ok(());
-        }
-        let app = s(session, "app")?;
-        let key = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
-        let grant = self.grants.get_mut(app).ok_or(anyhow::anyhow!("REVOKED"))?;
-        ensure!(grant["generation"] == session["generation"], "REVOKED");
-        match grant["rules"][&key]["decision"].as_str() {
-            Some("always") => return Ok(()),
-            Some("deny") => bail!("DENIED"),
-            _ => {}
-        }
-        let decision = q["decision"].as_str().unwrap_or("");
-        if decision == "once" {
-            return Ok(());
-        }
-        ensure!(matches!(decision, "always" | "deny"), "PERMISSION_REQUIRED");
-        ensure!(
-            grant["rules"].as_object().map_or(0, |r| r.len()) < 256,
-            "RESOURCE_EXHAUSTED"
-        );
-        let mut next = grant.clone();
-        next["rules"][&key] = json!({"op":op,"decision":decision,"at":now()});
-        if flag(grant, "remember") {
-            self.db.execute(
-                "UPDATE grants SET data=? WHERE app=?",
-                params![next.to_string(), app],
-            )?;
-        }
-        *grant = next;
-        ensure!(decision == "always", "DENIED");
-        Ok(())
-    }
     pub fn close(&mut self, conn: &str) {
+        self.selections.remove(conn);
         self.tickets.retain(|_, x| x.conn != conn);
         self.cursors.retain(|_, x| x.owner != conn);
         self.watches.retain(|_, x| x.owner != conn);
@@ -141,7 +73,6 @@ impl State {
         for k in keys {
             self.close(&k)
         }
-        self.resources.retain(|_, r| r.0 != app);
         if stop {
             for job in self
                 .jobs
@@ -169,20 +100,12 @@ impl State {
         }
         self.snapshot.clone()
     }
-    fn path(&self, app: &str, r: &V) -> Result<PathBuf> {
-        if r["path"].is_string() {
-            ensure!(
-                r["resourceId"].is_null() && r["relative"].is_null(),
-                "INVALID_ARGUMENT"
-            );
-            return Ok(s(r, "path")?.into());
-        }
-        let (a, base) = self
-            .resources
-            .get(s(r, "resourceId")?)
-            .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
-        ensure!(a == app, "DENIED");
-        Ok(base.join(r["relative"].as_str().unwrap_or("")))
+    fn path(r: &V) -> Result<PathBuf> {
+        ensure!(
+            r["resourceId"].is_null() && r["relative"].is_null(),
+            "INVALID_ARGUMENT"
+        );
+        Ok(s(r, "path")?.into())
     }
     pub fn request(&mut self, conn: &str, profile: &str, q: &V) -> Result<V> {
         let op = s(q, "op")?;
@@ -204,10 +127,27 @@ impl State {
                 .filter(|(k, _)| k.starts_with(&prefix))
                 .map(|(_, g)| g)
                 .collect();
-            let jobs: Vec<_> = self
-                .jobs
+            let origins: std::collections::BTreeSet<_> = self
+                .sessions
                 .values()
-                .filter(|j| j.app.starts_with(&prefix))
+                .filter(|v| v["app"].as_str().is_some_and(|a| a.starts_with(&prefix)))
+                .map(|v| v["origin"].as_str().unwrap_or(""))
+                .collect();
+            let mut selections = Vec::new();
+            for (conn, items) in &self.selections {
+                if let Some(session) = self.sessions.get(conn) {
+                    if s(session, "app")?.starts_with(&prefix) {
+                        for item in items {
+                            selections.push(json!({"id":item.id,"origin":session["origin"],"doc":session["doc"],"path":item.path,"access":item.access}));
+                        }
+                    }
+                }
+            }
+            let jobs = self.jobs.values().filter(|j| j.app.starts_with(&prefix));
+            let jobs: Vec<_> = jobs
+                .clone()
+                .filter(|j| j.active())
+                .chain(jobs.filter(|j| !j.active()))
                 .take(200)
                 .map(|j| {
                     let mut v = j.info.clone();
@@ -216,7 +156,7 @@ impl State {
                 })
                 .collect();
             return Ok(
-                json!({"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
+                json!({"origins":origins,"selections":selections,"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
             );
         }
         if op == "admin.stop" || op == "admin.logs" {
@@ -240,7 +180,12 @@ impl State {
         }
         if matches!(
             op,
-            "grant.approve" | "grant.revoke" | "session.open" | "grant.expire" | "grant.reset"
+            "grant.approve"
+                | "grant.revoke"
+                | "session.open"
+                | "grant.expire"
+                | "grant.policy"
+                | "grant.release"
         ) {
             let origin = s(q, "origin")?;
             let url = url::Url::parse(origin)?;
@@ -265,25 +210,11 @@ impl State {
                 "DENIED"
             );
             let app = format!("{prefix}{origin}");
-            if op == "grant.reset" {
-                let grant = self
-                    .grants
-                    .get_mut(&app)
-                    .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
-                let mut next = grant.clone();
-                if let Some(key) = p["key"].as_str() {
-                    if let Some(rules) = next["rules"].as_object_mut() {
-                        rules.remove(key);
-                    }
-                } else {
-                    next["rules"] = json!({});
-                }
-                self.db.execute(
-                    "UPDATE grants SET data=? WHERE app=?",
-                    params![next.to_string(), app],
-                )?;
-                *grant = next;
-                return Ok(V::Null);
+            if op == "grant.policy" {
+                return self.set_policy(&app, origin, p);
+            }
+            if op == "grant.release" {
+                return self.release_item(&app, p);
             }
             if op == "grant.revoke" {
                 self.revoke(&app, flag(p, "stop"))?;
@@ -309,16 +240,21 @@ impl State {
                         || (mode == "limited" && !remember && self.pending.contains_key(conn)),
                     "INVALID_ARGUMENT"
                 );
-                let rules = self
+                let previous = self
                     .grants
                     .get(&app)
-                    .filter(|g| remember && flag(g, "remember"))
-                    .and_then(|g| g.get("rules"))
+                    .filter(|g| {
+                        remember
+                            && mode != "blocked"
+                            && g["mode"] != "blocked"
+                            && flag(g, "remember")
+                    })
                     .cloned();
                 self.revoke(&app, false)?;
                 let mut grant = json!({"origin":origin,"doc":doc,"mode":mode,"remember":remember,"generation":id(),"createdAt":now()});
-                if let Some(rules) = rules {
-                    grant["rules"] = rules;
+                if let Some(saved) = previous {
+                    grant["rules"] = saved["rules"].clone();
+                    grant["policies"] = saved["policies"].clone();
                 }
                 if mode == "limited" {
                     let file = self.pending.remove(conn).unwrap();
@@ -335,13 +271,21 @@ impl State {
                 return Ok(grant);
             }
             ensure!(!self.sessions.contains_key(conn), "CONFLICT");
-            let g = self
-                .grants
-                .get(&app)
-                .ok_or(anyhow::anyhow!("AUTH_REQUIRED"))?;
-            ensure!(g["mode"] != "blocked", "DENIED");
-            ensure!(flag(g, "remember") || g["doc"] == doc, "AUTH_REQUIRED");
-            let session = json!({"app":app,"origin":origin,"mode":g["mode"],"doc":doc,"sessionId":id(),"generation":g["generation"],"capabilities":if g["mode"]=="full"{vec!["fs","terminal","process","stdio-framed-v1"]}else if g["mode"]=="basic"{vec!["ask"]}else{vec!["fs.read"]}});
+            let (mode, generation) = match self.grants.get(&app) {
+                Some(g) => {
+                    ensure!(flag(g, "remember") || g["doc"] == doc, "DENIED");
+                    (s(g, "mode")?, &g["generation"])
+                }
+                None => ("basic", &V::Null),
+            };
+            let capabilities = match mode {
+                "basic" => vec!["ask"],
+                "limited" => vec!["fs.read"],
+                "full" => vec!["fs", "terminal", "process", "network", "stdio-framed-v1"],
+                _ => bail!("DENIED"),
+            };
+            let session = json!({"app":app,"origin":origin,"mode":mode,"doc":doc,
+                "sessionId":id(),"revision":id(),"generation":generation,"capabilities":capabilities});
             self.sessions.insert(conn.into(), session.clone());
             return Ok(session["sessionId"].clone());
         }
@@ -352,9 +296,13 @@ impl State {
             .clone();
         ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
         let app = s(&session, "app")?;
-        if op != "fs.select" || !self.picked.contains_key(conn) {
+        if op == "network.open" {
+            ensure!(session["mode"] != "limited", "DENIED");
+            let endpoint = network::Endpoint::parse(p)?;
             self.authorize(conn, q)?;
+            return self.ticket(conn, Scope::NETWORK, Resource::Network(endpoint));
         }
+        let handles = self.authorize(conn, q)?;
         let owner = s(&session, "sessionId")?;
         if op == "session.info" {
             return Ok(
@@ -458,6 +406,7 @@ impl State {
                     .get_mut(key)
                     .filter(|j| j.app == app)
                     .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
+                let scope = Scope::job(j, &session);
                 match op {
                     "job.stop" | "service.stop" => j.stop(flag(p, "force")),
                     "job.forget" => {
@@ -483,14 +432,17 @@ impl State {
                         if start > offset(p, "from", 0)? {
                             j.info["outputTruncated"] = true.into()
                         }
-                        let mut t =
-                            self.ticket(conn, streams::range(f, start % (16 * 1024 * 1024), n)?)?;
+                        let mut t = self.ticket(
+                            conn,
+                            scope,
+                            streams::range(f, start % (16 * 1024 * 1024), n)?,
+                        )?;
                         t["offset"] = start.to_string().into();
                         Ok(t)
                     }
                     "job.input.open" => {
                         let input = j.input.clone().ok_or(anyhow::anyhow!("STREAM_CLOSED"))?;
-                        self.ticket(conn, Resource::Input(input, false))
+                        self.ticket(conn, scope, Resource::Input(input, false))
                     }
                     "job.closeStdin" => {
                         j.input = None;
@@ -504,25 +456,15 @@ impl State {
                         let input = j.input.clone().ok_or(anyhow::anyhow!("STREAM_CLOSED"))?;
                         let frames = j.frames.clone().ok_or(anyhow::anyhow!("NOT_SUPPORTED"))?;
                         Ok(
-                            json!({"read":self.ticket(conn,Resource::Frames(frames))?,"write":self.ticket(conn,Resource::Input(input,true))?}),
+                            json!({"read":self.ticket(conn,scope,Resource::Frames(frames))?,"write":self.ticket(conn,scope,Resource::Input(input,true))?}),
                         )
                     }
                     _ => Ok(j.info.clone()),
                 }
             }
-            "fs.select" => {
-                let path = self
-                    .picked
-                    .remove(conn)
-                    .ok_or(anyhow::anyhow!("CANCELLED"))?;
-                let key = id();
-                self.resources
-                    .insert(key.clone(), (app.into(), path.clone()));
-                Ok(json!({"path":path}))
-            }
             "fs.move" => {
-                let src = self.path(app, &p["from"])?;
-                let dst = self.path(app, &p["to"])?;
+                let src = Self::path(&p["from"])?;
+                let dst = Self::path(&p["to"])?;
                 if flag(p, "replace") {
                     fs::rename(src, dst)?
                 } else {
@@ -561,7 +503,7 @@ impl State {
                 Ok(V::Null)
             }
             _ if op.starts_with("fs.") => {
-                let path = self.path(app, &p["ref"])?;
+                let path = Self::path(&p["ref"])?;
                 match op {
                     "fs.stat" => entry(&path),
                     "fs.list" => self.list_dir(conn, p, path),
@@ -592,7 +534,11 @@ impl State {
                             matches!(mode, "create" | "replace" | "append"),
                             "INVALID_ARGUMENT"
                         );
-                        self.ticket(conn, Resource::Write(path, mode.into()))
+                        self.ticket(
+                            conn,
+                            Scope::FILES,
+                            Resource::Write(path, mode.into(), handles),
+                        )
                     }
                     "fs.watch.subscribe" => {
                         let (tx, rx) = std::sync::mpsc::sync_channel(512);
@@ -683,7 +629,7 @@ impl State {
             .len()
             .saturating_sub(start)
             .min(offset(p, "length", u64::MAX)?);
-        self.ticket(conn, streams::range(f, start, n)?)
+        self.ticket(conn, Scope::FILES, streams::range(f, start, n)?)
     }
 }
 fn page(p: &V, items: impl Iterator<Item = V>) -> Result<V> {

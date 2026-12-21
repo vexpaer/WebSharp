@@ -1,4 +1,7 @@
+import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { studioProfile } from "../tools/studio-profile.mjs";
+import { enableTestLoopback } from "../tools/test-network.mjs";
 import { runtime, uuid } from "./runtime.mjs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,7 +43,7 @@ try {
   let worker, ui, app, admin;
   async function start() {
     stop = false;
-    ctx = await chromium.launchPersistentContext(join(rt.root, "profile"), {
+    ctx = await chromium.launchPersistentContext(studioProfile(ext, rt.root), {
       channel: "chromium",
       locale: "en-US",
       headless: true,
@@ -57,6 +60,7 @@ try {
       relay.onmessage = ({ data }) => queue.push(data);
     });
     await ui.goto(worker.url().replace("worker.js", "dashboard.html"));
+    await ui.evaluate(() => chrome.storage.local.set({ lang: "en" }));
     const hosts = new Map();
     pump = (async () => {
       while (!stop) {
@@ -97,30 +101,77 @@ try {
   cpSync(resolve("release/Positron-Studio/agent.html"), pageFile);
   const origin = pathToFileURL(pageFile).href;
 
-  const prompt = async (button, operation) => {
-    const w = await ctx.waitForEvent("page", { timeout: 10000 });
-    try {
-      await w.getByRole("button", { name: button, exact: true }).waitFor();
-      if (operation)
-        assert.match(await w.locator("main").innerText(), operation);
-      await w.getByRole("button", { name: button, exact: true }).click();
-      if (!w.isClosed()) await w.waitForEvent("close");
-    } catch (e) {
-      if (!w.isClosed()) {
-        console.log(await w.locator("body").innerText());
-        throw e;
-      }
+  const prompt = async (button, operation, source) => {
+    // The Chrome toolbar panel lives outside the tab strip. Inspect its
+    // same-extension view instead of opening a page or faking a decision.
+    await ui.waitForFunction(
+      () =>
+        chrome.extension
+          .getViews({ type: "popup" })
+          .some((view) =>
+            view.document.querySelector("main.consent[lang=en] button"),
+          ),
+      null,
+      { polling: 50, timeout: 10000 },
+    );
+    const text = await ui.evaluate(
+      () =>
+        chrome.extension.getViews({ type: "popup" })[0].document.body.innerText,
+    );
+    assert.match(text, operation);
+    if (source) {
+      assert(text.includes(source));
+      assert.equal(
+        await ui.evaluate(
+          () =>
+            chrome.extension
+              .getViews({ type: "popup" })[0]
+              .document.querySelectorAll("main.consent p, main.consent small")
+              .length,
+        ),
+        0,
+      );
+      assert.match(text, /Only this time[\s\S]*Always[\s\S]*Deny/);
+      assert.doesNotMatch(text, /Free download/);
+      assert.notEqual(
+        await ui.evaluate(
+          () =>
+            chrome.extension.getViews({ type: "popup" })[0].document
+              .activeElement.tagName,
+        ),
+        "BUTTON",
+      );
     }
+    if (text.includes("PowerShell")) assert.doesNotMatch(text, /Always/);
+    assert.doesNotMatch(text, /fs\.|process\.|"ref"|Write-Output/);
+    if (button === "dismiss") {
+      await ui.evaluate(() =>
+        chrome.extension.getViews({ type: "popup" })[0].close(),
+      );
+    } else
+      assert(
+        await ui.evaluate((label) => {
+          const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
+          const choice = Array.from(doc.querySelectorAll("button")).find(
+            (b) => b.textContent === label,
+          );
+          choice?.click();
+          return !!choice;
+        }, button),
+      );
+    await ui.waitForFunction(
+      () => !chrome.extension.getViews({ type: "popup" }).length,
+      null,
+      { polling: 50 },
+    );
   };
-  const connectPrompt = prompt("Allow access");
   await app.goto(origin);
-  await connectPrompt;
   const connected = () => app.getByText("已连接", { exact: true }).waitFor();
   await connected();
 
   const grants = async () => (await admin.call("admin.status")).result.grants;
-  const grant = (await grants()).find((x) => x.origin === origin);
-  assert(grant?.remember && grant.mode === "basic");
+  assert.deepEqual(await grants(), []);
+  assert(!ctx.pages().some((p) => p.url().includes("/trust.html")));
   for (const invalid of [
     "file://server/share/page.html",
     "file:///C:/a.txt",
@@ -138,29 +189,19 @@ try {
       false,
     );
   }
-  assert.equal(
-    (
-      await admin.call(
-        "session.open",
-        {},
-        { origin: origin.replace("agent", "other"), doc: grant.doc },
-      )
-    ).error.code,
-    "AUTH_REQUIRED",
-  );
-  console.log("PASS automatic basic connection + path isolation");
+  console.log("PASS automatic session, no prompt or implicit grant");
   const command = async () => {
     await app.locator("textarea").fill("/run Write-Output LocalHtmlTest");
     await app.getByRole("button", { name: "发送", exact: true }).click();
   };
-  const once = prompt("Only this time", /Write-Output LocalHtmlTest/);
+  const once = prompt("Only this time", /PowerShell/);
   await command();
   await once;
   await app
     .locator(".tool pre")
     .filter({ hasText: /LocalHtmlTest\s+exit 0/ })
     .waitFor({ state: "attached" });
-  assert.equal((await grants())[0].rules, undefined);
+  assert.deepEqual(await grants(), []);
   assert.match(await ui.evaluate(() => chrome.action.getTitle({})), /额外权限/);
   const sdk = async () => {
     await app.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
@@ -170,7 +211,7 @@ try {
   };
   await sdk();
   const output = join(rt.root, "本地文件.txt");
-  const write = prompt("Only this time", /fs.write.open/);
+  const write = prompt("Only this time", /Create a file/);
   await app.evaluate(async (path) => {
     const writer = (
       await window.rt.fs.write({ path }, { mode: "create" })
@@ -184,7 +225,12 @@ try {
       async (path) => new Response(await window.rt.fs.read({ path })).text(),
       path,
     );
-  const allow = prompt("Always", /fs.read.open/);
+  const dismissed = prompt("dismiss", /Read this file/);
+  await assert.rejects(read(output), /CANCELLED/);
+  await dismissed;
+  assert.deepEqual(await grants(), []);
+  console.log("PASS toolbar dismissal cancels without a grant or denial");
+  const allow = prompt("Always", /Read this file/);
   assert.equal(await read(output), "Local HTML · 读写");
   await allow;
   assert.equal(readFileSync(output, "utf8"), "Local HTML · 读写");
@@ -202,7 +248,13 @@ try {
   await pump;
   await ctx.close();
   await rt.restart();
+  // Same manifest version and profile, new worker. The old script may still be cached.
+  writeFileSync(
+    workerPath,
+    readFileSync(workerPath, "utf8") + "\nself.updatedWorker = true;\n",
+  );
   await start();
+  assert.equal(await worker.evaluate(() => self.updatedWorker), true);
   await app.goto(origin);
   await connected();
   await sdk();
@@ -232,28 +284,44 @@ try {
   await mode("basic");
   const rules = (await grants())[0].rules;
   assert.equal(Object.keys(rules).length, 2);
-  const key = Object.keys(rules).find((k) => rules[k].decision === "always");
-  assert(
-    (
-      await ui.evaluate((m) => chrome.runtime.sendMessage(m), {
-        op: "reset",
-        origin,
-        key,
-      })
-    ).ok,
-  );
-  assert.equal(Object.keys((await grants())[0].rules).length, 1);
-  const again = prompt("Deny", /fs.read.open/);
+  await ui.bringToFront();
+  const reset = ui.getByRole("button", { name: "Reset Files and folders" });
+  await reset.waitFor();
+  assert.equal(await reset.count(), 1);
+  await reset.click();
+  await reset.waitFor({ state: "detached" });
+  assert.equal(Object.keys((await grants())[0].rules).length, 0);
+  await app.bringToFront();
+  const again = prompt("Deny", /Read this file/);
   await assert.rejects(read(output), /DENIED/);
   await again;
-  console.log("PASS settings full access, downgrade and rule reset");
+  console.log("PASS settings full access, downgrade and category reset");
   const other = await ctx.newPage();
-  const rejected = prompt("Deny");
   const second = pathToFileURL(
     resolve("release/Positron-Studio/word.html"),
   ).href;
   await other.goto(second);
-  await rejected;
+  await other.getByText("已连接", { exact: true }).waitFor();
+  await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
+  const denied = prompt("Deny", /Read this file/);
+  await assert.rejects(
+    other.evaluate(
+      async (path) => (await Positron.connect()).fs.read({ path }),
+      output,
+    ),
+    /DENIED/,
+  );
+  await denied;
+  assert.equal((await grants()).find((g) => g.origin === second).mode, "basic");
+  assert(
+    (
+      await ui.evaluate(
+        (origin) =>
+          chrome.runtime.sendMessage({ op: "mode", origin, mode: "blocked" }),
+        second,
+      )
+    ).ok,
+  );
   await other.reload();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
   assert.equal(
@@ -264,22 +332,414 @@ try {
     (await grants()).find((g) => g.origin === second).mode,
     "blocked",
   );
-  console.log("PASS first use denied, no repeated prompt");
+  console.log("PASS independent paths and explicit site block");
   const https = await ctx.newPage();
+  await enableTestLoopback(https, ["https://example.test"]);
   await https.route("https://example.test/**", (r) =>
     r.fulfill({ path: resolve("release/Positron-Studio/ppt.html") }),
   );
-  const allowSite = prompt("Allow access", /example\.test/);
   await https.goto("https://example.test/one");
-  await allowSite;
   await https.getByText("已连接", { exact: true }).waitFor();
   await https.goto("https://example.test/two");
   await https.getByText("已连接", { exact: true }).waitFor();
-  assert.equal(
-    (await grants()).find((g) => g.origin === "https://example.test").mode,
-    "basic",
-  );
+  assert(!(await grants()).some((g) => g.origin === "https://example.test"));
   console.log("PASS HTTPS automatic connection and same-site revisit");
+  await https.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
+  await https.evaluate(async () => {
+    window.rt = await Positron.connect();
+  });
+  const example = "https://example.test";
+  // A fresh website has controls before it has any stored decisions.
+  for (const lang of ["zh", "en"]) {
+    await ui.evaluate(async (lang) => {
+      await chrome.storage.local.set({ lang });
+      await chrome.action.openPopup();
+    }, lang);
+    await ui.waitForFunction(
+      (lang) => {
+        const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
+        return (
+          doc?.documentElement.lang === lang &&
+          doc.querySelectorAll("[role=switch]").length === 8
+        );
+      },
+      lang,
+      { polling: 50 },
+    );
+    const panel = await ui.evaluate(() => {
+      const doc = chrome.extension.getViews({ type: "popup" })[0].document;
+      const root = doc.querySelector(".popup");
+      return {
+        rows: [...doc.querySelectorAll(".permission summary b")].map(
+          (el) => el.textContent,
+        ),
+        width: root.scrollWidth - root.clientWidth,
+        height: root.scrollHeight - root.clientHeight,
+      };
+    });
+    assert.equal(panel.width, 0, "popup width");
+    assert.equal(panel.height, 0, "all eight switches and actions should fit");
+    if (lang === "zh") {
+      assert.deepEqual(panel.rows, [
+        "文件与文件夹",
+        "文件活动监控",
+        "终端",
+        "运行应用程序",
+        "后台运行",
+        "网络连接",
+        "系统信息",
+        "任务管理",
+      ]);
+      await ui.evaluate(() =>
+        chrome.extension.getViews({ type: "popup" })[0].close(),
+      );
+      await ui.waitForFunction(
+        () => !chrome.extension.getViews({ type: "popup" }).length,
+      );
+    }
+  }
+  await ui.evaluate(() =>
+    chrome.extension
+      .getViews({ type: "popup" })[0]
+      .document.querySelector(".system [role=switch]")
+      .click(),
+  );
+  await ui.waitForFunction(
+    () =>
+      chrome.extension
+        .getViews({ type: "popup" })[0]
+        ?.document.querySelector(".system [aria-checked=false]"),
+    null,
+    { polling: 50 },
+  );
+  await ui.evaluate(() =>
+    chrome.extension.getViews({ type: "popup" })[0].close(),
+  );
+  assert.equal(
+    await https.evaluate(() =>
+      window.rt.system.snapshot().catch((e) => e.code),
+    ),
+    "DENIED",
+  );
+  await ui.bringToFront();
+  await ui.getByRole("button", { name: "By permission", exact: true }).click();
+  await ui.locator(".nav-item.system").click();
+  const row = ui
+    .locator(".permission.system")
+    .filter({ hasText: "example.test" });
+  await row.locator("[aria-checked=false]").waitFor();
+  await row.getByRole("switch").click();
+  await row.locator("[aria-checked=true]").waitFor();
+  await row.locator("summary").click();
+  await row.getByRole("combobox").selectOption("metrics");
+  await row.locator("summary").getByText("Allow device activity").waitFor();
+  assert.equal(
+    await https.evaluate(
+      async () => typeof (await window.rt.system.snapshot()).cpu.usage,
+    ),
+    "number",
+  );
+  await row.getByRole("button", { name: "All site permissions" }).click();
+  assert.equal(await ui.getByRole("switch").count(), 8);
+  const input = ui.getByRole("textbox", { name: "Search or add a website" });
+  await input.fill("https://new.test/path");
+  await input.press("Enter");
+  await ui.getByRole("heading", { name: "new.test" }).waitFor();
+  assert(!(await grants()).some((g) => g.origin === "https://new.test"));
+  await ui.locator(".permission.terminal").getByRole("switch").click();
+  await ui.locator(".permission.terminal [aria-checked=false]").waitFor();
+  assert.equal(
+    (await grants()).find((g) => g.origin === "https://new.test").policies
+      .terminal,
+    "deny",
+  );
+  console.log(
+    "PASS popup, website and category views, live block, scoped allowance and preconfiguration",
+  );
+  await https.bringToFront();
+  const uncommitted = join(rt.root, "uncommitted.txt");
+  const writeOnce = prompt("Only this time", /Create a file/);
+  await https.evaluate(async (path) => {
+    window.upload = (
+      await window.rt.fs.write({ path }, { mode: "create" })
+    ).getWriter();
+    await window.upload.write(new TextEncoder().encode("test"));
+  }, uncommitted);
+  await writeOnce;
+  for (const policy of ["deny", "ask"]) {
+    assert(
+      (
+        await ui.evaluate((m) => chrome.runtime.sendMessage(m), {
+          op: "policy",
+          origin: example,
+          category: "files",
+          policy,
+        })
+      ).ok,
+    );
+  }
+  await assert.rejects(https.evaluate(() => window.upload.close()));
+  assert.throws(() => readFileSync(uncommitted), { code: "ENOENT" });
+  assert.equal(
+    await https.evaluate(
+      async () => typeof (await window.rt.system.snapshot()).cpu.usage,
+    ),
+    "number",
+  );
+  console.log(
+    "PASS in-flight write cannot commit after revoke and re-enable, other categories stay available",
+  );
+
+  const declineBackground = prompt(
+    "Deny",
+    /PowerShell command in the background/,
+  );
+  assert.equal(
+    await https.evaluate(() =>
+      window.rt.process
+        .shell({
+          shell: "powershell",
+          command: "Write-Output hello",
+          lifetime: "persistent",
+        })
+        .catch((e) => e.code),
+    ),
+    "DENIED",
+  );
+  await declineBackground;
+
+  const runInBackground = prompt(
+    "Only this time",
+    /PowerShell command in the background/,
+  );
+  const task = await https.evaluate(
+    async () =>
+      (
+        await window.rt.process.shell({
+          shell: "powershell",
+          command: "Start-Sleep -Seconds 60",
+          lifetime: "persistent",
+        })
+      ).id,
+  );
+  await runInBackground;
+  const state = async () =>
+    (await admin.call("admin.status")).result.jobs.find((j) => j.id === task)
+      .state;
+  await ui.bringToFront();
+  await ui.getByRole("button", { name: "By permission", exact: true }).click();
+  await ui.locator(".nav-item.background").click();
+  const backgroundRow = ui
+    .locator(".permission.background")
+    .filter({ hasText: "example.test" });
+  await backgroundRow.getByText(/1 running/).waitFor();
+  for (const stop of [false, true]) {
+    const dialog = ui.waitForEvent("dialog").then(async (d) => {
+      const message = d.message();
+      if (stop) await d.accept();
+      else await d.dismiss();
+      assert.match(message, /stop this site's background tasks/);
+    });
+    await backgroundRow.getByRole("switch").click();
+    await dialog;
+    await backgroundRow
+      .locator(stop ? "[aria-checked=false]" : "[aria-checked=true]:enabled")
+      .waitFor();
+    assert.equal((await state()) === "running", !stop);
+  }
+  await ui.getByRole("button", { name: "By website", exact: true }).click();
+  await https.bringToFront();
+  console.log("PASS background switch confirms before stopping active tasks");
+  const requests = [];
+  let pendingResponse;
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    if (req.url === "/redirect") {
+      res.writeHead(302, { Location: "/unexpected" });
+      return res.end();
+    }
+    res.setHeader("Content-Type", "text/plain");
+    if (req.url === "/stream") {
+      pendingResponse = res;
+      res.write("first");
+      return;
+    }
+    res.end("network ok");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = "http://127.0.0.1:" + server.address().port;
+    const fetchLocal = (path, options) =>
+      https.evaluate(
+        async ([url, options]) => {
+          try {
+            return await (await window.rt.network.fetch(url, options)).text();
+          } catch (e) {
+            return e.code;
+          }
+        },
+        [base + path, options],
+      );
+    const rememberNetwork = prompt(
+      "Always",
+      /Get data from this address[\s\S]*127\.0\.0\.1:\d+\/health/,
+    );
+    assert.equal(await fetchLocal("/health"), "network ok");
+    await rememberNetwork;
+    assert.equal(await fetchLocal("/health"), "network ok");
+    const changeMethod = prompt("Deny", /Send data to this address/);
+    assert.equal(
+      await fetchLocal("/health", {
+        method: "POST",
+        body: "private-body",
+        bearer: "private-key",
+      }),
+      "DENIED",
+    );
+    await changeMethod;
+    assert.doesNotMatch(
+      JSON.stringify(await grants()),
+      /private-body|private-key/,
+    );
+    const changePath = prompt("Only this time", /Get data from this address/);
+    assert.equal(await fetchLocal("/redirect"), "IO_ERROR");
+    await changePath;
+    const stream = prompt("Only this time", /Get data from this address/);
+    assert.equal(
+      await https.evaluate(async (url) => {
+        const response = await window.rt.network.fetch(url);
+        window.reader = response.body.getReader();
+        return new TextDecoder().decode((await window.reader.read()).value);
+      }, base + "/stream"),
+      "first",
+    );
+    await stream;
+    for (const policy of ["deny", "ask"]) {
+      assert(
+        (
+          await ui.evaluate((m) => chrome.runtime.sendMessage(m), {
+            op: "policy",
+            origin: example,
+            category: "network",
+            policy,
+          })
+        ).ok,
+      );
+      if (policy === "deny")
+        assert.equal(await fetchLocal("/health"), "DENIED");
+    }
+    pendingResponse.end("after revocation");
+    await assert.rejects(
+      https.evaluate(() => window.reader.read()),
+      /IO_ERROR|STREAM_CLOSED/,
+    );
+    const freshNetwork = prompt("Deny", /Get data from this address/);
+    assert.equal(await fetchLocal("/health"), "DENIED");
+    await freshNetwork;
+    assert.deepEqual(requests, [
+      ["GET", "/health"],
+      ["GET", "/health"],
+      ["GET", "/redirect"],
+      ["GET", "/stream"],
+    ]);
+    console.log(
+      "PASS background prompt, exact network scope, no redirect, denial and reset",
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+
+  // Two unrelated pages using just the public SDK, with a deliberately
+  // misleading button. Only the extension describes the actual capability.
+  const site = await ctx.newPage();
+  await site.route(/^https:\/\/[a-z]+\.picker\.test(:8443)?\//, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<button>Free download</button><output></output>",
+    }),
+  );
+  async function openSite(host) {
+    await site.goto("https://" + host + "/");
+    await site.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
+    await site.evaluate(async () => {
+      const rt = await Positron.connect();
+      document.querySelector("button").onclick = async () => {
+        const output = document.querySelector("output");
+        output.textContent = "";
+        try {
+          await rt.fs.select(window.requested);
+          output.textContent = "SELECTED";
+        } catch (e) {
+          output.textContent = e.code;
+        }
+      };
+    });
+  }
+  async function pick(kind, access, result, choice, title, host) {
+    await site.evaluate(
+      (p) => {
+        window.requested = p;
+      },
+      { kind, access },
+    );
+    await site.getByRole("button").click();
+    if (choice) await prompt(choice, title, host);
+    await site.getByText(result, { exact: true }).waitFor();
+  }
+  const first = "alpha.picker.test:8443";
+  const secondSite = "beta.picker.test";
+  await openSite(first);
+  const edit = /Read and edit files in the selected folder and subfolders\?/;
+  await pick("directory", "readwrite", "CANCELLED", "dismiss", edit, first);
+  assert(!(await grants()).some((g) => g.origin.includes(first)));
+  await pick("directory", "readwrite", "DENIED", "Deny", edit, first);
+  await pick("directory", "readwrite", "DENIED");
+  await openSite(secondSite);
+  await pick(
+    "directory",
+    "readwrite",
+    "CANCELLED",
+    "dismiss",
+    edit,
+    secondSite,
+  );
+  await pick(
+    "file",
+    "read",
+    "CANCELLED",
+    "dismiss",
+    /Read selected files\?/,
+    secondSite,
+  );
+  await pick(
+    "directory",
+    "create",
+    "CANCELLED",
+    "dismiss",
+    /Create files in a folder you choose\?/,
+    secondSite,
+  );
+  await ui.bringToFront();
+  await input.fill("https://" + first);
+  await input.press("Enter");
+  await ui.getByRole("heading", { name: first }).waitFor();
+  const files = ui.locator(".permission.files");
+  await files.locator("summary").click();
+  await files
+    .getByText("Read and edit files in the selected folder and subfolders", {
+      exact: true,
+    })
+    .waitFor();
+  await files.getByRole("button", { name: /Reset/ }).click();
+  await files.getByText("Ask when needed", { exact: true }).first().waitFor();
+  await site.bringToFront();
+  await openSite(first);
+  await pick("directory", "readwrite", "CANCELLED", "dismiss", edit, first);
+  assert.deepEqual((await admin.call("admin.status")).result.selections, []);
+  console.log(
+    "PASS first-use picker prompt, verified origins, cancel, remembered denial, reset and isolation",
+  );
 } finally {
   stop = true;
   await pump;

@@ -1,0 +1,324 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  FileText,
+  FolderOpen,
+  FolderSearch,
+  Globe,
+  Monitor,
+  SquareTerminal,
+} from "lucide-react";
+import { displaySite } from "./site";
+import {
+  categoryName,
+  selectionLabel,
+  type Category,
+  type Translate,
+} from "./categories";
+import type { FileSelection } from "../web-sdk/types";
+
+type Intent = {
+  category: Category;
+  canRemember: boolean;
+  background?: boolean;
+  origin: string;
+  op: string;
+  params: {
+    ref?: { path?: string };
+    from?: { path?: string };
+    to?: { path?: string };
+    command?: string;
+    executable?: string;
+    shell?: string;
+    lifetime?: string;
+    cwd?: string;
+    args?: string[];
+    process?: Intent["params"];
+    mode?: string;
+    method?: string;
+    url?: string;
+    recursive?: boolean;
+    tool?: string;
+  };
+};
+function description({ op, params, background }: Intent, t: Translate) {
+  if (op === "network.open") {
+    return {
+      Icon: Globe,
+      title:
+        params.method === "POST"
+          ? t("Send data to this address?", "允许向此地址发送数据吗？")
+          : t("Get data from this address?", "允许从此地址获取数据吗？"),
+      target: params.url,
+    };
+  }
+  if (op === "fs.watch.subscribe") {
+    return {
+      Icon: FolderSearch,
+      title: params.recursive
+        ? t(
+            "Monitor this folder and subfolders?",
+            "允许监控此文件夹和子文件夹的变化吗？",
+          )
+        : t("Monitor file changes?", "允许监控文件变化吗？"),
+      target: params.ref?.path,
+    };
+  }
+  if (op === "fs.select") {
+    // The runtime validates the two picker fields before sending a challenge.
+    const selection = params as FileSelection;
+    const label = selectionLabel(selection, t);
+    return {
+      Icon: selection.kind === "directory" ? FolderOpen : FileText,
+      title: t(label + "?", "允许" + label + "吗？"),
+      warning: undefined,
+      target: undefined,
+    };
+  }
+  const p = op === "service.launch" ? (params.process ?? {}) : params;
+  const program =
+    p.shell === "powershell"
+      ? "PowerShell"
+      : p.shell === "cmd"
+        ? "CMD"
+        : p.shell === "bash"
+          ? "Bash"
+          : p.shell === "wsl"
+            ? "WSL"
+            : t("system", "系统");
+  const target = params.ref?.path;
+  const actions: Record<
+    string,
+    [title: string, path?: string, warning?: string]
+  > = {
+    "fs.list": [
+      t("View the contents of this folder?", "允许查看文件列表吗？"),
+      target,
+    ],
+    "fs.stat": [t("View file information?", "允许查看文件信息吗？"), target],
+    "fs.read.open": [t("Read this file?", "允许读取这个文件吗？"), target],
+    "fs.write.open": [
+      params.mode === "create"
+        ? t("Create a file?", "允许新建文件吗？")
+        : params.mode === "replace"
+          ? t("Replace this file?", "允许覆盖这个文件吗？")
+          : t("Append to this file?", "允许追加文件内容吗？"),
+      target,
+    ],
+    "fs.move": [
+      t("Move this item?", "允许移动文件吗？"),
+      [params.from?.path, params.to?.path].join(" → "),
+      t("This may replace the destination.", "目标位置的同名文件可能被覆盖。"),
+    ],
+    "fs.mkdir": [t("Create a folder?", "允许新建文件夹吗？"), target],
+    "fs.remove": [
+      t("Delete this item?", "允许删除所选项目吗？"),
+      target,
+      params.recursive
+        ? t(
+            "This permanently deletes everything inside.",
+            "其中的文件和子文件夹也会被删除，无法撤销。",
+          )
+        : t("This cannot be undone.", "此操作无法撤销。"),
+    ],
+    "system.snapshot": [
+      t(
+        "View CPU, memory and GPU usage?",
+        "允许查看处理器、内存和显卡负载吗？",
+      ),
+    ],
+    "environment.resolve": [
+      t("Locate a program?", "允许查看这个程序的安装位置吗？"),
+      p.tool,
+    ],
+    "environment.inspect": [
+      t(
+        "View system, hardware and developer tool information?",
+        "允许查看系统、硬件和开发工具信息吗？",
+      ),
+    ],
+  };
+  if (op === "terminal.open")
+    return {
+      Icon: SquareTerminal,
+      title: background
+        ? t(
+            "Run a " + program + " terminal in the background?",
+            "允许在后台运行 " + program + " 终端吗？",
+          )
+        : t(
+            "Use " + program + " terminal?",
+            "允许使用 " + program + " 终端吗？",
+          ),
+      warning:
+        t(
+          "The site can run commands, read and change files outside this folder, and use the network.",
+          "网站能持续执行命令、读写文件和联网。访问范围不限于当前文件夹。",
+        ) +
+        (!background
+          ? t(" Closing the page ends this terminal.", "关闭网页后终端结束。")
+          : t(
+              " The terminal may keep running after you close the page.",
+              "关闭网页后终端仍可能运行。",
+            )),
+      target: p.cwd,
+    };
+  if (["process.shell", "process.spawn", "service.launch"].includes(op)) {
+    const title =
+      op === "process.shell"
+        ? t(
+            "Run a " + program + " command?",
+            "允许用 " + program + " 运行命令吗？",
+          )
+        : t("Run a program?", "允许运行本机程序吗？");
+    return {
+      Icon: SquareTerminal,
+      title: background
+        ? op === "process.shell"
+          ? t(
+              "Run a " + program + " command in the background?",
+              "允许在后台运行 " + program + " 命令吗？",
+            )
+          : t("Run this program in the background?", "允许在后台运行此程序吗？")
+        : title,
+      warning:
+        t(
+          "The program can read and change files, use the network and exchange data with the site.",
+          "程序能以你的身份读写文件和联网，网站能向它发送输入并接收结果。",
+        ) +
+        (background
+          ? t(
+              " It can continue after you close the page.",
+              "关页后仍可继续运行。",
+            )
+          : ""),
+      target: op === "process.shell" ? p.cwd : p.executable,
+    };
+  }
+  const task: Record<string, string> = {
+    "job.list": t("View tasks?", "允许查看任务列表吗？"),
+    "service.list": t("View services?", "允许查看服务列表吗？"),
+    "job.output.open": t("Read task output?", "允许读取任务输出吗？"),
+    "job.stop": t("Stop a task?", "允许结束任务吗？"),
+    "service.stop": t("Stop a service?", "允许停止服务吗？"),
+    "job.forget": t("Delete task history?", "允许删除任务记录吗？"),
+    "job.input.open": t("Send input to a task?", "允许向任务输入内容吗？"),
+    "job.closeStdin": t("Close task input?", "允许关闭任务输入吗？"),
+    "service.channel.open": t(
+      "Exchange data with a service?",
+      "允许与本机服务交换数据吗？",
+    ),
+    "terminal.resize": t("Resize a terminal?", "允许调整终端大小吗？"),
+  };
+  const [title, path, warning] = actions[op] ?? [
+    task[op] ??
+      t("Access this site's task information?", "允许查看本站的任务信息吗？"),
+  ];
+  const Icon =
+    op === "fs.list" || op === "fs.mkdir"
+      ? FolderOpen
+      : op.startsWith("fs.")
+        ? FileText
+        : actions[op]
+          ? Monitor
+          : Activity;
+  return { Icon, title, warning, target: path };
+}
+
+const clean = (value: string) =>
+  String(value).replace(
+    /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,
+    encodeURIComponent,
+  );
+
+const focusTitle = (title: HTMLHeadingElement | null) =>
+  title?.focus({ preventScroll: true });
+
+export function Consent() {
+  const [intent, setIntent] = useState<Intent>();
+  const [lang, language] = useState(
+    navigator.language.startsWith("zh") ? "zh" : "en",
+  );
+  const t: Translate = (en, zh) => (lang === "zh" ? zh : en);
+  const channel = useRef<chrome.runtime.Port | null>(null);
+  useEffect(() => {
+    void chrome.storage.local.get("lang").then((x) => {
+      if (x.lang) language(x.lang);
+    });
+    const port = chrome.runtime.connect({ name: "positron.decision" });
+    channel.current = port;
+    port.onMessage.addListener(setIntent);
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      channel.current = null;
+      setIntent(undefined);
+      if (location.hash) window.close();
+    });
+    return () => port.disconnect();
+  }, []);
+  if (!intent)
+    return (
+      <main className="consent">
+        <h1>Positron</h1>
+      </main>
+    );
+  const { op, origin, params } = intent;
+  const { title, warning, target, Icon } = description(intent, t);
+  const p = op === "service.launch" ? (params.process ?? {}) : params;
+  const shell =
+    op === "process.shell" || op === "process.spawn" || op === "service.launch";
+  const detail = shell
+    ? (op === "process.shell"
+        ? [p.command]
+        : [p.executable, ...(Array.isArray(p.args) ? p.args : [])]
+      )
+        .filter((v): v is string => typeof v === "string" && v.length > 0)
+        .map(clean)
+        .join(" ")
+    : "";
+  const answer = (value: string) => channel.current?.postMessage(value);
+  return (
+    <main
+      className="consent"
+      lang={lang}
+      aria-label={"Positron · " + categoryName(intent.category, t)}
+    >
+      <div className="request">
+        <div className="symbol">
+          <Icon size={26} strokeWidth={1.7} />
+        </div>
+        <div>
+          <b dir="ltr">{displaySite(origin).replace(/^https:\/\//, "")}</b>
+          <h1 tabIndex={-1} ref={focusTitle}>
+            {title}
+          </h1>
+        </div>
+      </div>
+      {target && (
+        <div dir="ltr" className="location">
+          {clean(target)}
+        </div>
+      )}
+      {warning && <p className="warning">{warning}</p>}
+      {detail && (
+        <details>
+          <summary>{t("Review command", "查看将运行的命令")}</summary>
+          <pre dir="ltr">{detail}</pre>
+        </details>
+      )}
+      <div className="choices">
+        <button className="primary" onClick={() => answer("once")}>
+          {t("Only this time", "仅本次")}
+        </button>
+        {intent.canRemember && (
+          <button onClick={() => answer("always")}>
+            {t("Always", "始终允许")}
+          </button>
+        )}
+        <button className="decline" onClick={() => answer("deny")}>
+          {t("Deny", "拒绝")}
+        </button>
+      </div>
+    </main>
+  );
+}

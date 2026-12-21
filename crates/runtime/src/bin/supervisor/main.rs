@@ -14,7 +14,10 @@ use std::{
 };
 mod gpu;
 mod jobs;
+mod network;
 mod ops;
+mod permissions;
+mod selection;
 mod streams;
 type Map<T> = HashMap<String, T>;
 type Shared = Arc<Mutex<State>>;
@@ -39,14 +42,13 @@ struct State {
     jobs: Map<jobs::Job>,
     tickets: Map<streams::Ticket>,
     port: u16,
-    resources: Map<(String, PathBuf)>,
+    selections: Map<Vec<selection::Selection>>,
     gpu: Option<gpu::Nvml>,
     system: sysinfo::System,
     sampled: Instant,
     snapshot: V,
     pending: Map<File>,
     limited: Map<File>,
-    picked: Map<PathBuf>,
     cursors: Map<ops::Cursor>,
     watches: Map<ops::Watch>,
 }
@@ -119,7 +121,6 @@ fn main() -> Result<()> {
             let mut state = st.lock().unwrap();
             state.close(&conn);
             state.pending.remove(&conn);
-            state.picked.remove(&conn);
         });
     }
 }
@@ -127,9 +128,10 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
     ensure!(read(p)?["auth"] == *secret);
     send(p, &json!(true))?;
     let mut profile = String::new();
-    let mut cache: Map<(V, V)> = Map::new();
+    let mut cache: Map<(V, V, V)> = Map::new();
     while let Ok(q) = read(p) {
         let req = &q["id"];
+        let mut revision = V::Null;
         let result = (|| -> Result<V> {
             ensure!(q["v"] == 1, "VERSION_MISMATCH");
             let mut state = st.lock().unwrap();
@@ -177,12 +179,16 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     profile = key.into();
                 }
                 return Ok(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"major":1,"minor":0,"connectionId":conn,"maxControlBytes":positron::MAX,"port":state.port,"capabilities":["process","terminal","fs","stdio-framed-v1"]}),
+                    json!({"version":env!("CARGO_PKG_VERSION"),"major":1,"minor":0,"connectionId":conn,"maxControlBytes":positron::MAX,"port":state.port,"capabilities":["process","terminal","fs","network","stdio-framed-v1"]}),
                 );
             }
             ensure!(!profile.is_empty(), "DENIED");
             let rid = s(&q, "id")?;
-            if let Some((old, res)) = cache.get(rid) {
+            if let Some(ss) = state.sessions.get(conn) {
+                revision = ss["revision"].clone();
+            }
+            if let Some((old, res, issued)) = cache.get(rid) {
+                ensure!(issued == &revision, "REVOKED");
                 ensure!(old == &q, "CONFLICT");
                 ensure!(
                     state
@@ -210,16 +216,18 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     .is_some_and(|v| v["sessionId"] == q["sessionId"] && v["mode"] != "limited")
             {
                 state.authorize(conn, &q)?;
+                let origin = s(&state.sessions[conn], "origin")?.to_owned();
                 drop(state);
-                let dialog = rfd::FileDialog::new();
-                let path = if q["params"]["kind"] == "directory" {
-                    dialog.pick_folder()
-                } else {
-                    dialog.pick_file()
-                }
-                .ok_or(anyhow::anyhow!("CANCELLED"))?;
+                let selection = selection::Selection::pick(&origin, &q["params"])?;
                 state = st.lock().unwrap();
-                state.picked.insert(conn.into(), path);
+                ensure!(
+                    state
+                        .sessions
+                        .get(conn)
+                        .is_some_and(|s| s["revision"] == revision),
+                    "REVOKED"
+                );
+                return state.accept_selection(conn, &q, selection);
             }
             let result = state.request(conn, &profile, &q)?;
             if matches!(
@@ -234,7 +242,7 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                         | "fs.remove"
                 )
             ) {
-                cache.insert(rid.into(), (q.clone(), result.clone()));
+                cache.insert(rid.into(), (q.clone(), result.clone(), revision.clone()));
             }
             Ok(result)
         })();
@@ -258,7 +266,14 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                 };
                 reply["ok"] = false.into();
                 reply["error"] =
-                    json!({"code":code,"requestId":req,"message":code,"retryable":false})
+                    json!({"code":code,"requestId":req,"message":code,"retryable":false});
+                if code == "PERMISSION_REQUIRED" {
+                    let op = q["op"].as_str().unwrap_or("");
+                    reply["error"]["canRemember"] = permissions::can_remember(op).into();
+                    reply["error"]["category"] = permissions::category(op).into();
+                    reply["error"]["background"] = permissions::background(op, &q["params"]).into();
+                    reply["error"]["revision"] = revision;
+                }
             }
         }
         send(p, &reply)?;
@@ -281,14 +296,13 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         jobs: Map::new(),
         tickets: Map::new(),
         port: tcp.local_addr()?.port(),
-        resources: Map::new(),
+        selections: Map::new(),
         gpu: gpu::Nvml::load(),
         system: sysinfo::System::new(),
         sampled: Instant::now() - Duration::from_secs(2),
         snapshot: V::Null,
         pending: Map::new(),
         limited: Map::new(),
-        picked: Map::new(),
         cursors: Map::new(),
         watches: Map::new(),
     };
@@ -296,9 +310,14 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         let mut q = state.db.prepare("SELECT app,data FROM grants")?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
-            state
-                .grants
-                .insert(r.get(0)?, serde_json::from_str(&r.get::<_, String>(1)?)?);
+            let mut grant: V = serde_json::from_str(&r.get::<_, String>(1)?)?;
+            if let Some(rules) = grant["rules"].as_object_mut() {
+                for rule in rules.values_mut() {
+                    rule["category"] =
+                        permissions::category(rule["op"].as_str().unwrap_or("")).into();
+                }
+            }
+            state.grants.insert(r.get(0)?, grant);
         }
     }
     jobs::restore(&mut state)?;

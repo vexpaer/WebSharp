@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import { EditorView } from "@codemirror/view";
 import { type EditorState } from "@codemirror/state";
 import { openSearchPanel, gotoLine } from "@codemirror/search";
+import { PositronError } from "@positron/sdk";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
@@ -84,9 +85,10 @@ console.log("移动平均", movingAverage(readings));
 const base = (path: string) => path.split(/[\\/]/).pop() || path;
 const dirty = (d: Doc) => !d.initial || !d.initial.eq(d.state.doc);
 function ConsolePane({ cwd }: { cwd: string }) {
-  const { rt, run, settings } = useApp(),
+  const { rt, run, settings, notice } = useApp(),
     ref = useRef<HTMLDivElement>(null);
-  const [active, start] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "starting" | "running">("idle");
+  const active = phase !== "idle";
   useEffect(() => {
     if (!rt || !active || !ref.current) return;
     const ctrl = new AbortController(),
@@ -97,8 +99,6 @@ function ConsolePane({ cwd }: { cwd: string }) {
         theme: { background: "#14171d" },
         cursorBlink: true,
       });
-    term.open(node);
-    term.focus();
     let stop = () => {};
     run(async () => {
       const cols = () => Math.max(10, Math.floor(node.clientWidth / 8) - 2),
@@ -128,6 +128,10 @@ function ConsolePane({ cwd }: { cwd: string }) {
         const writer = await job
           .openStdin(ctrl.signal)
           .then((s) => s.getWriter());
+        if (ctrl.signal.aborted) return;
+        term.open(node);
+        term.focus();
+        setPhase("running");
         observer.observe(node);
         const input = term.onData(
           (data) =>
@@ -144,11 +148,16 @@ function ConsolePane({ cwd }: { cwd: string }) {
           input.dispose();
         }
       } catch (e) {
-        if (!ctrl.signal.aborted) throw e;
+        if (ctrl.signal.aborted) return;
+        if (e instanceof PositronError && e.code === "CANCELLED") {
+          notice("PowerShell 启动已取消。可以重新点击启动。");
+          return;
+        }
+        throw e;
       } finally {
         if (!ctrl.signal.aborted) {
           stop();
-          start(false);
+          setPhase("idle");
         }
       }
     });
@@ -159,9 +168,16 @@ function ConsolePane({ cwd }: { cwd: string }) {
     };
   }, [rt, active]);
   return active && rt ? (
-    <div className="term" ref={ref} />
+    <div className="term">
+      {phase === "starting" && (
+        <span role="status">
+          正在启动 PowerShell… 如有授权提示，请在浏览器工具栏确认。
+        </span>
+      )}
+      <div ref={ref} className="termHost" />
+    </div>
   ) : (
-    <button onClick={() => (rt ? start(true) : settings())}>
+    <button onClick={() => (rt ? setPhase("starting") : settings())}>
       <TerminalSquare />
       启动 PowerShell · {cwd || "默认目录"}
     </button>
