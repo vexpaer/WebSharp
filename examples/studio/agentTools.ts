@@ -1,0 +1,635 @@
+import type { Session } from "@positron/sdk";
+import {
+  type DiffInfo,
+  type PermissionMode,
+  type Tool,
+  type ToolMeta,
+  safeParseArgs,
+} from "./agentTypes";
+
+export const agentTools = [
+  {
+    type: "function" as const,
+    function: {
+      name: "list",
+      description: "List files and folders in a directory",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "Directory path (relative to workspace or absolute)",
+          },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "read",
+      description:
+        "Read a UTF-8 file with optional 1-based line range (start_line, end_line)",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "File path" },
+          start_line: {
+            type: "integer",
+            description: "Optional 1-based starting line number",
+          },
+          end_line: {
+            type: "integer",
+            description: "Optional 1-based ending line number",
+          },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "edit",
+      description:
+        "Edit an existing UTF-8 file by replacing exact old_text with new_text",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Target file path" },
+          old_text: {
+            type: "string",
+            description: "Exact text segment to replace",
+          },
+          new_text: { type: "string", description: "Replacement text" },
+          replace_all: {
+            type: "boolean",
+            description: "Replace all occurrences if true",
+          },
+        },
+        required: ["path", "old_text", "new_text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "write",
+      description:
+        "Create a new UTF-8 file (or overwrite if overwrite is true)",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "File path" },
+          text: { type: "string", description: "Full file contents" },
+          overwrite: {
+            type: "boolean",
+            description: "Allow replacing an existing file",
+          },
+        },
+        required: ["path", "text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "search",
+      description:
+        "Search text pattern in files under workspace or target path",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: {
+            type: "string",
+            description: "Plain text or regex search query",
+          },
+          path: {
+            type: "string",
+            description: "Optional subdirectory or file path",
+          },
+        },
+        required: ["pattern"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "shell",
+      description: "Run a PowerShell command in the workspace directory",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "PowerShell command to run" },
+        },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export function normalizePath(p: string): string {
+  const parts: string[] = [];
+  const winDrive = /^[a-z]:/i.test(p) ? p.slice(0, 2).toLowerCase() : "";
+  const unc = p.startsWith("\\\\");
+  const body = winDrive ? p.slice(2) : unc ? p.slice(2) : p;
+  for (const seg of body.split(/[\\/]+/)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length && parts[parts.length - 1] !== "..") parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  if (winDrive) return winDrive + "\\" + parts.join("\\");
+  if (unc) return "\\\\" + parts.join("\\");
+  return (p.startsWith("/") ? "/" : "") + parts.join("/");
+}
+
+export function resolvePath(
+  inputPath: string | undefined,
+  cwd: string,
+): string {
+  const raw = String(inputPath || "").trim();
+  if (!raw || raw === ".") return cwd;
+  if (/^(?:[a-z]:|\\\\|\/)/i.test(raw)) return normalizePath(raw);
+  const sep = cwd.includes("\\") ? "\\" : "/";
+  const base = cwd.replace(/[\\/]+$/, "");
+  return normalizePath(base + sep + raw);
+}
+
+export function isInsideWorkspace(
+  inputPath: string | undefined,
+  cwd: string,
+): boolean {
+  if (!cwd) return false;
+  const root = normalizePath(cwd).toLowerCase();
+  const target = resolvePath(inputPath, cwd).toLowerCase();
+  if (target === root) return true;
+  const sep = root.includes("\\") ? "\\" : "/";
+  return target.startsWith(root.endsWith(sep) ? root : root + sep);
+}
+
+export function needsApproval(
+  permission: PermissionMode,
+  call: Tool,
+  cwd: string,
+  sessionAllowed: Set<string>,
+): boolean {
+  if (permission === "full") return false;
+  const name = call.function.name;
+  if (sessionAllowed.has(name)) return false;
+  if (permission === "ask") return true;
+  // Auto mode: safe read/search/list and in-workspace edit/write run automatically;
+  // shell commands and out-of-workspace operations require confirmation.
+  const args = safeParseArgs(call.function.arguments);
+  if (name === "shell") return true;
+  if (["list", "read", "search", "edit", "write"].includes(name)) {
+    return !isInsideWorkspace(
+      typeof args.path === "string" ? args.path : ".",
+      cwd,
+    );
+  }
+  return true;
+}
+
+export function computeLineDiff(
+  path: string,
+  before: string | null,
+  after: string,
+): DiffInfo {
+  const oldLines =
+    before === null ? [] : before.replace(/\r\n/g, "\n").split("\n");
+  const newLines = after.replace(/\r\n/g, "\n").split("\n");
+
+  if (before === null) {
+    const patch = newLines.map((l) => "+" + l).join("\n");
+    return {
+      path,
+      added: newLines.length,
+      removed: 0,
+      patch,
+      before: null,
+      after,
+      created: true,
+    };
+  }
+
+  // Guard LCS memory for very large files
+  if (oldLines.length * newLines.length > 300000) {
+    let prefix = 0;
+    while (
+      prefix < oldLines.length &&
+      prefix < newLines.length &&
+      oldLines[prefix] === newLines[prefix]
+    ) {
+      prefix++;
+    }
+    let suffix = 0;
+    while (
+      suffix < oldLines.length - prefix &&
+      suffix < newLines.length - prefix &&
+      oldLines[oldLines.length - 1 - suffix] ===
+        newLines[newLines.length - 1 - suffix]
+    ) {
+      suffix++;
+    }
+    const removedLines = oldLines.slice(prefix, oldLines.length - suffix);
+    const addedLines = newLines.slice(prefix, newLines.length - suffix);
+    const ctxBefore = oldLines.slice(Math.max(0, prefix - 2), prefix);
+    const ctxAfter = oldLines.slice(
+      oldLines.length - suffix,
+      Math.min(oldLines.length, oldLines.length - suffix + 2),
+    );
+    const patch = [
+      `@@ -${prefix + 1},${removedLines.length} +${prefix + 1},${addedLines.length} @@`,
+      ...ctxBefore.map((l) => " " + l),
+      ...removedLines.map((l) => "-" + l),
+      ...addedLines.map((l) => "+" + l),
+      ...ctxAfter.map((l) => " " + l),
+    ].join("\n");
+    return {
+      path,
+      added: addedLines.length,
+      removed: removedLines.length,
+      patch,
+      before,
+      after,
+      created: false,
+    };
+  }
+
+  const m = oldLines.length;
+  const n = newLines.length;
+  const dp: Uint16Array[] = Array.from(
+    { length: m + 1 },
+    () => new Uint16Array(n + 1),
+  );
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] =
+        oldLines[i] === newLines[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  type Op = {
+    type: " " | "+" | "-";
+    line: string;
+    oldNo?: number;
+    newNo?: number;
+  };
+  const ops: Op[] = [];
+  let i = 0;
+  let j = 0;
+  let added = 0;
+  let removed = 0;
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      ops.push({ type: " ", line: oldLines[i], oldNo: i + 1, newNo: j + 1 });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: "-", line: oldLines[i], oldNo: i + 1 });
+      removed++;
+      i++;
+    } else {
+      ops.push({ type: "+", line: newLines[j], newNo: j + 1 });
+      added++;
+      j++;
+    }
+  }
+  while (i < m) {
+    ops.push({ type: "-", line: oldLines[i], oldNo: i + 1 });
+    removed++;
+    i++;
+  }
+  while (j < n) {
+    ops.push({ type: "+", line: newLines[j], newNo: j + 1 });
+    added++;
+    j++;
+  }
+
+  // Group into hunks with 3 lines of context
+  const CONTEXT = 3;
+  const changedIdx: number[] = [];
+  ops.forEach((op, idx) => {
+    if (op.type !== " ") changedIdx.push(idx);
+  });
+
+  if (!changedIdx.length) {
+    return {
+      path,
+      added: 0,
+      removed: 0,
+      patch: "(无内容变更)",
+      before,
+      after,
+      created: false,
+    };
+  }
+
+  const hunks: string[] = [];
+  let hStart = Math.max(0, changedIdx[0] - CONTEXT);
+  let hEnd = Math.min(ops.length - 1, changedIdx[0] + CONTEXT);
+  const flushHunk = (start: number, end: number) => {
+    const slice = ops.slice(start, end + 1);
+    const firstOld = slice.find((o) => o.oldNo)?.oldNo ?? 1;
+    const firstNew = slice.find((o) => o.newNo)?.newNo ?? 1;
+    const oldLen = slice.filter((o) => o.type !== "+").length;
+    const newLen = slice.filter((o) => o.type !== "-").length;
+    hunks.push(
+      `@@ -${firstOld},${oldLen} +${firstNew},${newLen} @@\n` +
+        slice.map((o) => o.type + o.line).join("\n"),
+    );
+  };
+
+  for (let k = 1; k < changedIdx.length; k++) {
+    const idx = changedIdx[k];
+    if (idx - CONTEXT <= hEnd + 1) {
+      hEnd = Math.min(ops.length - 1, idx + CONTEXT);
+    } else {
+      flushHunk(hStart, hEnd);
+      hStart = Math.max(0, idx - CONTEXT);
+      hEnd = Math.min(ops.length - 1, idx + CONTEXT);
+    }
+  }
+  flushHunk(hStart, hEnd);
+
+  return {
+    path,
+    added,
+    removed,
+    patch: hunks.join("\n"),
+    before,
+    after,
+    created: false,
+  };
+}
+
+export async function executeTool(
+  rt: Session,
+  call: Tool,
+  cwd: string,
+  signal: AbortSignal,
+  onStream?: (text: string) => void,
+  direct = false,
+): Promise<{ content: string; meta: ToolMeta }> {
+  const started = performance.now();
+  const args = safeParseArgs(call.function.arguments);
+  const name = call.function.name;
+
+  if (!cwd && name !== "shell") {
+    throw Error("请先选择工作区");
+  }
+  signal.throwIfAborted();
+
+  switch (name) {
+    case "list": {
+      const target = resolvePath(
+        typeof args.path === "string" ? args.path : ".",
+        cwd,
+      );
+      const res = await rt.fs.list({ path: target });
+      const content = JSON.stringify(res, null, 2);
+      return {
+        content,
+        meta: {
+          kind: "tool",
+          toolName: "list",
+          args: { ...args, path: target },
+          ok: true,
+          durationMs: performance.now() - started,
+        },
+      };
+    }
+
+    case "read": {
+      const target = resolvePath(String(args.path || ""), cwd);
+      const raw = await new Response(
+        await rt.fs.read({ path: target }, { length: "131072", signal }),
+      ).text();
+      const lines = raw.replace(/\r\n/g, "\n").split("\n");
+      const start = Math.max(1, Number(args.start_line) || 1);
+      const end = Math.min(lines.length, Number(args.end_line) || lines.length);
+      const sliced = lines.slice(start - 1, end);
+      const numbered = sliced
+        .map((line, idx) => `${start + idx} | ${line}`)
+        .join("\n");
+      const truncated = numbered.length > 32768;
+      const content = truncated
+        ? numbered.slice(0, 32768) +
+          `\n… (已截断，文件共 ${lines.length} 行，可使用 start_line / end_line 分段读取)`
+        : numbered;
+      return {
+        content,
+        meta: {
+          kind: "tool",
+          toolName: "read",
+          args: { ...args, path: target },
+          ok: true,
+          durationMs: performance.now() - started,
+        },
+      };
+    }
+
+    case "write": {
+      const target = resolvePath(String(args.path || ""), cwd);
+      const text = String(args.text ?? "");
+      const overwrite = Boolean(args.overwrite);
+      let before: string | null = null;
+      if (overwrite) {
+        try {
+          before = await new Response(
+            await rt.fs.read({ path: target }, { length: "262144", signal }),
+          ).text();
+        } catch {
+          before = null;
+        }
+      }
+      const w = (
+        await rt.fs.write(
+          { path: target },
+          { mode: overwrite ? "replace" : "create", signal },
+        )
+      ).getWriter();
+      await w.write(new TextEncoder().encode(text));
+      await w.close();
+      const diff = computeLineDiff(target, before, text);
+      return {
+        content:
+          (before === null ? "文件已创建 " : "文件已写入 ") +
+          target +
+          ` (+${diff.added} -${diff.removed})`,
+        meta: {
+          kind: "tool",
+          toolName: "write",
+          args: { path: target, overwrite },
+          ok: true,
+          durationMs: performance.now() - started,
+          diff,
+        },
+      };
+    }
+
+    case "edit": {
+      const target = resolvePath(String(args.path || ""), cwd);
+      const oldText = String(args.old_text ?? "");
+      const newText = String(args.new_text ?? "");
+      const replaceAll = Boolean(args.replace_all);
+      if (!oldText) throw Error("old_text 不能为空");
+      const before = await new Response(
+        await rt.fs.read({ path: target }, { length: "524288", signal }),
+      ).text();
+      // Preserve CRLF if present in file
+      const usesCrlf = before.includes("\r\n");
+      const normBefore = before.replace(/\r\n/g, "\n");
+      const normOld = oldText.replace(/\r\n/g, "\n");
+      const normNew = newText.replace(/\r\n/g, "\n");
+      const parts = normBefore.split(normOld);
+      if (parts.length === 1) {
+        throw Error("未找到匹配的 old_text，请先读取文件确认准确上下文");
+      }
+      if (parts.length > 2 && !replaceAll) {
+        throw Error(
+          `找到 ${parts.length - 1} 处匹配，请提供更多上下文或设置 replace_all: true`,
+        );
+      }
+      const normAfter = replaceAll
+        ? parts.join(normNew)
+        : parts[0] + normNew + parts.slice(1).join(normOld);
+      const after = usesCrlf ? normAfter.replace(/\n/g, "\r\n") : normAfter;
+      const w = (
+        await rt.fs.write({ path: target }, { mode: "replace", signal })
+      ).getWriter();
+      await w.write(new TextEncoder().encode(after));
+      await w.close();
+      const diff = computeLineDiff(target, before, after);
+      return {
+        content: `已更新 ${target} (+${diff.added} -${diff.removed})\n\n${diff.patch}`,
+        meta: {
+          kind: "tool",
+          toolName: "edit",
+          args: { path: target, replace_all: replaceAll },
+          ok: true,
+          durationMs: performance.now() - started,
+          diff,
+        },
+      };
+    }
+
+    case "search": {
+      const pattern = String(args.pattern || "").trim();
+      if (!pattern) throw Error("搜索关键字不能为空");
+      const target = resolvePath(
+        typeof args.path === "string" ? args.path : ".",
+        cwd,
+      );
+      const escapedPat = pattern.replaceAll("'", "''");
+      const escapedTarget = target.replaceAll("'", "''");
+      const ps = [
+        "$ErrorActionPreference='SilentlyContinue'",
+        `$t='${escapedTarget}'`,
+        `$p='${escapedPat}'`,
+        "if (Test-Path -LiteralPath $t -PathType Leaf) { $files = @(Get-Item -LiteralPath $t) }",
+        "else { $files = Get-ChildItem -LiteralPath $t -Recurse -File | Where-Object { $_.FullName -notmatch '(\\\\|/)(node_modules|\\.git|target|dist|release)(\\\\|/)' -and $_.Length -lt 524288 } }",
+        "$hits = $files | Select-String -Pattern $p -SimpleMatch | Select-Object -First 80",
+        "if (!$hits) { Write-Output '未找到匹配内容' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
+      ].join("; ");
+      const job = await rt.process.shell({
+        shell: "powershell",
+        command: ps,
+        cwd: cwd || undefined,
+        lifetime: "session",
+        timeoutMs: 30000,
+      });
+      const stop = () => void job.stop({ force: true }).catch(() => {});
+      signal.addEventListener("abort", stop, { once: true });
+      if (signal.aborted) stop();
+      try {
+        let out = "";
+        const decoder = new TextDecoder();
+        for await (const e of job.output({ follow: true, signal })) {
+          out = (out + decoder.decode(e.bytes, { stream: true })).slice(-32768);
+          onStream?.(out);
+        }
+        await job.wait({ signal });
+        return {
+          content: out.trim() || "未找到匹配内容",
+          meta: {
+            kind: "tool",
+            toolName: "search",
+            args: { pattern, path: target },
+            ok: true,
+            durationMs: performance.now() - started,
+          },
+        };
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    }
+
+    case "shell": {
+      const command = String(args.command || "");
+      const job = await rt.process.shell({
+        shell: "powershell",
+        command,
+        cwd: cwd || undefined,
+        lifetime: "session",
+        timeoutMs: 120000,
+      });
+      const stop = () => void job.stop({ force: true }).catch(() => {});
+      signal.addEventListener("abort", stop, { once: true });
+      if (signal.aborted) stop();
+      try {
+        let out = "";
+        const decoder = new TextDecoder();
+        for await (const e of job.output({ follow: true, signal })) {
+          out = (out + decoder.decode(e.bytes, { stream: true })).slice(-32768);
+          onStream?.(out);
+        }
+        const info = await job.wait({ signal });
+        const exitCode = info.exitCode ?? info.state;
+        const content = out + "\nexit " + exitCode;
+        return {
+          content,
+          meta: {
+            kind: "tool",
+            toolName: "shell",
+            args: { command },
+            ok: exitCode === 0,
+            exitCode,
+            durationMs: performance.now() - started,
+            direct,
+          },
+        };
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    }
+
+    default:
+      throw Error("不支持的操作: " + name);
+  }
+}
+
+export async function revertDiff(rt: Session, diff: DiffInfo): Promise<void> {
+  if (diff.before === null) {
+    await rt.fs.remove({ path: diff.path });
+    return;
+  }
+  const w = (
+    await rt.fs.write({ path: diff.path }, { mode: "replace" })
+  ).getWriter();
+  await w.write(new TextEncoder().encode(diff.before));
+  await w.close();
+}

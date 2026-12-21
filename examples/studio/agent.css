@@ -1,295 +1,1729 @@
-.agent {
-  background: #fff;
-  --accent: #222328;
+.themeSwitching,
+.themeSwitching * {
+  transition: none !important;
 }
-.agent .top {
-  border: 0;
+
+/* Codex-inspired theme tokens scoped strictly to Agent */
+body.agent {
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --surface: #f7f8fa;
+  --surface-2: #eff1f5;
+  --edge: #e2e5ec;
+  --edge-strong: #c9ced8;
+  --text: #181a20;
+  --mute: #656a76;
+  --faint: #8c92a0;
+  --hover: #edf0f5;
+  --accent: #6c5ce7;
+  --soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --rail: #dfe2ea;
+  --code-bg: #f6f7fa;
+  --code-head: #eceef3;
+  --user-bg: #f1f3f7;
+  --add-fg: #15803d;
+  --add-bg: rgba(22, 163, 74, 0.11);
+  --del-fg: #c8333a;
+  --del-bg: rgba(220, 38, 38, 0.1);
+  --warn-fg: #b45309;
+  --warn-bg: rgba(217, 119, 6, 0.11);
+  --perm-ask: #4b6587;
+  --perm-auto: #6c5ce7;
+  --perm-full: #c2511e;
+  --meter-fill: #596070;
+  --meter-track: #dfe3ea;
+  --shadow:
+    0 14px 40px rgba(15, 20, 34, 0.12), 0 1px 4px rgba(15, 20, 34, 0.08);
+  --tok-k: #7c3aed;
+  --tok-s: #0f766e;
+  --tok-c: #8b92a1;
+  --tok-n: #c2410c;
+  background: var(--bg);
+  color: var(--text);
 }
-.agentDesk {
+
+:root[data-theme="dark"] body.agent {
+  --bg: #0f1012;
+  --panel: #141519;
+  --surface: #18191e;
+  --surface-2: #1f2128;
+  --edge: #272932;
+  --edge-strong: #393c49;
+  --text: #eceef2;
+  --mute: #9a9fa9;
+  --faint: #6f7480;
+  --hover: #22242c;
+  --accent: #8b7cf6;
+  --soft: rgba(139, 124, 246, 0.16);
+  --rail: #2b2d37;
+  --code-bg: #15161b;
+  --code-head: #1c1e24;
+  --user-bg: #1d1f26;
+  --add-fg: #4cc38a;
+  --add-bg: rgba(76, 195, 138, 0.12);
+  --del-fg: #f0757a;
+  --del-bg: rgba(240, 117, 122, 0.12);
+  --warn-fg: #eab354;
+  --warn-bg: rgba(234, 179, 84, 0.13);
+  --perm-ask: #95a7c6;
+  --perm-auto: #a395ff;
+  --perm-full: #f29a4b;
+  --meter-fill: #989fa9;
+  --meter-track: #2a2d37;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --tok-k: #c4a7ff;
+  --tok-s: #7ad7b4;
+  --tok-c: #6f7582;
+  --tok-n: #f5b378;
+}
+
+body.agent .top {
+  background: var(--bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--edge) 65%, transparent);
+  height: 50px;
+}
+
+body.agent .top .headline input {
+  color: var(--text);
+  font-weight: 550;
+  font-size: 13.5px;
+}
+
+body.agent .top .headline input:hover,
+body.agent .top .headline input:focus {
+  background: var(--surface);
+  border-color: var(--edge);
+}
+
+body.agent .diffPill {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 28px;
+  color: var(--text);
+}
+
+body.agent .diffPill.active,
+body.agent .diffPill:hover {
+  border-color: var(--edge-strong);
+  background: var(--surface-2);
+}
+
+body.agent .shell,
+body.agent .agentDesk {
+  overflow: hidden;
+}
+
+body.agent .agentDesk {
   display: flex;
   min-height: 0;
+  position: relative;
 }
-.agent .pane {
-  width: 260px;
-  background: #f8f8fa;
+
+/* Sidebar */
+body.agent .pane {
+  width: 268px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--edge);
+  padding: 12px;
+  gap: 10px;
 }
-.agent .pane button.fill {
-  justify-content: start;
+
+body.agent .paneHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+body.agent .paneHead h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+}
+
+body.agent .searchBox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+}
+
+body.agent .searchBox .searchIcon {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+body.agent .searchBox input {
+  border: 0;
+  padding: 6px 2px;
+  width: 100%;
+  font-size: 12.5px;
+  outline: none;
+}
+
+body.agent .threadList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+body.agent .threadGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.agent .threadGroupLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 2px 8px 4px;
+}
+
+body.agent .threadRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  padding-right: 2px;
+}
+
+body.agent .threadRow:hover {
+  background: var(--hover);
+}
+
+body.agent .threadRow.active {
+  background: var(--surface-2);
+}
+
+body.agent .threadBtn {
+  justify-content: flex-start;
+  overflow: hidden;
+  padding: 7px 8px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text);
+  background: transparent;
+}
+
+body.agent .threadBtn:hover,
+body.agent .threadBtn.selected {
+  background: transparent;
+  color: var(--text);
+}
+
+body.agent .threadTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+
+body.agent .threadCwd {
+  font-size: 10.5px;
+  color: var(--faint);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  padding: 1px 5px;
+  border-radius: 5px;
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.agentMain {
+
+body.agent .threadRowActions {
+  display: flex;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+body.agent .threadRow:hover .threadRowActions,
+body.agent .threadRow:focus-within .threadRowActions,
+body.agent .threadRow.active .threadRowActions {
+  opacity: 1;
+}
+
+body.agent .threadRowActions .icon {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 4px;
+  color: var(--mute);
+}
+
+body.agent .threadRowActions .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.agent .liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: agentPulse 1.4s ease-in-out infinite;
+}
+
+body.agent .emptySearch {
+  font-size: 12px;
+  color: var(--faint);
+  text-align: center;
+  padding: 18px 8px;
+}
+
+/* Main workspace */
+body.agent .agentMain {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding-bottom: 20px;
+  position: relative;
+  padding-bottom: 16px;
+  background: var(--bg);
 }
-.agentMain.empty {
-  justify-content: center;
-  padding-bottom: 12vh;
+
+body.agent .agentMain.empty {
+  overflow: auto;
+  justify-content: safe center;
+  padding-bottom: 10vh;
 }
-.composerArea,
-.conversation {
-  width: min(720px, 92%);
+
+body.agent .composerArea,
+body.agent .conversation {
+  width: min(760px, 92%);
   margin-inline: auto;
 }
-.welcome {
-  text-align: center;
-  margin: 0 auto 32px;
+
+body.agent .undoBanner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge-strong);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
 }
-.welcome svg {
-  height: 57px;
-  width: 57px;
-  fill: none;
-  stroke: #292a2c;
-  stroke-width: 1.05;
-}
-.welcome h1 {
-  margin: 18px 0 0;
-  font-size: clamp(26px, 4vw, 35px);
-  font-weight: 550;
-  letter-spacing: -1px;
-}
-.composer {
-  padding: 12px 13px;
-  border-radius: 23px;
-  background: #fff;
-  border: 1px solid #dedfe2;
-  box-shadow:
-    0 5px 24px #1a24330c,
-    0 1px 4px #1a243308;
-}
-.composer:focus-within {
-  border-color: #aaadb4;
-}
-.composer textarea {
-  width: 100%;
-  min-height: 68px;
-  max-height: 32vh;
-  field-sizing: content;
-  font-size: 16px;
-  border: 0;
-  resize: none;
-  outline: none;
-  padding: 6px 9px;
-}
-.composer .line {
-  gap: 2px;
-}
-.composer button {
-  color: #61656b;
-  max-width: 35%;
-  overflow: hidden;
-}
-.composer .send {
-  background: #212225;
-  color: white;
-  width: 35px;
-  height: 35px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.send svg {
-  stroke-width: 2.4;
-  width: 19px;
-  height: 19px;
-}
-.prompts {
-  justify-content: center;
-  margin-top: 16px;
-  flex-wrap: wrap;
-}
-.prompts button {
-  color: #60646b;
+
+body.agent .undoBanner button {
+  min-height: 26px;
+  padding: 3px 9px;
   font-size: 12px;
+  color: var(--accent);
 }
-.conversation {
-  padding-top: 25px;
-  padding-bottom: 18px;
+
+/* Welcome state */
+body.agent .welcome {
+  text-align: center;
+  margin: 0 auto 28px;
 }
-.conversation article {
-  margin: 0 0 14px;
-  line-height: 1.8;
-  font-size: 15px;
+
+body.agent .welcomeOrb {
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+body.agent .welcome svg {
+  height: 44px;
+  width: 44px;
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.05;
+  opacity: 0.9;
+}
+
+body.agent .welcome h1 {
+  margin: 16px 0 6px;
+  font-size: clamp(24px, 3.6vw, 32px);
+  font-weight: 560;
+  letter-spacing: -0.03em;
+}
+
+body.agent .welcomeSub {
+  font-size: 13.5px;
+  color: var(--mute);
+}
+
+/* Conversation flow */
+body.agent .conversation {
+  padding-top: 22px;
+  padding-bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+body.agent .conversation article {
+  margin: 0;
+  line-height: 1.72;
+  font-size: 14.5px;
   overflow-wrap: anywhere;
 }
-.conversation .user {
+
+body.agent .conversation .user {
   margin-left: auto;
   width: fit-content;
-  max-width: 87%;
+  max-width: 85%;
+  background: var(--user-bg);
+  border: 1px solid color-mix(in srgb, var(--edge) 70%, transparent);
+  padding: 10px 16px;
+  border-radius: 16px;
+}
+
+body.agent .conversation .userText {
   white-space: pre-wrap;
-  background: #f4f5f7;
-  padding: 12px 18px;
-  border-radius: 18px;
 }
-.messageActions {
+
+body.agent .messageActions {
   display: flex;
-  color: var(--mute);
-  margin-top: 5px;
+  align-items: center;
+  gap: 2px;
+  color: var(--faint);
+  margin-top: 6px;
+  opacity: 0.65;
+  transition: opacity 0.14s;
 }
-.user .messageActions {
+
+body.agent .conversation article:hover .messageActions {
+  opacity: 1;
+}
+
+body.agent .messageActions .icon {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 4px;
+}
+
+body.agent .messageActions .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.agent .user .messageActions {
+  display: none;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+body.agent .user:hover .messageActions {
+  display: flex;
+}
+
+/* Markdown & code blocks */
+body.agent .md p {
+  margin: 0 0 11px;
+}
+
+body.agent .md p:last-child {
+  margin-bottom: 0;
+}
+
+body.agent .md h1,
+body.agent .md h2,
+body.agent .md h3 {
+  margin: 18px 0 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+body.agent .md h1 {
+  font-size: 19px;
+}
+
+body.agent .md h2 {
+  font-size: 16.5px;
+}
+
+body.agent .md h3 {
+  font-size: 15px;
+}
+
+body.agent .md ul,
+body.agent .md ol {
+  margin: 6px 0 12px;
+  padding-left: 22px;
+}
+
+body.agent .md li {
+  margin: 4px 0;
+}
+
+body.agent .md blockquote {
+  margin: 10px 0;
+  padding: 4px 12px;
+  border-left: 2px solid var(--edge-strong);
+  color: var(--mute);
+}
+
+body.agent .md table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+body.agent .md th,
+body.agent .md td {
+  border: 1px solid var(--edge);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+body.agent .md th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+body.agent .md :not(pre) > code {
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--edge) 65%, transparent);
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  font-size: 12.5px;
+}
+
+body.agent .codeBlock {
+  margin: 10px 0;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  background: var(--code-bg);
+}
+
+body.agent .codeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 5px 12px;
+  background: var(--code-head);
+  border-bottom: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--mute);
+}
+
+body.agent .codeLang {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  text-transform: lowercase;
+}
+
+body.agent .codeCopy {
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  color: var(--mute);
+}
+
+body.agent .codeCopy[data-copied="1"] {
+  color: var(--add-fg);
+}
+
+body.agent .codeBlock pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: 44vh;
+  background: transparent;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+body.agent .tok-k {
+  color: var(--tok-k);
+}
+body.agent .tok-s {
+  color: var(--tok-s);
+}
+body.agent .tok-c {
+  color: var(--tok-c);
+  font-style: italic;
+}
+body.agent .tok-n {
+  color: var(--tok-n);
+}
+
+/* Codex Activity Timeline & Smart Folding */
+body.agent .actIcon {
+  width: 15px;
+  height: 15px;
+  color: var(--mute);
+  flex-shrink: 0;
+}
+
+body.agent .actIcon.err {
+  color: var(--del-fg);
+}
+
+body.agent .actIcon.warn {
+  color: var(--warn-fg);
+}
+
+body.agent .chev {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+body.agent .spin {
+  animation: agentSpin 0.9s linear infinite;
+  color: var(--accent);
+}
+
+body.agent .activityGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.agent .activityHead {
+  justify-content: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 8px 4px 2px;
+  min-height: 28px;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--mute);
+  border-radius: 7px;
+}
+
+body.agent .activityHead:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+body.agent .activityGroup.running .activityHead {
+  color: var(--text);
+}
+
+body.agent .activityGroup.hasError .activityHead .actLabel {
+  color: var(--del-fg);
+}
+
+body.agent .actLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Left vertical guide rail matching Codex screenshot */
+body.agent .activityRail {
+  margin-left: 8px;
+  padding-left: 16px;
+  border-left: 1px solid var(--rail);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+body.agent .activityRail.hiddenRail {
   display: none;
 }
-.user:hover .messageActions {
+
+body.agent .stepItem {
+  border-radius: 8px;
+  background: transparent;
+  padding: 0;
+}
+
+body.agent .stepSummary {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  padding: 4px 8px 4px 4px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--mute);
+  user-select: none;
+  min-height: 27px;
 }
-.conversation pre,
-.request,
-.conversation details {
-  background: #f5f6f8;
-  border-radius: 14px;
-  padding: 14px;
-  overflow: auto;
-  max-height: 36vh;
+
+body.agent .stepSummary::-webkit-details-marker {
+  display: none;
 }
-.conversation p {
-  margin-bottom: 12px;
+
+body.agent .stepSummary:hover {
+  background: var(--hover);
+  color: var(--text);
 }
-.conversation code {
-  background: #f4f5f7;
-  padding: 3px;
+
+body.agent .stepItem.isRunning .stepSummary {
+  color: var(--text);
+}
+
+body.agent .stepItem.isError .stepSummary .stepVerb,
+body.agent .stepItem.isError .stepSummary .stepTarget {
+  color: var(--del-fg);
+}
+
+body.agent .stepText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+body.agent .stepVerb {
+  color: inherit;
+}
+
+body.agent .stepTarget {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.2px;
+  color: var(--mute);
+}
+
+body.agent .fileLink {
+  display: inline;
+  padding: 0;
+  min-height: auto;
+  border-radius: 3px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--edge-strong);
+}
+
+body.agent .fileLink:hover {
+  background: transparent;
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
+body.agent .diffStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 550;
+  flex-shrink: 0;
+}
+
+body.agent .statAdd {
+  color: var(--add-fg);
+}
+
+body.agent .statDel {
+  color: var(--del-fg);
+}
+
+body.agent .exitBadge {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 6px;
   border-radius: 5px;
+  flex-shrink: 0;
 }
-.generating {
+
+body.agent .exitBadge.err {
+  background: var(--del-bg);
+  color: var(--del-fg);
+}
+
+body.agent .stepDur {
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+body.agent .stepDetail {
+  margin: 4px 0 6px 22px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+body.agent .stepCmd {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--code-head);
+  color: var(--mute);
+  overflow-x: auto;
+}
+
+body.agent .stepDetail pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 32vh;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+body.agent .srPre {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Compact Event Node (matches Codex "Context automatically compacted") */
+body.agent .compactNode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.agent .compactTrigger {
+  justify-content: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 8px 4px 2px;
+  min-height: 28px;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--mute);
+}
+
+body.agent .compactTitle {
+  color: var(--text);
+  font-weight: 500;
+}
+
+body.agent .compactHint {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+body.agent .compactBody {
+  margin-left: 8px;
+  padding: 10px 14px;
+  border-left: 1px solid var(--rail);
+  background: var(--surface);
+  border-radius: 0 10px 10px 0;
+  font-size: 13.5px;
+}
+
+/* Thinking block */
+body.agent .thinkBlock {
+  margin-bottom: 8px;
+}
+
+body.agent .thinkToggle {
+  justify-content: flex-start;
+  padding: 3px 8px 3px 2px;
+  min-height: 26px;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+body.agent .thinkBody {
+  margin: 4px 0 6px 8px;
+  padding: 6px 14px;
+  border-left: 1px solid var(--rail);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mute);
+  white-space: pre-wrap;
+  max-height: 28vh;
+  overflow: auto;
+}
+
+body.agent .thinkingPulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mute);
+  font-size: 13.5px;
+  padding: 4px 0;
+}
+
+body.agent .pulseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: agentPulse 1.2s ease-in-out infinite;
+}
+
+/* Swarm collapsible perspectives */
+body.agent .swarmBlock {
+  margin-bottom: 10px;
+}
+
+body.agent .swarmItem {
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+body.agent .swarmItem summary {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+body.agent .swarmText {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+/* Diff Code Viewer */
+body.agent .diffCode {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 40vh;
+  padding: 6px 0;
+  background: var(--code-bg);
+}
+
+body.agent .diffLine {
+  padding: 0 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.request .line {
-  justify-content: end;
+
+body.agent .diffLine.add {
+  background: var(--add-bg);
+  color: var(--add-fg);
 }
-.request p {
+
+body.agent .diffLine.del {
+  background: var(--del-bg);
+  color: var(--del-fg);
+}
+
+body.agent .diffLine.hunk {
+  color: var(--accent);
+  background: var(--soft);
+  padding-block: 2px;
+  margin-block: 2px;
+}
+
+body.agent .diffLine.ctx {
   color: var(--mute);
-  font-size: 12px;
 }
-@media (max-width: 760px) {
-  .agent .pane {
-    position: absolute;
-    z-index: 5;
-    height: 85%;
-    box-shadow: var(--shadow);
-  }
-  .agent .top .line {
-    gap: 0;
-  }
-  .composer .line button {
-    font-size: 11px;
-    padding: 6px;
-  }
-  .prompts {
-    gap: 1px;
-  }
-  .agentMain.empty {
-    padding-bottom: 5vh;
-  }
-}
-.agent dialog {
-  width: min(540px, 94vw);
-}
-.agent .dialogBody {
-  gap: 12px;
-}
-.agent dialog input[type="checkbox"] {
-  width: 16px;
-}
-.agent .tabs {
-  background: #f1f2f4;
-  padding: 3px;
-  border-radius: 10px;
-}
-.agent .tabs button {
-  flex: 1;
-}
-.agent .tabs button[aria-pressed="true"] {
-  background: white;
-  box-shadow: 0 1px 3px #0001;
-}
-.agent .composer {
-  position: relative;
-}
-.agent .commandBox {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  background: white;
-  padding: 6px;
-  box-shadow: var(--shadow);
-  border: 1px solid var(--edge);
-  border-radius: 16px;
-  width: 100%;
-  left: 0;
-  max-height: 38vh;
-  overflow: auto;
-  z-index: 4;
-}
-.agent .commandBox button {
+
+/* Approval Card */
+body.agent .approvalCard {
+  background: var(--surface);
+  border: 1px solid var(--edge-strong);
+  border-radius: 14px;
+  padding: 14px 16px;
   display: flex;
-  width: 100%;
-  max-width: none;
-  justify-content: start;
-  padding: 9px 14px;
-  white-space: normal;
-  text-align: left;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow);
 }
-.commandBox b {
-  min-width: 80px;
-  color: #202127;
+
+body.agent .approvalHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
 }
-.commandBox [aria-selected="true"] {
-  background: #f2f3f6;
+
+body.agent .approvalBadge {
+  margin-left: auto;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--mute);
 }
-.agent .goal {
-  background: #f5f6f8;
-  border-radius: 12px;
-  padding: 4px 12px;
+
+body.agent .approvalPath {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+  padding: 6px 10px;
+  background: var(--code-head);
+  border-bottom: 1px solid var(--edge);
+}
+
+body.agent .approvalEdit {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+body.agent .approvalPreview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--code-bg);
+  border: 1px solid var(--edge);
+  max-height: 24vh;
+  overflow: auto;
+  font-size: 12.5px;
+}
+
+body.agent .approvalEdit .approvalPreview {
+  border: 0;
+  border-radius: 0;
+}
+
+body.agent .approvalNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+body.agent .inlineIcon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+body.agent .approvalActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body.agent .ghostBtn {
+  border: 1px solid var(--edge);
+  color: var(--text);
+}
+
+/* Composer Area */
+body.agent .composerArea {
+  position: relative;
+  max-height: 85vh;
+  flex: none;
+}
+
+body.agent .agentMain:not(.empty) .composerArea::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  top: -28px;
+  height: 28px;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none;
+}
+
+body.agent .composerArea.dragging .composer {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--soft);
+}
+
+/* Floating Scroll-to-Bottom Button (matching Codex screenshot) */
+body.agent .scrollBottomBtn {
+  position: absolute;
+  top: -46px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--edge-strong);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  z-index: 8;
+}
+
+body.agent .scrollBottomBtn:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+
+body.agent .errorBanner,
+body.agent .compactSuggest,
+body.agent .queueBar,
+body.agent .goal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 11px;
   margin-bottom: 8px;
+  font-size: 12.5px;
+}
+
+body.agent .errorBanner {
+  background: var(--del-bg);
+  color: var(--del-fg);
+  border: 1px solid color-mix(in srgb, var(--del-fg) 30%, transparent);
+  justify-content: space-between;
+}
+
+body.agent .compactSuggest {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid color-mix(in srgb, var(--warn-fg) 30%, transparent);
+}
+
+body.agent .compactSuggest button {
+  margin-left: auto;
+  min-height: 24px;
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--edge);
+}
+
+body.agent .queueBar {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  color: var(--mute);
+}
+
+body.agent .queueLabel {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+body.agent .queueText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+body.agent .goal {
+  background: var(--surface);
+  border: 1px solid var(--edge);
   overflow-wrap: anywhere;
   max-height: 14vh;
   overflow: auto;
 }
-.agent .meter {
+
+body.agent .composer {
+  position: relative;
+  padding: 10px 12px 9px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s;
+}
+
+body.agent .composer:focus-within {
+  border-color: var(--edge-strong);
+}
+
+body.agent .composer textarea {
+  width: 100%;
+  min-height: 54px;
+  max-height: 30vh;
+  field-sizing: content;
+  font-size: 14.5px;
+  line-height: 1.55;
+  border: 0;
+  resize: none;
+  outline: none;
+  padding: 6px 8px;
+  color: var(--text);
+  background: transparent;
+}
+
+body.agent .composer textarea::placeholder {
+  color: var(--faint);
+}
+
+body.agent .fileChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 6px 6px;
+}
+
+body.agent .fileChip {
+  font-size: 12px;
+  padding: 3px 8px;
+  min-height: 26px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--text);
+}
+
+body.agent .composerBar {
+  gap: 4px;
+  padding-top: 4px;
+}
+
+body.agent .composerBar > button,
+body.agent .composerBar .wsBtn,
+body.agent .composerBar .modelBtn {
+  color: var(--mute);
+  font-size: 12.5px;
+  min-height: 30px;
+  padding: 4px 9px;
+  border-radius: 9px;
+}
+
+body.agent .composerBar .wsBtn.active {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+body.agent .composerBar .wsBtn span,
+body.agent .composerBar .modelBtn span {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Permission Mode Selector (Ask / Auto / Full Access) */
+body.agent .permWrap,
+body.agent .modelPicker {
+  position: relative;
+}
+
+body.agent .permBtn {
+  min-height: 30px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 550;
+  gap: 5px;
+  border: 1px solid transparent;
+}
+
+body.agent .permBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.agent .permBtn.perm-ask {
+  color: var(--perm-ask);
+}
+
+body.agent .permBtn.perm-auto {
+  color: var(--perm-auto);
+  background: color-mix(in srgb, var(--perm-auto) 12%, transparent);
+  border-color: color-mix(in srgb, var(--perm-auto) 28%, transparent);
+}
+
+body.agent .permBtn.perm-full {
+  color: var(--perm-full);
+  background: color-mix(in srgb, var(--perm-full) 14%, transparent);
+  border-color: color-mix(in srgb, var(--perm-full) 34%, transparent);
+}
+
+body.agent .permPopover,
+body.agent .modelPopover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 280px;
+  max-width: min(340px, 86vw);
+  background: var(--panel);
+  border: 1px solid var(--edge-strong);
+  border-radius: 13px;
+  padding: 6px;
+  box-shadow: var(--shadow);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+body.agent .modelPopover {
+  left: auto;
+  right: 0;
+  min-width: 210px;
+  max-height: 44vh;
+  overflow: auto;
+}
+
+body.agent .modelPopover button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+body.agent .modelPopover button.active {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+body.agent .modelConfigLink {
+  border-top: 1px solid var(--edge);
+  margin-top: 3px;
+  padding-top: 8px !important;
+  color: var(--mute) !important;
+  justify-content: flex-start !important;
+}
+
+body.agent .permPopHead {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  padding: 4px 10px 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+body.agent .permOption {
+  width: 100%;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  padding: 8px 10px;
+  gap: 10px;
+  border-radius: 9px;
+}
+
+body.agent .permOption.active {
+  background: var(--surface-2);
+}
+
+body.agent .permOptIcon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+body.agent .permOption.perm-ask .permOptIcon {
+  color: var(--perm-ask);
+}
+body.agent .permOption.perm-auto .permOptIcon {
+  color: var(--perm-auto);
+}
+body.agent .permOption.perm-full .permOptIcon {
+  color: var(--perm-full);
+}
+
+body.agent .permOptText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+body.agent .permOptTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text);
+}
+
+body.agent .permOptText span {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--mute);
+  font-weight: 400;
+}
+
+body.agent .checkMark {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+body.agent .permFootNote {
+  margin-top: 2px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+body.agent .permFootNote.warn {
+  color: var(--warn-fg);
+}
+
+/* Send / Stop button */
+body.agent .composer .send {
+  background: var(--text);
+  color: var(--bg);
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+body.agent .composer .send:hover {
+  opacity: 0.88;
+  background: var(--text);
+}
+
+body.agent .composer .send.stop {
+  background: var(--del-fg);
+  color: #fff;
+}
+
+body.agent .send svg {
+  stroke-width: 2.3;
+  width: 17px;
+  height: 17px;
+}
+
+/* Slash Command & Mention Popover */
+body.agent .commandBox {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 100%;
+  max-height: 38vh;
+  overflow: auto;
+  z-index: 20;
+  background: var(--panel);
+  padding: 6px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+body.agent .commandBox button {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
+  padding: 8px 12px;
+  gap: 10px;
+  white-space: normal;
+  text-align: left;
+  color: var(--text);
+  border-radius: 9px;
+}
+
+body.agent .cmdGlyph {
+  display: inline-flex;
+  color: var(--mute);
+}
+
+body.agent .cmdGlyph svg {
+  width: 15px;
+  height: 15px;
+}
+
+body.agent .commandBox b {
+  min-width: 78px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+body.agent .cmdDesc {
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+body.agent .commandBox [aria-selected="true"] {
+  background: var(--surface-2);
+}
+
+/* Quick Starter Prompts */
+body.agent .prompts {
+  justify-content: center;
+  margin-top: 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body.agent .prompts button {
+  color: var(--mute);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  font-size: 12.5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+body.agent .prompts button svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.agent .prompts button:hover {
+  color: var(--text);
+  border-color: var(--edge-strong);
+  background: var(--surface-2);
+}
+
+/* Context Meter Ring */
+body.agent .meter {
   display: grid;
   place-items: center;
   position: relative;
   border-radius: 50%;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   flex: none;
+  cursor: default;
 }
-.agent .meter:before {
+
+body.agent .meter:before {
   content: "";
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: white;
+  background: var(--surface);
 }
-.meter span {
+
+body.agent .meter span {
   display: none;
   position: absolute;
   bottom: 28px;
   right: -54px;
   padding: 8px 12px;
-  background: #25272b;
-  color: white;
+  background: #1d2028;
+  color: #f3f5fa;
+  border: 1px solid #353947;
   border-radius: 9px;
   width: max-content;
   max-width: 65vw;
   font-size: 12px;
+  box-shadow: var(--shadow);
+  z-index: 30;
 }
-.meter:hover span,
-.meter:focus span {
+
+body.agent .meter:hover span,
+body.agent .meter:focus span {
   display: block;
 }
-.agent .shell,
-.agent .agentDesk {
-  overflow: hidden;
-}
-.agent .agentMain.empty {
-  overflow: auto;
-  justify-content: safe center;
-}
-.agent .composerArea {
-  max-height: 85vh;
-  flex: none;
-}
-.agent .pane .line {
+
+/* Diff Review Drawer */
+body.agent .diffDrawer {
+  width: min(480px, 46vw);
   flex-shrink: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.agent .diffDrawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 13px;
+}
+
+body.agent .diffFileTabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--edge);
+  background: var(--surface);
+}
+
+body.agent .diffFileTabs button {
+  font-size: 12px;
+  padding: 4px 9px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: var(--mute);
+  flex-shrink: 0;
+}
+
+body.agent .diffFileTabs button.active {
+  background: var(--panel);
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+body.agent .diffDrawerBody {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+body.agent .diffMetaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.agent .diffFullPath {
+  font-size: 11.5px;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.agent .revertBtn {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--edge);
+  color: var(--del-fg);
+}
+
+body.agent .revertBtn svg {
+  width: 13px;
+  height: 13px;
+}
+
+body.agent .diffDrawerBody .diffCode {
+  max-height: none;
+  flex: 1;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+}
+
+/* Settings Dialog */
+body.agent dialog {
+  width: min(560px, 94vw);
+  background: var(--panel);
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+body.agent .dialogBody {
+  gap: 12px;
+}
+
+body.agent dialog input[type="checkbox"] {
+  width: 16px;
+}
+
+body.agent dialog input,
+body.agent dialog select,
+body.agent dialog textarea {
+  background: var(--surface);
+  border-color: var(--edge);
+  color: var(--text);
+}
+
+body.agent .tabs,
+body.agent .segRow {
+  background: var(--surface);
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  gap: 3px;
+}
+
+body.agent .tabs button,
+body.agent .segRow button {
+  flex: 1;
+  font-size: 12.5px;
+  min-height: 30px;
+}
+
+body.agent .tabs button[aria-pressed="true"],
+body.agent .segRow button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+body.agent .cmdHelpList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.agent .cmdHelpRow b {
+  min-width: 82px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+/* Studio shared dropdown / toast dark theme polish */
+body.agent .drop,
+body.agent .toast {
+  background: var(--panel);
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+@keyframes agentSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agentPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@media (max-width: 900px) {
+  body.agent .diffDrawer {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(440px, 92vw);
+    z-index: 14;
+    box-shadow: var(--shadow);
+  }
+}
+
+@media (max-width: 760px) {
+  body.agent .pane {
+    position: absolute;
+    z-index: 12;
+    height: 100%;
+    box-shadow: var(--shadow);
+  }
+  body.agent .top .line {
+    gap: 2px;
+  }
+  body.agent .composerBar button {
+    font-size: 11.5px;
+    padding: 4px 6px;
+  }
+  body.agent .agentMain.empty {
+    padding-bottom: 5vh;
+  }
 }
