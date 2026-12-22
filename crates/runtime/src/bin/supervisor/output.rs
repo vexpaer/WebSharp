@@ -115,10 +115,7 @@ impl Log {
             bail!("CONFLICT")
         };
         for (ch, &end) in ends.iter().enumerate() {
-            if end == 0 {
-                continue;
-            }
-            let last = (end - 1) / SEG;
+            let last = end.saturating_sub(1) / SEG;
             for i in last.saturating_sub(1)..=last {
                 let p = path(key, CHANNELS[ch]).with_added_extension(i.to_string());
                 if let Err(e) = fs::remove_file(p) {
@@ -137,6 +134,12 @@ impl Log {
             Self::Running(u) => u.progress.lock().unwrap().ends[i],
             Self::Finished(ends) => ends[i],
         };
+        if end == 0 && from == 0 && matches!(self, Self::Finished(_)) {
+            // A channel which wasn't attached has no segment.
+            let file = File::open(path(key, ch).with_added_extension("0"))
+                .map_err(|_| anyhow::anyhow!("NOT_FOUND"))?;
+            return Ok((file, 0));
+        }
         segment(key, i, from, end)
     }
 }
@@ -227,14 +230,16 @@ pub fn drain(
     thread::spawn(move || {
         let mut buf = [0; 65536];
         let mut offset = 0;
-        let mut out = None;
+        // A completed, silent channel must still be readable via admin.logs.
+        // Create the first segment before the first read, even on immediate EOF.
+        let mut out = File::create(file.with_added_extension("0")).ok();
         while let Ok(n) = r.read(&mut buf) {
             if n == 0 {
                 break;
             }
             let mut part = &buf[..n];
             while !part.is_empty() {
-                if offset % SEG == 0 {
+                if offset % SEG == 0 && (offset != 0 || out.is_none()) {
                     let i = offset / SEG;
                     out = File::create(file.with_added_extension(i.to_string())).ok();
                     if i >= 2 {

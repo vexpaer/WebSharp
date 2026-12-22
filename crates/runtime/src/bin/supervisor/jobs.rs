@@ -64,6 +64,65 @@ fn sandbox_powershell() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
+fn prepare_powershell(
+    exe: &std::path::Path,
+    args: &mut Vec<String>,
+    env: &mut Vec<(String, Option<String>)>,
+) {
+    let Some(name) = exe.file_name().and_then(|s| s.to_str()) else {
+        return;
+    };
+    if !["powershell.exe", "pwsh.exe"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+    {
+        return;
+    }
+    // A supervisor launched from another PowerShell version can inherit
+    // incompatible modules. Start with the selected engine's own cmdlets.
+    if !env
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("PSModulePath"))
+    {
+        if let Some(dir) = exe.parent() {
+            env.push((
+                "PSModulePath".into(),
+                Some(dir.join("Modules").to_string_lossy().into_owned()),
+            ));
+        }
+    }
+    // Both process.spawn and proc.start can run inline commands. Leave
+    // script files, stdin scripts, encoded commands and custom formats alone.
+    let [options @ .., flag, command] = args.as_slice() else {
+        return;
+    };
+    if command == "-"
+        || !(flag.eq_ignore_ascii_case("-Command") || flag.eq_ignore_ascii_case("-c"))
+        || !options.iter().all(|opt| {
+            ["-NoLogo", "-NoProfile", "-NonInteractive"]
+                .iter()
+                .any(|s| opt.eq_ignore_ascii_case(s))
+        })
+    {
+        return;
+    }
+    let script = powershell_pipeline(command, env);
+    let interactive = !options
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case("-NonInteractive"));
+    args.truncate(options.len());
+    if interactive {
+        args.push("-NonInteractive".into());
+    }
+    args.extend([
+        "-OutputFormat".into(),
+        "Text".into(),
+        "-Command".into(),
+        script,
+    ]);
+}
+
+#[cfg(windows)]
 fn powershell_pipeline(command: &str, env: &mut Vec<(String, Option<String>)>) -> String {
     let mut script = String::new();
     // AppContainer retargets these three variables *after* CreateProcessW.
@@ -525,14 +584,6 @@ impl Job {
                     "bash" | "zsh" => vec!["-lc"],
                     "sh" => vec!["-c"],
                     "wsl" => vec!["--", "sh", "-lc"],
-                    #[cfg(windows)]
-                    "powershell" if use_os_sandbox => vec![
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-OutputFormat",
-                        "Text",
-                        "-Command",
-                    ],
                     _ => vec!["-NoProfile", "-Command"],
                 } {
                     args.push(a.into())
@@ -588,14 +639,8 @@ impl Job {
             }
         }
         #[cfg(windows)]
-        if use_os_sandbox
-            && use_shell
-            && p["shell"] == "powershell"
-            && io_mode == "pipes"
-            && resolved_exe.is_none()
-        {
-            let command = args.last_mut().ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))?;
-            *command = powershell_pipeline(command, &mut env_overrides);
+        if use_os_sandbox && io_mode == "pipes" {
+            prepare_powershell(&exe, &mut args, &mut env_overrides);
         }
         let inherit_env = p["inheritEnv"] != false;
         let effective_cwd: Option<PathBuf> = resolved_cwd

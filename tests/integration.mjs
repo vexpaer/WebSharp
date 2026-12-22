@@ -135,7 +135,12 @@ try {
     if ((await call("job.get", { id: job.id })).state === "exited") break;
     await sleep(100);
   }
-  assert.equal((await call("job.get", { id: job.id })).exitCode, 7);
+  const direct = await call("job.get", { id: job.id });
+  const directError = ok(
+    await admin.call("admin.logs", { id: job.id, channel: "stderr" }),
+  ).text;
+  assert.equal(direct.exitCode, 7, directError);
+  assert.equal(directError, "", direct.executable + ": " + directError);
   assert.equal(
     readFileSync(join(rt.root, "spool", job.id + ".stdout.0"), "utf8").trim(),
     "12345",
@@ -167,8 +172,12 @@ try {
     for (let n = 0; n < 180; n++) {
       const status = await call("job.get", { id: proc.id });
       const text = await logs("stdout");
-      if (status.state === "exited")
-        return { text, exit: status.exitCode, stderr: await logs("stderr") };
+      if (status.state === "exited") {
+        const stderr = await logs("stderr");
+        if (stderr && !text && !command.startsWith("Write-Error"))
+          console.log(proc.executable, status.exitCode, stderr);
+        return { text, exit: status.exitCode, stderr };
+      }
       if (
         command === callback &&
         !sent &&
