@@ -128,7 +128,9 @@ fn powershell_pipeline(
     env: &mut Vec<(String, Option<String>)>,
     default_modules: bool,
 ) -> String {
-    let mut script = String::new();
+    // PowerShell 7 can emit ANSI formatting even with -OutputFormat Text
+    // when the parent advertises a color terminal. Pipes carry plain text.
+    let mut script = String::from("if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }\n");
     // AppContainer retargets these three variables *after* CreateProcessW.
     // Carry explicit overrides as data, never as command-line literals.
     for name in ["TEMP", "TMP", "LOCALAPPDATA"] {
