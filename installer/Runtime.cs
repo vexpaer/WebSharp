@@ -25,7 +25,11 @@ internal sealed class Runtime {
     readonly string root;
     readonly bool sandbox;
     internal readonly Dictionary<string, string> Registrations = new Dictionary<string, string>();
-    internal Runtime(string directory, bool test) { root = directory; sandbox = test; }
+    internal Runtime(string directory, bool test) {
+        root = directory;
+        sandbox = test;
+        if (test) ExternalPackage = "";
+    }
     internal string Folder(string browser) { return Path.Combine(root, "extensions", browser); }
     internal const string Xpi = "Positron-Firefox.xpi";
     internal string FirefoxPackage { get { return Path.Combine(Folder("Firefox"), Xpi); } }
