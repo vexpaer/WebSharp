@@ -103,9 +103,41 @@ impl Selection {
         })
     }
 
+    pub fn resolve_rel(&self, rel: &str) -> Result<PathBuf> {
+        let norm = positron::pathref::normalize_rel_path(rel)?;
+        if !self.directory {
+            ensure!(norm.as_os_str().is_empty(), "DENIED");
+            return Ok(self.path.clone());
+        }
+        Ok(if norm.as_os_str().is_empty() {
+            self.path.clone()
+        } else {
+            self.path.join(norm)
+        })
+    }
+
     // Keep directory handles alive through the operation (including write
     // commit). Never follow a junction or infer scope from a string prefix.
     pub fn cover(&self, op: &str, p: &V) -> Result<Option<Vec<File>>> {
+        let Some(raw) = p["ref"]["path"].as_str() else {
+            return Ok(None);
+        };
+        if let Some(root) = p["ref"]["root"].as_str() {
+            if let Some(sel_id) = root.strip_prefix("selection:") {
+                if sel_id != self.id {
+                    return Ok(None);
+                }
+                let resolved = self.resolve_rel(raw)?;
+                return self.cover_path(op, p, &resolved);
+            }
+            if root != "host" {
+                return Ok(None);
+            }
+        }
+        self.cover_path(op, p, Path::new(raw))
+    }
+
+    pub fn cover_path(&self, op: &str, p: &V, path: &Path) -> Result<Option<Vec<File>>> {
         let allowed = match op {
             "fs.read.open" | "fs.stat" => self.access != "create",
             "fs.list" => self.directory && self.access != "create",
@@ -114,15 +146,17 @@ impl Selection {
                 "replace" => self.access == "readwrite",
                 _ => false,
             },
+            "fs.open" => match s(p, "mode")? {
+                "read" => self.access != "create",
+                "create" => self.directory && self.access != "read",
+                "readwrite" | "truncate" => self.access == "readwrite",
+                _ => false,
+            },
             _ => false,
         };
         if !allowed {
             return Ok(None);
         }
-        let Some(raw) = p["ref"]["path"].as_str() else {
-            return Ok(None);
-        };
-        let path = Path::new(raw);
         if !path.starts_with(&self.path) || (!self.directory && path != self.path) {
             return Ok(None);
         }
@@ -134,7 +168,11 @@ impl Selection {
         if self.access == "create" && path.parent() != Some(anchor) {
             return Ok(None);
         }
-        ensure!(!raw.contains('\0') && !raw[2..].contains(':'), "DENIED");
+        let raw = path.to_string_lossy();
+        ensure!(
+            !raw.contains('\0') && (raw.len() < 2 || !raw[2..].contains(':')),
+            "DENIED"
+        );
         let mut held = Vec::new();
         let mut found = false;
         for part in path.components() {
@@ -175,7 +213,13 @@ impl Selection {
             held.push(handle);
         } else {
             ensure!(found, "DENIED");
-            if op != "fs.write.open" || p["mode"] != "create" {
+            let is_create = matches!(op, "fs.write.open" | "fs.open")
+                && matches!(
+                    p["mode"].as_str(),
+                    Some("create" | "readwrite" | "truncate")
+                )
+                && !path.exists();
+            if !is_create {
                 let (handle, info) = inspect(path)?;
                 if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
                     ensure!(info.nNumberOfLinks == 1, "DENIED");
@@ -349,7 +393,7 @@ mod tests {
         )?;
         assert!(state.request("two", "profile", &read).is_err());
         state.close("one");
-        assert!(state.selections.is_empty() && state.tickets.is_empty());
+        assert!(state.selections.is_empty() && state.data.tickets.lock().unwrap().is_empty());
         let late = Selection::new(project, true, "readwrite")?;
         assert!(state.accept_selection("one", &select, late).is_err());
         Ok(())
@@ -387,9 +431,9 @@ mod tests {
         let release = json!({"op":"grant.release","origin":origin,"params":{"id":key}});
         assert!(st.request("ui", "other", &release).is_err());
         st.request("conn", "profile", &read("first"))?;
-        assert_eq!(st.tickets.len(), 1);
+        assert_eq!(st.data.tickets.lock().unwrap().len(), 1);
         st.request("ui", "profile", &release)?;
-        assert!(st.tickets.is_empty());
+        assert!(st.data.tickets.lock().unwrap().is_empty());
         assert_eq!(
             st.request("conn", "profile", &read("first"))
                 .unwrap_err()
@@ -398,7 +442,7 @@ mod tests {
         );
         st.request("conn", "profile", &read("second"))?;
         policy(&mut st, "deny")?;
-        assert!(st.selections.is_empty() && st.tickets.is_empty());
+        assert!(st.selections.is_empty() && st.data.tickets.lock().unwrap().is_empty());
         assert_eq!(
             st.request("conn", "profile", &read("second"))
                 .unwrap_err()

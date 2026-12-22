@@ -33,7 +33,9 @@ pub fn can_remember(op: &str) -> bool {
 // A persistent launch is subject to both the launch and background switches.
 pub fn background(op: &str, p: &V) -> bool {
     match op {
-        "process.spawn" | "process.shell" | "terminal.open" => p["lifetime"] == "persistent",
+        "proc.start" | "process.spawn" | "process.shell" | "terminal.open" => {
+            p["lifetime"] == "persistent"
+        }
         "service.launch" => p["process"]["lifetime"] == "persistent",
         _ => false,
     }
@@ -73,7 +75,8 @@ impl Scope {
         Self {
             group: Self::launch_group(job),
             background: job.info["lifetime"] == "persistent",
-            prior: job.access_revoked || job.owner != session["sessionId"],
+            prior: job.access_revoked
+                || (!job.shared_singleton && job.owner != session["sessionId"]),
         }
     }
     pub fn affected(self, group: &str) -> bool {
@@ -220,6 +223,8 @@ fn resolve_site(origin: &str, allow_signed_key: bool) -> Result<ResolvedSite> {
 impl State {
     pub fn close(&mut self, conn: &str) {
         self.selections.remove(conn);
+        self.session_tokens.remove(conn);
+        self.data.handles.close_conn(conn);
         self.revoke_streams(conn, |_| true);
         self.cursors.retain(|_, x| x.owner != conn);
         if let Some(v) = self.sessions.remove(conn) {
@@ -643,6 +648,9 @@ impl State {
         }
         let policy = &policies[group];
         ensure!(policy != "deny", "DENIED");
+        if op == "proc.start" && (p["io"] == "pty" || p["shell"].is_string()) {
+            ensure!(policies["terminal"] != "deny", "DENIED");
+        }
         if group == "monitor" {
             ensure!(
                 policies["files"] != "deny" && policies["files"] != "selected",
@@ -651,6 +659,36 @@ impl State {
         }
         if background(op, p) {
             ensure!(policies["background"] != "deny", "DENIED");
+        }
+        if matches!(op, "fs.readAt" | "fs.writeAt" | "fs.close") {
+            if let Some(hid) = p["handleId"].as_str() {
+                if self.data.handles.owns(conn, hid) {
+                    return Ok(Vec::new());
+                }
+            }
+        }
+        // App-owned isolated storage (`root: "app" | "cache"`) and read-only `artifact:*`
+        // are auto-authorized in basic mode unless files are denied or unsigned content changed.
+        if (group == "files" || group == "monitor") && op != "fs.select" && !content_changed {
+            let app_owned = if op == "fs.move" {
+                positron::pathref::PathRef::parse(&p["from"]).is_ok_and(|r| r.is_app_owned())
+                    && positron::pathref::PathRef::parse(&p["to"]).is_ok_and(|r| r.is_app_owned())
+            } else {
+                positron::pathref::PathRef::parse(&p["ref"]).is_ok_and(|r| r.is_app_owned())
+            };
+            if app_owned {
+                return Ok(Vec::new());
+            }
+            if op != "fs.move" {
+                if let Ok(pref) = positron::pathref::PathRef::parse(&p["ref"]) {
+                    if pref.is_read_only() {
+                        let writing = matches!(op, "fs.write.open" | "fs.mkdir" | "fs.remove")
+                            || (op == "fs.open" && p["mode"] != "read");
+                        ensure!(!writing, "ACCESS_DENIED");
+                        return Ok(Vec::new());
+                    }
+                }
+            }
         }
         // Still enforce remembered "deny" rules even when content changed; only skip silent "always" reuse.
         let remembered = remembered_access(grant, op, p)? && !content_changed;
@@ -765,6 +803,7 @@ impl State {
         // it was open must cancel delivery, including the selected path.
         self.authorize(conn, q)?;
         let path = item.path.clone();
+        let selection_id = item.id.clone();
         if let Some(items) = self.selections.get(conn) {
             ensure!(
                 items.len() < 64 || items.iter().any(|x| x.path == path),
@@ -777,7 +816,7 @@ impl State {
         let items = self.selections.entry(conn.into()).or_default();
         items.retain(|x| x.path != path);
         items.push(item);
-        Ok(json!({"path":path}))
+        Ok(json!({"path":path,"selectionId":selection_id}))
     }
 }
 #[cfg(test)]

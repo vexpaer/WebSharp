@@ -23,3 +23,6 @@ sha2="0.10"
 base64="0.22"
 ed25519-dalek={version="2",features=["rand_core"]}
 rand_core={version="0.6",features=["getrandom"]}
+tokio={version="1",features=["rt-multi-thread","net","sync","time","io-util","macros"]}
+tokio-tungstenite="0.28"
+futures-util="0.3"

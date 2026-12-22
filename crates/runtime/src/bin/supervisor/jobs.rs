@@ -26,6 +26,8 @@ pub struct Job {
     pub info: V,
     pub app: String,
     pub owner: String,
+    pub singleton_key: Option<String>,
+    pub shared_singleton: bool,
     pub access_revoked: bool,
     handle: Option<OwnedHandle>,
     child: Option<Child>,
@@ -38,15 +40,18 @@ pub struct Job {
     deadline: Option<Instant>,
 }
 fn size(p: &V) -> Result<PtySize> {
-    let dim = |k: &str| {
+    let dim = |k: &str, default: u16| -> Result<u16> {
+        if p[k].is_null() {
+            return Ok(default);
+        }
         p[k].as_u64()
             .filter(|n| (1..=4096).contains(n))
             .map(|n| n as u16)
             .ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))
     };
     Ok(PtySize {
-        rows: dim("rows")?,
-        cols: dim("cols")?,
+        rows: dim("rows", 24)?,
+        cols: dim("cols", 80)?,
         ..Default::default()
     })
 }
@@ -59,12 +64,15 @@ pub fn restore(st: &mut State) -> Result<()> {
             info["state"] = "unknown".into();
             info["reason"] = "Supervisor restarted".into();
         }
+        let singleton_key = info["singletonKey"].as_str().map(str::to_owned);
         st.jobs.insert(
             r.get(0)?,
             Job {
                 info,
                 app: r.get(1)?,
                 owner: String::new(),
+                singleton_key,
+                shared_singleton: false,
                 access_revoked: false,
                 child: None,
                 handle: None,
@@ -101,14 +109,13 @@ pub fn monitor(st: Shared) {
                         .is_some_and(|job| job.poll(&state.db))
                 });
                 let now = Instant::now();
-                state.tickets.retain(|_, t| t.expires > now);
+                let data_next = state.data.prune_expired(now);
                 state.cursors.retain(|_, c| c.expires > now);
-                let next = state
-                    .tickets
-                    .values()
-                    .map(|t| t.expires)
-                    .chain(state.cursors.values().map(|c| c.expires))
-                    .min();
+                let cursor_next = state.cursors.values().map(|c| c.expires).min();
+                let next = match (data_next, cursor_next) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 let busy = !state.running.is_empty();
                 (busy, next)
             };
@@ -218,17 +225,58 @@ impl Job {
         }
         Ok(self.info.clone())
     }
-    pub fn launch(st: &mut State, app: &str, owner: &str, op: &str, p: &V) -> Result<V> {
-        let service = op == "service.launch";
-        let p = if service {
+    pub fn launch(
+        st: &mut State,
+        app: &str,
+        owner: &str,
+        op: &str,
+        p: &V,
+        resolved_cwd: Option<&std::path::Path>,
+    ) -> Result<V> {
+        let unified = op == "proc.start";
+        let (io_mode, p) = if op == "service.launch" {
             ensure!(p["protocol"] == "stdio-framed-v1", "NOT_SUPPORTED");
-            &p["process"]
+            ("framed", &p["process"])
+        } else if op == "terminal.open" {
+            ("pty", p)
+        } else if unified {
+            let io = if p["io"].is_null() {
+                "pipes"
+            } else {
+                s(p, "io")?
+            };
+            ensure!(matches!(io, "pipes" | "pty" | "framed"), "INVALID_ARGUMENT");
+            (io, p)
         } else {
-            p
+            ("pipes", p)
         };
-        let terminal = op == "terminal.open";
+        let service = io_mode == "framed";
+        let terminal = io_mode == "pty";
+
+        let singleton_key = if p["singletonKey"].is_null() {
+            None
+        } else {
+            let skey = s(p, "singletonKey")?;
+            ensure!((1..=128).contains(&skey.len()), "INVALID_ARGUMENT");
+            Some(skey.to_owned())
+        };
+        if let Some(skey) = &singleton_key {
+            if let Some(existing) = st.jobs.values_mut().find(|j| {
+                j.app == app
+                    && j.active()
+                    && !j.access_revoked
+                    && j.singleton_key.as_deref() == Some(skey.as_str())
+            }) {
+                existing.shared_singleton = true;
+                let mut reused = existing.info.clone();
+                reused["reused"] = true.into();
+                return Ok(reused);
+            }
+        }
+
+        let use_shell = terminal || op == "process.shell" || (unified && p["shell"].is_string());
         let mut args = Vec::<String>::new();
-        let exe = if terminal || op == "process.shell" {
+        let exe = if use_shell {
             let sh = s(p, "shell")?;
             let exe = match sh {
                 "powershell" => {
@@ -241,15 +289,18 @@ impl Job {
                 "cmd" => "cmd",
                 "bash" => "bash",
                 "wsl" => "wsl",
+                "sh" => "sh",
+                "zsh" => "zsh",
                 _ => bail!("INVALID_ARGUMENT"),
             };
             if sh == "wsl" && p["distribution"].is_string() {
                 args.extend(["-d".into(), s(p, "distribution")?.into()])
             }
-            if !terminal {
+            if !terminal || p["command"].is_string() {
                 for a in match sh {
                     "cmd" => vec!["/d", "/s", "/c"],
-                    "bash" => vec!["-lc"],
+                    "bash" | "zsh" => vec!["-lc"],
+                    "sh" => vec!["-c"],
                     "wsl" => vec!["--", "sh", "-lc"],
                     _ => vec!["-NoProfile", "-Command"],
                 } {
@@ -311,7 +362,10 @@ impl Job {
                 }
             }
         }
-        if let Some(cwd) = p["cwd"].as_str() {
+        if let Some(cwd) = resolved_cwd {
+            command.current_dir(cwd);
+            builder.cwd(cwd);
+        } else if let Some(cwd) = p["cwd"].as_str() {
             command.current_dir(cwd);
             builder.cwd(cwd)
         }
@@ -389,9 +443,12 @@ impl Job {
             let input = c.stdin.take().map(|x| Box::new(x) as Box<dyn Write + Send>);
             (Child::Process(c), Some(pid), input)
         };
-        let mut info = json!({"id":key,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal});
-        if terminal || op == "process.shell" {
+        let mut info = json!({"id":key,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal,"io":io_mode});
+        if use_shell {
             info["shell"] = p["shell"].clone();
+        }
+        if let Some(skey) = &singleton_key {
+            info["singletonKey"] = skey.clone().into();
         }
         if service {
             info["protocol"] = "stdio-framed-v1".into();
@@ -401,6 +458,8 @@ impl Job {
             info: info.clone(),
             app: app.into(),
             owner: owner.into(),
+            singleton_key,
+            shared_singleton: false,
             access_revoked: false,
             handle: Some(handle),
             child: Some(child),

@@ -28,6 +28,43 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
             .map_err(|_| anyhow::anyhow!("INVALID_ARGUMENT"))
     }
 }
+const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+
+pub fn execute_handle_io(
+    handles: &positron::handles::HandleStore<Scope>,
+    conn: &str,
+    op: &str,
+    p: &V,
+) -> Result<V> {
+    let hid = s(p, "handleId")?;
+    match op {
+        "fs.readAt" => {
+            let off = offset(p, "offset", 0)?;
+            let len = p["length"]
+                .as_u64()
+                .ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))? as usize;
+            handles.read_at(conn, hid, off, len)
+        }
+        "fs.writeAt" => {
+            let off = offset(p, "offset", 0)?;
+            let data = if p["data"].is_null() {
+                ""
+            } else {
+                s(p, "data")?
+            };
+            let sync = flag(p, "sync");
+            let truncate = if p["truncate"].is_null() {
+                None
+            } else {
+                Some(offset(p, "truncate", 0)?)
+            };
+            handles.write_at(conn, hid, off, data, sync, truncate)
+        }
+        "fs.close" => handles.close(conn, hid),
+        _ => bail!("NOT_SUPPORTED"),
+    }
+}
+
 impl State {
     fn snapshot(&mut self) -> V {
         if self.sampled.elapsed().as_millis() >= 900 {
@@ -45,12 +82,38 @@ impl State {
         }
         self.snapshot.clone()
     }
-    fn path(r: &V) -> Result<PathBuf> {
-        ensure!(
-            r.as_object().is_some_and(|fields| fields.len() == 1),
-            "INVALID_ARGUMENT"
-        );
-        Ok(s(r, "path")?.into())
+    fn resolve_path_ref(
+        &self,
+        conn: &str,
+        app: &str,
+        r: &V,
+        writable: bool,
+    ) -> Result<(PathBuf, positron::pathref::PathRoot)> {
+        use positron::pathref::{self, PathRef, PathRoot};
+        let pref = PathRef::parse(r)?;
+        if writable {
+            ensure!(!pref.is_read_only(), "ACCESS_DENIED");
+        }
+        match &pref.root {
+            PathRoot::Host => Ok((PathBuf::from(&pref.path), PathRoot::Host)),
+            PathRoot::App | PathRoot::Cache | PathRoot::Artifact(_) => {
+                let resolved = pathref::resolve_virtual(&home(), app, &pref)?;
+                if writable && pref.root == PathRoot::Cache {
+                    if let Ok(cache_dir) = pathref::app_storage_dir(&home(), app, "cache") {
+                        let _ = pathref::evict_cache_lru(&cache_dir, MAX_CACHE_BYTES);
+                    }
+                }
+                Ok((resolved, pref.root))
+            }
+            PathRoot::Selection(sel_id) => {
+                let item = self
+                    .selections
+                    .get(conn)
+                    .and_then(|items| items.iter().find(|x| x.id == *sel_id))
+                    .ok_or(anyhow::anyhow!("DENIED"))?;
+                Ok((item.resolve_rel(&pref.path)?, pref.root))
+            }
+        }
     }
     pub fn request(&mut self, conn: &str, profile: &str, q: &V) -> Result<V> {
         let op = s(q, "op")?;
@@ -169,6 +232,9 @@ impl State {
         }
         let handles = self.authorize(conn, q)?;
         let owner = s(&session, "sessionId")?;
+        if op == "session.mux.open" {
+            return self.open_mux(conn);
+        }
         if op == "session.info" {
             return Ok(json!({
                 "origin": session["origin"],
@@ -190,7 +256,21 @@ impl State {
             "environment.inspect" => Ok(
                 json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
             ),
-            "process.spawn" | "process.shell" | "terminal.open" | "service.launch" => {
+            "proc.start" | "process.spawn" | "process.shell" | "terminal.open"
+            | "service.launch" => {
+                let proc_params = if op == "service.launch" {
+                    &p["process"]
+                } else {
+                    p
+                };
+                let resolved_cwd = if proc_params["cwd"].is_object() {
+                    Some(
+                        self.resolve_path_ref(conn, app, &proc_params["cwd"], false)?
+                            .0,
+                    )
+                } else {
+                    None
+                };
                 if let Some(key) = q["operationKey"].as_str() {
                     use sha2::{Digest, Sha256};
                     let payload = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
@@ -209,14 +289,15 @@ impl State {
                             &res.ok_or(anyhow::anyhow!("COMMIT_UNKNOWN"))?,
                         )?);
                     }
-                    let result = jobs::Job::launch(self, app, owner, op, p)?;
+                    let result =
+                        jobs::Job::launch(self, app, owner, op, p, resolved_cwd.as_deref())?;
                     self.db.execute(
                         "UPDATE operations SET result=? WHERE app=? AND key=?",
                         params![result.to_string(), app, key],
                     )?;
                     Ok(result)
                 } else {
-                    jobs::Job::launch(self, app, owner, op, p)
+                    jobs::Job::launch(self, app, owner, op, p, resolved_cwd.as_deref())
                 }
             }
             "job.list" | "service.list" => {
@@ -302,9 +383,18 @@ impl State {
                     _ => Ok(j.info.clone()),
                 }
             }
+            "fs.readAt" | "fs.writeAt" | "fs.close" => {
+                execute_handle_io(&self.data.handles, conn, op, p)
+            }
+            "fs.open" => {
+                let mode = positron::handles::OpenMode::parse(s(p, "mode")?)?;
+                let (path, _) = self.resolve_path_ref(conn, app, &p["ref"], mode.is_writable())?;
+                let weak = self.track_handle_grant(conn, Scope::FILES);
+                self.data.handles.open(conn, &path, mode, weak, handles)
+            }
             "fs.move" => {
-                let src = Self::path(&p["from"])?;
-                let dst = Self::path(&p["to"])?;
+                let (src, _) = self.resolve_path_ref(conn, app, &p["from"], true)?;
+                let (dst, _) = self.resolve_path_ref(conn, app, &p["to"], true)?;
                 if flag(p, "replace") {
                     fs::rename(src, dst)?
                 } else {
@@ -313,7 +403,8 @@ impl State {
                 Ok(V::Null)
             }
             _ if op.starts_with("fs.") => {
-                let path = Self::path(&p["ref"])?;
+                let writable = matches!(op, "fs.mkdir" | "fs.remove" | "fs.write.open");
+                let (path, _) = self.resolve_path_ref(conn, app, &p["ref"], writable)?;
                 match op {
                     "fs.stat" => entry(&path),
                     "fs.list" => self.list_dir(conn, p, path),

@@ -41,8 +41,9 @@ struct State {
     db: Connection,
     grants: Map<V>,
     sessions: Map<V>,
+    session_tokens: Map<Arc<()>>,
     jobs: Map<jobs::Job>,
-    tickets: Map<streams::Ticket>,
+    data: streams::DataPlane,
     streams: Map<Vec<Arc<permissions::Scope>>>,
     port: u16,
     selections: Map<Vec<selection::Selection>>,
@@ -59,8 +60,9 @@ fn main() -> Result<()> {
     let _lock = windows::lock()?;
     let db = Connection::open(home().join("state/positron.sqlite"))?;
     let (state, tcp) = initialize(db)?;
+    let data = state.data.clone();
     let st = Arc::new(Mutex::new(state));
-    streams::serve(tcp, st.clone());
+    streams::serve(tcp, data);
     jobs::monitor(st.clone());
     loop {
         let mut p = windows::listen(s(&c, "pipe")?)?;
@@ -148,6 +150,26 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                 );
                 return state.accept_selection(conn, &q, selection);
             }
+            // Random-access handle I/O executes strictly outside the global State lock.
+            if matches!(
+                q["op"].as_str(),
+                Some("fs.readAt" | "fs.writeAt" | "fs.close")
+            ) {
+                if let Some(hid) = q["params"]["handleId"].as_str() {
+                    if state
+                        .sessions
+                        .get(conn)
+                        .is_some_and(|ss| ss["sessionId"] == q["sessionId"])
+                        && state.data.handles.owns(conn, hid)
+                    {
+                        let handles = state.data.handles.clone();
+                        let op = q["op"].as_str().unwrap();
+                        let params = &q["params"];
+                        drop(state);
+                        return ops::execute_handle_io(&handles, conn, op, params);
+                    }
+                }
+            }
             state.request(conn, &profile, &q)
         })();
         let mut reply = json!({"v":protocol_version(),"type":"response","id":req});
@@ -199,8 +221,9 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         db,
         grants: Map::new(),
         sessions: Map::new(),
+        session_tokens: Map::new(),
         jobs: Map::new(),
-        tickets: Map::new(),
+        data: streams::DataPlane::default(),
         streams: Map::new(),
         port: tcp.local_addr()?.port(),
         selections: Map::new(),

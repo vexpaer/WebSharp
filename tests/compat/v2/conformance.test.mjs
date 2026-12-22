@@ -112,6 +112,12 @@ test("contract v2 remains frozen and additive-only", () => {
     assert.ok(ops.has(op), `Baseline v2.0 op missing: ${op}`);
   }
   assert.equal(ops.get("session.probe")?.["x-permission"], "session");
+  assert.equal(ops.get("session.mux.open")?.["x-permission"], "session");
+  assert.equal(ops.get("fs.open")?.["x-permission"], "files");
+  assert.equal(ops.get("fs.readAt")?.["x-permission"], "files");
+  assert.equal(ops.get("fs.writeAt")?.["x-permission"], "files");
+  assert.equal(ops.get("fs.close")?.["x-permission"], "files");
+  assert.equal(ops.get("proc.start")?.["x-permission"], "programs");
 });
 
 test("frozen v2.0 SDK stays compatible with enriched Phase 1 runtime responses", async () => {
@@ -376,5 +382,383 @@ test("cross-platform file:/// URL validation accepts Windows + POSIX HTML and re
         `Should accept local HTML URL ${good}`,
       );
     });
+  }
+});
+
+test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writeAt/close, and unified proc.start", async () => {
+  const mem = new Map();
+  let nextHandle = 1;
+  const procs = new Map();
+
+  await withMockWindow(
+    "https://phase2-app.example/",
+    (msg) => {
+      if (msg.bridge !== "positron.request") return;
+      const ok = (result) => ({
+        bridge: "positron.response",
+        id: msg.id,
+        ok: true,
+        result,
+      });
+      if (msg.op === "session.open") return ok("sid-p2");
+      if (msg.op === "session.info") {
+        return ok({
+          origin: "https://phase2-app.example",
+          mode: "basic",
+          protocolVersion: 2,
+          runtimeVersion: "0.2.0",
+          platform: "linux",
+          identity: { mode: "https" },
+          capabilities: [
+            ...BASELINE_V2_OPS,
+            "session.probe",
+            "session.mux.open",
+            "fs.open",
+            "fs.readAt",
+            "fs.writeAt",
+            "fs.close",
+            "proc.start",
+          ],
+        });
+      }
+      if (msg.op === "fs.open") {
+        assert.equal(msg.params.ref.root, "app");
+        assert.equal(msg.params.ref.path, "db/state.sqlite");
+        const hid = `h-${nextHandle++}`;
+        mem.set(hid, Buffer.alloc(0));
+        return ok({ handleId: hid, size: "0" });
+      }
+      if (msg.op === "fs.writeAt") {
+        const cur = mem.get(msg.params.handleId);
+        const off = Number(msg.params.offset);
+        const chunk = Buffer.from(msg.params.data, "base64");
+        const needed = Math.max(cur.length, off + chunk.length);
+        const next = Buffer.alloc(needed);
+        cur.copy(next);
+        chunk.copy(next, off);
+        const finalBuf =
+          msg.params.truncate !== undefined
+            ? next.subarray(0, Number(msg.params.truncate))
+            : next;
+        mem.set(msg.params.handleId, Buffer.from(finalBuf));
+        return ok({
+          bytesWritten: chunk.length,
+          size: String(finalBuf.length),
+        });
+      }
+      if (msg.op === "fs.readAt") {
+        const cur = mem.get(msg.params.handleId);
+        const off = Number(msg.params.offset);
+        const len = Number(msg.params.length);
+        const slice = cur.subarray(off, off + len);
+        return ok({
+          data: slice.toString("base64"),
+          bytesRead: slice.length,
+          eof: off + slice.length >= cur.length,
+        });
+      }
+      if (msg.op === "fs.close") {
+        mem.delete(msg.params.handleId);
+        return ok(null);
+      }
+      if (msg.op === "proc.start") {
+        const skey = msg.params.singletonKey;
+        if (skey && procs.has(skey)) {
+          return ok({ ...procs.get(skey), reused: true });
+        }
+        const info = {
+          id: "proc-1",
+          state: "running",
+          lifetime: msg.params.lifetime ?? "session",
+          io: msg.params.io ?? "pipes",
+          singletonKey: skey,
+          outputTruncated: false,
+        };
+        if (skey) procs.set(skey, info);
+        return ok(info);
+      }
+      if (msg.op === "job.get") {
+        return ok({
+          id: msg.params.id,
+          state: "running",
+          lifetime: "persistent",
+          io: "framed",
+          outputTruncated: false,
+        });
+      }
+      if (msg.op === "job.forget" || msg.op === "session.close")
+        return ok(null);
+    },
+    async () => {
+      const rt = await currentSdk.connect();
+      assert.equal(rt.has("session.mux.open"), true);
+      assert.equal(rt.has("fs.open"), true);
+      assert.equal(rt.has("proc.start"), true);
+
+      // Unified PathRef child() helper across selection, virtual roots, and legacy host paths
+      assert.deepEqual(
+        rt.fs.child({ path: "C:\\proj", selectionId: "sel-9" }, "src/main.ts"),
+        { root: "selection:sel-9", path: "src/main.ts" },
+      );
+      assert.deepEqual(
+        rt.fs.child({ root: "app", path: "db" }, "state.sqlite"),
+        {
+          root: "app",
+          path: "db/state.sqlite",
+        },
+      );
+      assert.deepEqual(rt.fs.child({ path: "C:\\proj" }, "sub/a.txt"), {
+        path: "C:\\proj\\sub\\a.txt",
+      });
+
+      // 4-step random-access file handle with >128 KiB transparent chunking + truncate
+      const handle = await rt.fs.open(
+        { root: "app", path: "db/state.sqlite" },
+        { mode: "readwrite" },
+      );
+      const big = new Uint8Array(200_000);
+      for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+      const w = await handle.writeAt(0, big, { sync: true });
+      assert.equal(w.bytesWritten, 200_000);
+      assert.equal(w.size, "200000");
+
+      const r = await handle.readAt(0, 200_000);
+      assert.equal(r.eof, true);
+      assert.equal(r.bytes.byteLength, 200_000);
+      assert.deepEqual(r.bytes, big);
+
+      const wt = await handle.writeAt(0, new Uint8Array(0), { truncate: 16 });
+      assert.equal(wt.size, "16");
+      await handle.close();
+
+      // Unified proc.start with PathRef cwd + singletonKey reuse
+      const p1 = await rt.proc.start({
+        executable: "node",
+        args: ["worker.js"],
+        cwd: { root: "app", path: "" },
+        io: "framed",
+        lifetime: "persistent",
+        singletonKey: "engine-v1",
+      });
+      const p2 = await rt.proc.start({
+        executable: "node",
+        args: ["worker.js"],
+        cwd: { root: "app", path: "" },
+        io: "framed",
+        lifetime: "persistent",
+        singletonKey: "engine-v1",
+      });
+      assert.equal(p1.id, p2.id);
+      assert.equal((await p1.info()).io, "framed");
+      await p1.forget();
+      await rt.disconnect();
+    },
+  );
+});
+
+test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & streaming network.fetch over 1 WebSocket", async () => {
+  const PB2_MAGIC = 0x324250;
+  const encodePb2 = (
+    kind,
+    streamId,
+    payload = new Uint8Array(0),
+    flags = 0,
+    credit = 0n,
+  ) => {
+    const buf = new Uint8Array(24 + payload.byteLength);
+    const v = new DataView(buf.buffer);
+    v.setUint32(0, PB2_MAGIC, true);
+    buf[4] = kind;
+    buf[5] = flags;
+    v.setUint32(8, streamId, true);
+    v.setUint32(12, payload.byteLength, true);
+    v.setBigUint64(16, credit, true);
+    buf.set(payload, 24);
+    return buf;
+  };
+  const decodePb2 = (raw) => {
+    const buf = new Uint8Array(raw);
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    return {
+      kind: buf[4],
+      flags: buf[5],
+      streamId: v.getUint32(8, true),
+      credit: v.getBigUint64(16, true),
+      payload: buf.subarray(24),
+    };
+  };
+
+  let wsCount = 0;
+  const seenOpenParams = [];
+  const prevWS = globalThis.WebSocket;
+
+  class MockMuxWebSocket {
+    static OPEN = 1;
+    readyState = 0;
+    binaryType = "arraybuffer";
+    constructor(url) {
+      wsCount++;
+      assert.match(url, /^ws:\/\/127\.0\.0\.1:45678\/mux$/);
+      this.handshook = false;
+      this.netStreams = new Map();
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(data) {
+      if (!this.handshook) {
+        const hs = JSON.parse(data);
+        assert.equal(hs.ticket, "mux-ticket-1");
+        this.handshook = true;
+        queueMicrotask(() =>
+          this.onmessage?.({
+            data: encodePb2(2, 0, new Uint8Array(0), 0, 2097152n).buffer,
+          }),
+        );
+        return;
+      }
+      const f = decodePb2(data);
+      if (f.kind === 1) {
+        // OPEN
+        const { ticket } = JSON.parse(new TextDecoder().decode(f.payload));
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: encodePb2(2, f.streamId, new Uint8Array(0), 0, 2097152n)
+              .buffer,
+          });
+          if (ticket.startsWith("read-")) {
+            // Single-RTT DATA | FIN!
+            const body = new TextEncoder().encode(`content:${ticket}`);
+            this.onmessage?.({
+              data: encodePb2(3, f.streamId, body, 0x01).buffer,
+            });
+          } else if (ticket === "net-put-1") {
+            this.netStreams.set(f.streamId, { meta: null, chunks: [] });
+          }
+        });
+      } else if (f.kind === 3 && this.netStreams.has(f.streamId)) {
+        const st = this.netStreams.get(f.streamId);
+        if (!st.meta) {
+          st.meta = JSON.parse(new TextDecoder().decode(f.payload));
+        } else {
+          st.chunks.push(Buffer.from(f.payload));
+        }
+        if ((f.flags & 0x01) !== 0) {
+          const uploaded = Buffer.concat(st.chunks).toString("utf8");
+          const head = new TextEncoder().encode(
+            JSON.stringify({
+              status: 200,
+              contentType: "application/json",
+              headers: { "x-echo-key": st.meta.headers["X-Api-Key"] },
+            }),
+          );
+          const body = new TextEncoder().encode(
+            JSON.stringify({ echoed: uploaded }),
+          );
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: encodePb2(3, f.streamId, head, 0).buffer,
+            });
+            this.onmessage?.({
+              data: encodePb2(3, f.streamId, body, 0x01).buffer,
+            });
+          });
+        }
+      }
+    }
+    close() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  globalThis.WebSocket = MockMuxWebSocket;
+  try {
+    await withMockWindow(
+      "https://mux.example/",
+      (msg) => {
+        if (msg.bridge !== "positron.request") return;
+        const ok = (result) => ({
+          bridge: "positron.response",
+          id: msg.id,
+          ok: true,
+          result,
+        });
+        if (msg.op === "session.open") return ok("sid-mux");
+        if (msg.op === "session.info") {
+          return ok({
+            origin: "https://mux.example",
+            mode: "basic",
+            capabilities: [...BASELINE_V2_OPS, "session.mux.open"],
+          });
+        }
+        if (msg.op === "session.mux.open") {
+          return ok({
+            url: "ws://127.0.0.1:45678/mux",
+            ticket: "mux-ticket-1",
+            sessionId: "sid-mux",
+            protocol: "pb2",
+          });
+        }
+        if (msg.op === "fs.read.open") {
+          return ok({
+            url: "ws://127.0.0.1:45678",
+            ticket: `read-${msg.params.ref.path}`,
+            sessionId: "sid-mux",
+          });
+        }
+        if (msg.op === "network.open") {
+          seenOpenParams.push(msg.params);
+          return ok({
+            url: "ws://127.0.0.1:45678",
+            ticket: "net-put-1",
+            sessionId: "sid-mux",
+          });
+        }
+        if (msg.op === "session.close") return ok(null);
+      },
+      async () => {
+        const rt = await currentSdk.connect();
+        // Run 2 concurrent file reads + 1 streaming PUT request over 1 single mux WebSocket!
+        const [s1, s2, resp] = await Promise.all([
+          rt.fs.read({ root: "app", path: "a.txt" }),
+          rt.fs.read({ root: "cache", path: "b.txt" }),
+          rt.network.fetch("https://api.example/v1/upload?v=2", {
+            method: "PUT",
+            headers: { "X-Api-Key": "secret-in-data-plane" },
+            bearer: "tok-123",
+            body: new TextEncoder().encode("streamed-put-payload"),
+            redirect: "same-origin",
+            proxy: "system",
+          }),
+        ]);
+        const readAll = async (stream) =>
+          new TextDecoder().decode(
+            Buffer.concat(await Array.fromAsync(stream, (c) => Buffer.from(c))),
+          );
+        assert.equal(await readAll(s1), "content:read-a.txt");
+        assert.equal(await readAll(s2), "content:read-b.txt");
+        assert.equal(resp.status, 200);
+        assert.equal(resp.headers.get("x-echo-key"), "secret-in-data-plane");
+        assert.deepEqual(await resp.json(), { echoed: "streamed-put-payload" });
+
+        // Exactly ONE persistent multiplexed WebSocket was opened for all 3 streams!
+        assert.equal(wsCount, 1);
+        // Control plane NEVER saw headers, bearer, or body!
+        assert.deepEqual(seenOpenParams, [
+          {
+            url: "https://api.example/v1/upload?v=2",
+            method: "PUT",
+            redirect: "same-origin",
+            proxy: "system",
+          },
+        ]);
+        await rt.disconnect();
+      },
+    );
+  } finally {
+    if (prevWS === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWS;
   }
 });

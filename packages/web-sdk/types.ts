@@ -26,14 +26,35 @@ export interface SpawnOptions {
   timeoutMs?: number;
   window?: "default" | "native";
 }
+export type ShellKind = "powershell" | "cmd" | "bash" | "wsl" | "sh" | "zsh";
 export interface ShellOptions
   extends Omit<SpawnOptions, "executable" | "args"> {
-  shell: "powershell" | "cmd" | "bash" | "wsl";
+  shell: ShellKind;
   command: string;
   distribution?: string; // optional WSL distro
 }
+export type ProcIo = "pipes" | "pty" | "framed";
+export interface ProcStartOptions {
+  executable?: string;
+  args?: string[];
+  shell?: ShellKind;
+  command?: string;
+  distribution?: string;
+  cwd?: string | PathRef;
+  env?: Env;
+  inheritEnv?: boolean;
+  io?: ProcIo;
+  cols?: number;
+  rows?: number;
+  lifetime?: Lifetime;
+  /** Reuses an already-running process for the same app with the same key. */
+  singletonKey?: string;
+  stdin?: "pipe" | "closed";
+  timeoutMs?: number;
+  window?: "default" | "native";
+}
 export interface JobInfo {
-  shell?: ShellOptions["shell"];
+  shell?: ShellKind;
   id: string;
   state: JobState;
   pid?: number;
@@ -43,7 +64,13 @@ export interface JobInfo {
   reason?: string;
   lifetime: Lifetime;
   outputTruncated: boolean;
+  io?: ProcIo;
+  singletonKey?: string;
+  reused?: boolean;
+  protocol?: ServiceLaunch["protocol"];
+  jobId?: string;
 }
+export type ProcInfo = JobInfo;
 export interface OutputEvent {
   channel: "stdout" | "stderr" | "pty";
   offset: Offset;
@@ -67,11 +94,48 @@ export interface Job {
 export interface Terminal extends Job {
   resize(cols: number, rows: number): Promise<void>;
 }
+export interface Proc extends Terminal {
+  openChannel(options?: CallOptions): Promise<{
+    readable: ReadableStream<Uint8Array>;
+    writable: WritableStream<Uint8Array>;
+  }>;
+  forget(): Promise<void>;
+}
 export type FileSelection =
   | { kind: "file"; access: "read" | "readwrite" }
   | { kind: "directory"; access: "read" | "readwrite" | "create" };
+export type PathRoot =
+  | "app"
+  | "cache"
+  | "host"
+  | `selection:${string}`
+  | `artifact:${string}`;
 export interface PathRef {
+  /** Omit for legacy host paths; set to `"app"`, `"cache"`, `"selection:<id>"`, `"artifact:<sha256>"`, or `"host"`. */
+  root?: PathRoot;
   path: string;
+  /** Returned by `fs.select()` so apps can address items portably via `root: "selection:<selectionId>"`. */
+  selectionId?: string;
+}
+export type FileOpenMode = "read" | "readwrite" | "create" | "truncate";
+export interface FileHandle {
+  readonly id: string;
+  readonly size: Offset;
+  readAt(
+    offset: Offset | number,
+    length: number,
+    call?: CallOptions,
+  ): Promise<{ bytes: Uint8Array; eof: boolean }>;
+  writeAt(
+    offset: Offset | number,
+    data: Uint8Array | string,
+    options?: {
+      sync?: boolean;
+      truncate?: Offset | number;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ bytesWritten: number; size: Offset }>;
+  close(): Promise<void>;
 }
 export interface FileEntry {
   name: string;
@@ -80,11 +144,21 @@ export interface FileEntry {
   modifiedAt?: string;
 }
 
-export type NetworkOptions = {
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+export type NetworkBody = string | Uint8Array | ReadableStream<Uint8Array>;
+export interface NetworkOptions {
+  method?: HttpMethod;
+  /** Safe request headers. Forbidden headers (`Cookie`, `Host`, `Origin`, `Proxy-*`, `Sec-*`) are rejected. */
+  headers?: Record<string, string>;
   /** Optional bearer token. Transmitted with the body after permission is granted. */
   bearer?: string;
+  body?: NetworkBody;
+  /** `"error"` (default) rejects 3xx; `"same-origin"` follows up to 5 same-origin redirects. */
+  redirect?: "error" | "same-origin";
+  /** `"direct"` (default) disables proxies; `"system"` uses OS proxy for non-loopback HTTPS. */
+  proxy?: "direct" | "system";
   signal?: AbortSignal;
-} & ({ method?: "GET"; body?: never } | { method: "POST"; body: string });
+}
 
 export type AppIdentity =
   | { mode: "https" }
@@ -153,8 +227,18 @@ export interface Session {
   ): () => void;
   disconnect(): Promise<void>;
   network: {
-    /** Native HTTPS or loopback HTTP. Each method and URL is separately authorized. */
+    /** Native HTTPS or loopback HTTP with streaming bodies, safe headers, and controlled redirects. */
     fetch(url: string | URL, options?: NetworkOptions): Promise<Response>;
+  };
+  /** Unified process, terminal, job, and framed-service primitive with optional `singletonKey` reuse. */
+  proc: {
+    start(options: ProcStartOptions, call?: LaunchOptions): Promise<Proc>;
+    list(options?: {
+      cursor?: string;
+      limit?: number;
+    }): Promise<{ items: ProcInfo[]; next?: string }>;
+    get(id: string): Promise<Proc>;
+    forget(id: string): Promise<void>;
   };
   process: {
     spawn(options: SpawnOptions, call?: LaunchOptions): Promise<Job>;
@@ -163,8 +247,8 @@ export interface Session {
   terminal: {
     open(
       options: {
-        shell: ShellOptions["shell"];
-        cwd?: string;
+        shell: ShellKind;
+        cwd?: string | PathRef;
         env?: Env;
         cols: number;
         rows: number;
@@ -185,6 +269,13 @@ export interface Session {
   fs: {
     /** Ask for access, then let the user pick a local item for this page. */
     select(options: FileSelection): Promise<PathRef>;
+    /** Build a portable child `PathRef` relative to a virtual or picked root. */
+    child(parent: PathRef, relativePath: string): PathRef;
+    /** Open a 4-step random-access file handle (`open / readAt / writeAt / close`). */
+    open(
+      ref: PathRef,
+      options?: { mode?: FileOpenMode; signal?: AbortSignal },
+    ): Promise<FileHandle>;
     stat(ref: PathRef): Promise<FileEntry>;
     list(
       ref: PathRef,
@@ -225,7 +316,7 @@ export interface Session {
   };
 }
 export interface ServiceLaunch {
-  process: Omit<SpawnOptions, "stdin">;
+  process: Omit<SpawnOptions, "stdin"> & { singletonKey?: string };
   protocol: "stdio-framed-v1";
 }
 export interface ServiceInfo {

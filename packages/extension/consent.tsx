@@ -31,8 +31,9 @@ type Intent = {
     command?: string;
     executable?: string;
     shell?: string;
+    io?: string;
     lifetime?: string;
-    cwd?: string;
+    cwd?: string | { path?: string };
     args?: string[];
     process?: Intent["params"];
     mode?: string;
@@ -44,12 +45,28 @@ type Intent = {
 };
 function description({ op, params, background }: Intent, t: Translate) {
   if (op === "network.open") {
+    const method = params.method ?? "GET";
     return {
       Icon: Globe,
       title:
-        params.method === "POST"
+        method === "POST"
           ? t("Send data to this address?", "允许向此地址发送数据吗？")
-          : t("Get data from this address?", "允许从此地址获取数据吗？"),
+          : method === "PUT" || method === "PATCH"
+            ? t(
+                "Update data at this address (" + method + ")?",
+                "允许通过 " + method + " 更新此地址的数据吗？",
+              )
+            : method === "DELETE"
+              ? t(
+                  "Delete data at this address?",
+                  "允许向此地址发送删除请求吗？",
+                )
+              : method === "HEAD"
+                ? t(
+                    "Check headers at this address?",
+                    "允许检查此地址的响应头吗？",
+                  )
+                : t("Get data from this address?", "允许从此地址获取数据吗？"),
       target: params.url,
     };
   }
@@ -86,7 +103,11 @@ function description({ op, params, background }: Intent, t: Translate) {
           ? "Bash"
           : p.shell === "wsl"
             ? "WSL"
-            : t("system", "系统");
+            : p.shell === "zsh"
+              ? "Zsh"
+              : p.shell === "sh"
+                ? "sh"
+                : t("system", "系统");
   const target = params.ref?.path;
   const actions: Record<
     string,
@@ -97,6 +118,15 @@ function description({ op, params, background }: Intent, t: Translate) {
       target,
     ],
     "fs.stat": [t("View file information?", "允许查看文件信息吗？"), target],
+    "fs.open": [
+      params.mode === "read"
+        ? t("Open this file for reading?", "允许打开并读取这个文件吗？")
+        : t(
+            "Open this file for reading and editing?",
+            "允许打开并读写这个文件吗？",
+          ),
+      target,
+    ],
     "fs.read.open": [t("Read this file?", "允许读取这个文件吗？"), target],
     "fs.write.open": [
       params.mode === "create"
@@ -139,7 +169,7 @@ function description({ op, params, background }: Intent, t: Translate) {
       ),
     ],
   };
-  if (op === "terminal.open")
+  if (op === "terminal.open" || (op === "proc.start" && p.io === "pty"))
     return {
       Icon: SquareTerminal,
       title: background
@@ -162,20 +192,25 @@ function description({ op, params, background }: Intent, t: Translate) {
               " The terminal may keep running after you close the page.",
               "关闭网页后终端仍可能运行。",
             )),
-      target: p.cwd,
+      target: typeof p.cwd === "string" ? p.cwd : undefined,
     };
-  if (["process.shell", "process.spawn", "service.launch"].includes(op)) {
-    const title =
-      op === "process.shell"
-        ? t(
-            "Run a " + program + " command?",
-            "允许用 " + program + " 运行命令吗？",
-          )
-        : t("Run a program?", "允许运行本机程序吗？");
+  if (
+    ["process.shell", "process.spawn", "service.launch", "proc.start"].includes(
+      op,
+    )
+  ) {
+    const isShell =
+      op === "process.shell" || (op === "proc.start" && !!p.shell);
+    const title = isShell
+      ? t(
+          "Run a " + program + " command?",
+          "允许用 " + program + " 运行命令吗？",
+        )
+      : t("Run a program?", "允许运行本机程序吗？");
     return {
       Icon: SquareTerminal,
       title: background
-        ? op === "process.shell"
+        ? isShell
           ? t(
               "Run a " + program + " command in the background?",
               "允许在后台运行 " + program + " 命令吗？",
@@ -193,7 +228,11 @@ function description({ op, params, background }: Intent, t: Translate) {
               "关页后仍可继续运行。",
             )
           : ""),
-      target: op === "process.shell" ? p.cwd : p.executable,
+      target: isShell
+        ? typeof p.cwd === "string"
+          ? p.cwd
+          : undefined
+        : p.executable,
     };
   }
   const task: Record<string, string> = {

@@ -30,7 +30,7 @@ pub struct Subscription {
     follow: bool,
 }
 impl Subscription {
-    pub fn stream(self, stream: &mut streams::Download) -> Result<()> {
+    pub fn stream(self, stream: &mut dyn streams::Sink) -> Result<()> {
         let mut offsets = self.offsets;
         let mut buf = Vec::new();
         loop {

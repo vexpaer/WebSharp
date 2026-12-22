@@ -5,7 +5,9 @@ import type {
   SessionEventMap,
   ProbeResult,
   JobInfo,
-  Terminal,
+  Proc,
+  FileHandle,
+  PathRef,
   CallOptions,
   LaunchOptions,
   Service,
@@ -14,6 +16,7 @@ import type {
 } from "./types";
 import {
   PositronError,
+  MuxClient,
   networkResponse,
   readable,
   writable,
@@ -23,6 +26,26 @@ export type * from "./types";
 export { PositronError };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const defaultCapabilities = schema.properties.op.oneOf.map((o) => o.const);
+const INLINE_IO_CHUNK = 131072;
+
+function toBase64(bytes: Uint8Array): string {
+  if (bytes.byteLength === 0) return "";
+  let bin = "";
+  for (let i = 0; i < bytes.byteLength; i += 0x8000) {
+    bin += String.fromCharCode(
+      ...bytes.subarray(i, Math.min(i + 0x8000, bytes.byteLength)),
+    );
+  }
+  return btoa(bin);
+}
+
+function fromBase64(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 
 function isSupportedLocalPath(pathname: string) {
   if (/%(?:00|2f|5c)/i.test(pathname)) return false;
@@ -181,6 +204,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       emit("revoked", { refresh });
       if (!closed) {
         closed = true;
+        mux.close();
         removeEventListener("message", stateListener);
         emit("close", { reason: "REVOKED" });
       }
@@ -225,7 +249,9 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         done(
           op === "session.open"
             ? "NOT_CONNECTED"
-            : /spawn|shell|launch|terminal.open|fs.(move|remove|mkdir)/.test(op)
+            : /spawn|shell|launch|proc\.start|terminal\.open|fs\.(move|remove|mkdir)/.test(
+                  op,
+                )
               ? "COMMIT_UNKNOWN"
               : "TIMEOUT",
         );
@@ -270,6 +296,9 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       );
     });
   }
+  const mux = new MuxClient(() => rpc<Ticket>("session.mux.open"));
+  const activeMux = () =>
+    knownCapabilities.has("session.mux.open") ? mux : undefined;
   sessionId = await rpc<string>("session.open", {}, options);
   addEventListener("message", stateListener);
   try {
@@ -280,7 +309,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     /* Keep schema capability fallback if connected to a minimal mock bridge. */
   }
   async function* packets(ticket: Ticket, signal?: AbortSignal) {
-    const reader = (await readable(ticket, signal)).getReader();
+    const reader = (await readable(ticket, signal, activeMux())).getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -291,7 +320,26 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       await reader.cancel().catch(() => {});
     }
   }
-  function job(id: string): Terminal {
+  function openFramedChannel(id: string, o?: CallOptions) {
+    return (async () => {
+      const t = await rpc<{ read: Ticket; write: Ticket }>(
+        "service.channel.open",
+        { id },
+        o,
+      );
+      const input = await readable(t.read, o?.signal, activeMux());
+      try {
+        return {
+          readable: input,
+          writable: await writable(t.write, o?.signal, activeMux()),
+        };
+      } catch (error) {
+        await input.cancel().catch(() => {});
+        throw error;
+      }
+    })();
+  }
+  function job(id: string): Proc {
     return {
       id,
       info: () => rpc("job.get", { id }),
@@ -342,6 +390,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         return writable(
           await rpc("job.input.open", { id }, { signal }),
           signal,
+          activeMux(),
         );
       },
       async write(bytes) {
@@ -354,6 +403,8 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       closeStdin: () => rpc("job.closeStdin", { id }),
       stop: (o) => rpc("job.stop", { id, ...o }),
       resize: (cols, rows) => rpc("terminal.resize", { id, cols, rows }),
+      openChannel: (o) => openFramedChannel(id, o),
+      forget: () => rpc("job.forget", { id }),
     };
   }
   function service(id: string): Service {
@@ -361,23 +412,122 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       id,
       info: () => rpc("service.get", { id }),
       stop: (o) => rpc("service.stop", { id, ...o }),
-      async openChannel(o) {
-        const t = await rpc<{ read: Ticket; write: Ticket }>(
-          "service.channel.open",
-          { id },
-          o,
-        );
-        const input = await readable(t.read, o?.signal);
-        try {
-          return {
-            readable: input,
-            writable: await writable(t.write, o?.signal),
-          };
-        } catch (error) {
-          await input.cancel().catch(() => {});
-          throw error;
-        }
+      openChannel: (o) => openFramedChannel(id, o),
+    };
+  }
+  function childRef(parent: PathRef, relativePath: string): PathRef {
+    const cleanRel = relativePath.replace(/^\/+/, "");
+    if (parent.selectionId) {
+      return { root: `selection:${parent.selectionId}`, path: cleanRel };
+    }
+    if (parent.root && parent.root !== "host") {
+      const base = parent.path.replace(/\/+$/, "");
+      return {
+        root: parent.root,
+        path: base ? (cleanRel ? `${base}/${cleanRel}` : base) : cleanRel,
+      };
+    }
+    const sep = parent.path.includes("\\") ? "\\" : "/";
+    const base = parent.path.replace(/[\\/]+$/, "");
+    const rel = cleanRel.replace(/\//g, sep);
+    return {
+      ...(parent.root ? { root: parent.root } : {}),
+      path: base ? (rel ? `${base}${sep}${rel}` : base) : rel,
+    };
+  }
+  function fileHandle(handleId: string, initialSize: string): FileHandle {
+    let currentSize = initialSize;
+    return {
+      id: handleId,
+      get size() {
+        return currentSize;
       },
+      async readAt(offset, length, call) {
+        let pos = BigInt(offset);
+        let remaining = Math.max(0, Math.floor(length));
+        if (remaining === 0) return { bytes: new Uint8Array(0), eof: false };
+        const parts: Uint8Array[] = [];
+        let total = 0;
+        let eof = false;
+        while (remaining > 0) {
+          const want = Math.min(remaining, INLINE_IO_CHUNK);
+          const res = await rpc<{
+            data: string;
+            bytesRead: number;
+            eof: boolean;
+          }>(
+            "fs.readAt",
+            { handleId, offset: pos.toString(), length: want },
+            call,
+          );
+          const chunk = fromBase64(res.data);
+          if (chunk.byteLength > 0) {
+            parts.push(chunk);
+            total += chunk.byteLength;
+            pos += BigInt(chunk.byteLength);
+            remaining -= chunk.byteLength;
+          }
+          eof = res.eof;
+          if (eof || chunk.byteLength === 0) break;
+        }
+        if (parts.length === 0) return { bytes: new Uint8Array(0), eof };
+        if (parts.length === 1) return { bytes: parts[0], eof };
+        const merged = new Uint8Array(total);
+        let cursor = 0;
+        for (const p of parts) {
+          merged.set(p, cursor);
+          cursor += p.byteLength;
+        }
+        return { bytes: merged, eof };
+      },
+      async writeAt(offset, data, opts = {}) {
+        const bytes =
+          typeof data === "string" ? new TextEncoder().encode(data) : data;
+        let pos = BigInt(offset);
+        let written = 0;
+        if (bytes.byteLength === 0) {
+          const res = await rpc<{ bytesWritten: number; size: string }>(
+            "fs.writeAt",
+            {
+              handleId,
+              offset: pos.toString(),
+              data: "",
+              sync: opts.sync === true,
+              ...(opts.truncate !== undefined
+                ? { truncate: BigInt(opts.truncate).toString() }
+                : {}),
+            },
+            { signal: opts.signal },
+          );
+          currentSize = res.size;
+          return res;
+        }
+        for (let i = 0; i < bytes.byteLength; i += INLINE_IO_CHUNK) {
+          const slice = bytes.subarray(
+            i,
+            Math.min(i + INLINE_IO_CHUNK, bytes.byteLength),
+          );
+          const last = i + INLINE_IO_CHUNK >= bytes.byteLength;
+          const res = await rpc<{ bytesWritten: number; size: string }>(
+            "fs.writeAt",
+            {
+              handleId,
+              offset: pos.toString(),
+              data: toBase64(slice),
+              sync: last && opts.sync === true,
+              ...(last && opts.truncate !== undefined
+                ? { truncate: BigInt(opts.truncate).toString() }
+                : {}),
+            },
+            { signal: opts.signal },
+          );
+          written += res.bytesWritten;
+          currentSize = res.size;
+          pos += BigInt(slice.byteLength);
+        }
+        return { bytesWritten: written, size: currentSize };
+      },
+      close: () => rpc("fs.close", { handleId }),
     };
   }
   return {
@@ -398,6 +548,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       try {
         await rpc("session.close");
       } finally {
+        mux.close();
         if (!closed) {
           closed = true;
           removeEventListener("message", stateListener);
@@ -407,27 +558,85 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     },
     network: {
       async fetch(url, options = {}) {
-        const { method = "GET", body = "", bearer = "", signal } = options;
+        const {
+          method = "GET",
+          headers,
+          body,
+          bearer = "",
+          redirect,
+          proxy,
+          signal,
+        } = options;
         if (
-          typeof body !== "string" ||
+          !["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method) ||
           typeof bearer !== "string" ||
-          (method === "GET" && body) ||
           /[^\x21-\x7e]/.test(bearer) ||
           bearer.length > 8192
         )
           throw new PositronError("INVALID_ARGUMENT");
-        const payload = new TextEncoder().encode(
-          JSON.stringify({ bearer, body }),
-        );
-        if (payload.byteLength > 1048576)
+        if (
+          (method === "GET" || method === "HEAD") &&
+          body !== undefined &&
+          body !== ""
+        )
+          throw new PositronError("INVALID_ARGUMENT");
+
+        let streamBody: Uint8Array | ReadableStream<Uint8Array> | undefined;
+        const meta: Record<string, unknown> = { bearer };
+        if (headers) meta.headers = headers;
+
+        if (body === undefined) {
+          meta.body = "";
+        } else if (typeof body === "string") {
+          const encoded = new TextEncoder().encode(body);
+          if (encoded.byteLength <= 524288) {
+            meta.body = body;
+          } else {
+            meta.body = "";
+            meta.hasBody = true;
+            streamBody = encoded;
+          }
+        } else if (
+          body instanceof Uint8Array ||
+          (typeof ReadableStream !== "undefined" &&
+            body instanceof ReadableStream)
+        ) {
+          meta.body = "";
+          meta.hasBody = true;
+          streamBody = body;
+        } else {
+          throw new PositronError("INVALID_ARGUMENT");
+        }
+
+        const metaPayload = new TextEncoder().encode(JSON.stringify(meta));
+        if (metaPayload.byteLength > 1048576)
           throw new PositronError("RESOURCE_EXHAUSTED");
-        const ticket = await rpc<Ticket>(
-          "network.open",
-          { url: new URL(url).href, method },
-          { signal },
+
+        const openParams: Record<string, unknown> = {
+          url: new URL(url).href,
+          method,
+        };
+        if (redirect !== undefined) openParams.redirect = redirect;
+        if (proxy !== undefined) openParams.proxy = proxy;
+
+        const ticket = await rpc<Ticket>("network.open", openParams, {
+          signal,
+        });
+        return networkResponse(
+          ticket,
+          metaPayload,
+          streamBody,
+          method,
+          signal,
+          activeMux(),
         );
-        return networkResponse(ticket, payload, signal);
       },
+    },
+    proc: {
+      start: async (p, o) => job((await rpc<JobInfo>("proc.start", p, o)).id),
+      list: (p) => rpc("job.list", p),
+      get: async (id) => job((await rpc<JobInfo>("job.get", { id })).id),
+      forget: (id) => rpc("job.forget", { id }),
     },
     process: {
       spawn: async (p, o) =>
@@ -452,6 +661,15 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     },
     fs: {
       select: (p) => rpc("fs.select", p),
+      child: childRef,
+      async open(ref, { mode = "read", signal } = {}) {
+        const opened = await rpc<{ handleId: string; size: string }>(
+          "fs.open",
+          { ref, mode },
+          { signal },
+        );
+        return fileHandle(opened.handleId, opened.size);
+      },
       stat: (ref) => rpc("fs.stat", { ref }),
       list: (ref, p) => rpc("fs.list", { ref, ...p }),
       mkdir: (ref, p) => rpc("fs.mkdir", { ref, ...p }),
@@ -461,12 +679,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         return readable(
           await rpc("fs.read.open", { ref, ...p }, { signal }),
           signal,
+          activeMux(),
         );
       },
       async write(ref, { signal, ...p }) {
         return writable(
           await rpc("fs.write.open", { ref, ...p }, { signal }),
           signal,
+          activeMux(),
         );
       },
       async *watch(ref, { recursive, signal } = {}) {

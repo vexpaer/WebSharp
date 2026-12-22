@@ -245,7 +245,9 @@ function PermissionRow({
                             ? selectionLabel(selection, t)
                             : method === "POST"
                               ? t("Send to ", "发送至 ") + destination
-                              : t("Read from ", "读取自 ") + destination}
+                              : method === "GET" || !method
+                                ? t("Read from ", "读取自 ") + destination
+                                : `${method} ${destination}`}
                         </span>
                         <b>
                           {decision === "always"
