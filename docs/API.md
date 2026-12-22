@@ -6,19 +6,23 @@
 
 需要持续传输原生进程标准输入时，使用 `const writer = (await job.openStdin(signal)).getWriter()`。依次等待 `writer.write(bytes)`、`writer.close()` 和 `job.closeStdin()`。前者关闭当前数据通道，最后一步才向子进程发送 EOF。该通道应由一个写入者独占。
 
-发现运行时推荐先调用无副作用的 `await probe()`：不弹窗、默认 800ms 快速返回 `{ available, extensionInstalled, hostConnected, protocolVersion, runtimeVersion, platform, mode, identity, capabilities, reason }`。自动连接可调用 `autoConnect((session, mode) => { /* 更新页面 */ })`。会话支持同步能力探测 `session.has(capability)` 与官方生命周期订阅 `session.on("state" | "close" | "revoked", fn)`。请求 ID 用于关联响应，跨连接重复启动只按显式 `operationKey` 去重。
+发现运行时推荐先调用无副作用的 `await probe()`：不弹窗、默认 800ms 快速返回 `{ available, extensionInstalled, hostConnected, protocolVersion, runtimeVersion, platform, mode, sandboxMode, identity, capabilities, reason }`。自动连接可调用 `autoConnect((session, mode) => { /* 更新页面 */ })`。会话支持同步能力探测 `session.has(capability)` 与官方生命周期订阅 `session.on("state" | "close" | "revoked", fn)`。请求 ID 用于关联响应，跨连接重复启动只按显式 `operationKey` 去重。
 
 完整类型见 [types.ts](../packages/web-sdk/types.ts)。以下为当前实现边界。
 
 - `connect` / `probe` 支持顶层 HTTPS 以及 Windows / POSIX 本地 `file:///` HTML 文档。本地文件采用双模式身份（全部在 Rust Supervisor 直接读取磁盘字节校验，不信任页面输入）：
-  - **无签名模式（默认）**：按磁盘文件 SHA-256 哈希绑定授权。同路径同哈希静默复用；移动文件但哈希不变时自动迁移复用已有授权；同路径文件内容变化时阻止静默继承（`full` 降级为 `basic`、暂停旧 `always` 规则，并在 `identity.contentChanged` 与授权面板提示重新确认）。
+  - **无签名模式（默认）**：按磁盘文件 SHA-256 哈希绑定授权。同路径同哈希静默复用；移动文件但哈希不变时自动迁移复用已有授权；同路径文件内容变化时阻止静默继承（`full` 降级为 `basic`、`sandboxMode` 自动回退为 `sandbox`、暂停旧 `always` 规则，并在 `identity.contentChanged` 与授权面板提示重新确认）。
   - **签名模式（开发者可选）**：开发者可用 `positron keygen` / `positron sign <file.html> --key <key.json> --app <appId>` / `positron verify <file.html>` 在 HTML 末尾追加单行 Ed25519 注释签名。校验通过后授权键与路径和版本解耦（`signed:<fingerprint>:<appId>`），移动文件或升级新版无需重复授权；文件被篡改时直接拒绝（`SIGNATURE_INVALID`）。
-- 统一 `PathRef`：`{ root?: "app" | "cache" | "host" | "selection:<id>" | "artifact:<sha256>", path: string }`。省略 `root` 时兼容旧版宿主路径。`app`（本应用隔离数据目录）与 `cache`（LRU 512 MiB 配额可回收缓存）在未禁用文件权限时自动授权且严防路径穿越与符号链接逃逸；`fs.select()` 返回 `{ path, selectionId }`，可通过 `fs.child(picked, "sub/a.txt")` 构造跨平台 `selection:<id>` 相对引用。
+- **默认 OS 内核沙箱与手动无沙箱模式（`sandboxMode: "sandbox" | "unsandboxed"`）**：
+  - 所有网站和本地应用默认运行于 `"sandbox"` 模式（Windows 上使用 OS 内核 **AppContainer** 隔离令牌 + 最小权限 NTFS DACL + Job Object，非 Windows 平台由 `mod platform` 边界统一承接）。
+  - 沙箱模式下，子进程与文件系统仅能触达本应用的 `app` / `cache` 目录、用户通过选择器授权的 `selection:<id>` 目录以及只读 `artifact:<sha256>` 目录；显式请求 `root: "host"` 会被硬拦截并返回 `SANDBOX_RESTRICTED`（即使应用处于 `mode: "full"`）。
+  - 网页与 SDK **绝不暴露**任何切换或退出沙箱的接口；仅用户在扩展管理页（Dashboard）通过管理员专用 `grant.sandbox` 动作完成二次确认后，才可将完全信任的自制软件手动切换为 `"unsandboxed"`。
+- 统一 `PathRef`：`{ root?: "app" | "cache" | "host" | "selection:<id>" | "artifact:<sha256>", path: string }`。省略 `root` 时兼容旧版宿主路径。`app`（本应用隔离数据目录）与 `cache`（LRU 512 MiB 配额可回收缓存）在未禁用文件权限时自动授权且严防路径穿越与符号链接逃逸；`artifact:<sha256>` 为全局内容寻址只读目录，禁止任何写入/修改；`fs.select()` 返回 `{ path, selectionId }`，可通过 `fs.child(picked, "sub/a.txt")` 构造跨平台 `selection:<id>` 相对引用。
 - 4 步随机访问文件句柄：`fs.open(ref, { mode: "read" | "readwrite" | "create" | "truncate" })` → `handle.readAt(offset, length)` / `handle.writeAt(offset, data, { sync, truncate })` → `handle.close()`。句柄级独立加锁、脱离全局控制锁执行，撤销文件权限或关闭会话时立即返回 `REVOKED`。
-- 统一进程原语 `session.proc`：`proc.start({ executable | shell, io?: "pipes" | "pty" | "framed", cwd?: string | PathRef, lifetime?, singletonKey? })` 统一进程、终端与 framed 服务生命周期，支持 `singletonKey` 跨标签自动复用同一运行中实例；原有 `process` / `terminal` / `jobs` / `services` 接口作为向后兼容别名保留。
-- `session.info()` 返回 `origin`、`mode`、`capabilities` 以及 `protocolVersion`、`runtimeVersion`、`platform`、`identity`。`mode` 为 `basic` 或 `full`。`capabilities` 列出运行时实现的公开操作，列入清单不代表已获许可。没有现有许可时自动建立 `basic` 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、proc.start、fs.remove 和 fs.move 等不接受始终允许。
-- 扩展管理页可通过 grant.policy 设置单个来源和类别的权限。普通网页和 SDK 不暴露此接口。deny 阻止访问，ask 恢复按需询问，设置会清除该类别已记住的决定。files 另有 selected，仅允许选择器及已选项目内的受限操作。system 的 metrics 仅自动放行 system.snapshot，tasks 的 list 仅自动放行本站的任务与服务清单。terminal 和 programs 不支持整类自动放行。完全访问或已阻止的网站要先切回 basic。
-- 管理页使用 grant.release 移除一个选择。移除会使该页正在传输的文件流、目录游标和监视失效，其他选中项可重新发起访问。关闭文件类会移除本站所有页面的选择。修改权限会作废该来源未决的授权提示，扩展重试时回传运行时签发的 revision，旧决定得到 REVOKED。关闭程序或终端访问会中断其数据通道，需在「进程」里单独停止已运行的任务。
+- 统一进程原语 `session.proc`：`proc.start({ executable?: string | PathRef, shell?, io?: "pipes" | "pty" | "framed", cwd?: string | PathRef, lifetime?, singletonKey? })` 统一进程、终端与 framed 服务生命周期，支持 `executable` 直接指向 `artifact:<sha256>` 中的已校验可执行文件，并支持 `singletonKey` 跨标签自动复用同一运行中实例；原有 `process` / `terminal` / `jobs` / `services` 接口作为向后兼容别名保留。
+- `session.info()` 返回 `origin`、`mode`、`sandboxMode`、`capabilities` 以及 `protocolVersion`、`runtimeVersion`、`platform`、`identity`。`mode` 为 `basic` 或 `full`，`sandboxMode` 为 `sandbox` 或 `unsandboxed`。`capabilities` 列出运行时实现的公开操作，列入清单不代表已获许可。没有现有许可时自动建立 `basic` 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、proc.start、fs.remove 和 fs.move 等不接受始终允许。
+- 扩展管理页可通过 grant.policy 设置单个来源和类别的权限，通过 `grant.sandbox` 切换单来源的 `sandbox` / `unsandboxed` 隔离级别。普通网页和 SDK 不暴露这些管理接口。deny 阻止访问，ask 恢复按需询问，设置会清除该类别已记住的决定。files 另有 selected，仅允许选择器及已选项目内的受限操作。system 的 metrics 仅自动放行 system.snapshot，tasks 的 list 仅自动放行本站的任务与服务清单。terminal 和 programs 不支持整类自动放行。完全访问或已阻止的网站要先切回 basic。
+- 管理页使用 grant.release 移除一个选择。移除会使该页正在传输的文件流、目录游标和监视失效，其他选中项可重新发起访问。关闭文件类会移除本站所有页面的选择。修改权限或隔离级别会作废该来源未决的授权提示，扩展重试时回传运行时签发的 revision，旧决定得到 REVOKED。关闭程序或终端访问会中断其数据通道，需在「进程」里单独停止已运行的任务。
 - fs.select 和 terminal.open 要求前台顶层页面近期的用户操作。请在按钮事件中直接调用，避免先等待其他授权。USER_GESTURE_REQUIRED 或 INACTIVE_TAB 表示需要用户重新发起。basic 下每个会话最多保留 64 个选中项，刷新、断开或在管理中心结束此页访问时释放，同源的其他标签页不继承。
 - basic 下，fs.select 只接受 FileSelection 的 kind 和 access。首次请求先通过浏览器工具栏申请权限，获准后调用本机选择器。拒绝返回 DENIED，关闭面板或取消选择返回 CANCELLED。即使网站处于 selected 策略下，首次也需确认。
 - 始终允许在选取成功后保存访问方式，不持久化所选路径。相同或更窄的请求仍会打开选择器。directory 覆盖 file，readwrite 覆盖 read 和 create。read 与 create 互不覆盖。拒绝阻止相同及包含该能力的更大请求。直接路径的独立规则不继承选择器许可。重置或更改文件策略会清除本站所有文件决定和当前选择。
@@ -38,13 +42,16 @@
 
 ```ts
 const rt = await Positron.connect();
-const response = await rt.network.fetch("https://api.example.com/v1/items?limit=10", {
-  method: "POST",
-  headers: { "Content-Type": "application/json", "X-Client": "studio" },
-  body: JSON.stringify({ ok: true }),
-  redirect: "same-origin",
-  proxy: "system",
-});
+const response = await rt.network.fetch(
+  "https://api.example.com/v1/items?limit=10",
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Client": "studio" },
+    body: JSON.stringify({ ok: true }),
+    redirect: "same-origin",
+    proxy: "system",
+  },
+);
 if (response.ok) console.log(await response.json());
 ```
 
@@ -53,3 +60,25 @@ if (response.ok) console.log(await response.json());
 目标支持 HTTPS 和回环 HTTP（`127.0.0.1`、`localhost`、`[::1]`）。`localhost` 固定到 IPv4 回环。地址最多 2048 字节，不接受账号信息或片段。请勿将凭据放进 URL。`network.open` 控制消息只含规范化 URL、方法与策略选项，安全头、Bearer 令牌与请求体全部经由一次性票据的数据通道传输，永不落盘至权限数据库。
 
 该权限约束 Positron 网络接口。浏览器直连、扩展与运行时之间的内部通信、已经允许的进程自行发出的请求各自独立。
+
+## 去中心化内容寻址制品存储（Artifact Store）
+
+```ts
+const rt = await Positron.connect();
+const engine = await rt.artifact.ensure({
+  url: "https://cdn.example.com/releases/ffmpeg-7.1-win64.zip",
+  sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  format: "zip",
+});
+// 在默认 OS 沙箱中直接执行已校验的只读制品二进制
+const proc = await rt.proc.start({
+  executable: rt.fs.child(engine.ref, "bin/ffmpeg.exe"),
+  args: ["-version"],
+});
+```
+
+Positron 不维护中心化包注册表或依赖树，仅提供内容寻址只读制品原语：
+
+- `rt.artifact.ensure({ url, sha256, format?: "raw" | "zip", filename?, proxy? })`：先检查全局共享缓存，命中同 SHA-256 时直接登记当前应用引用并返回 `{ ref: { root: "artifact:<sha256>", path }, sha256, format, bytes, cached: true }`（零网络请求、无需重复触发网络确认）。未命中时在全局锁之外执行 HTTPS/回环下载，支持 HTTP `Range` 断点续传（`206 Partial Content`），落盘后强制校验完整文件 SHA-256（不匹配立即丢弃并返回 `HASH_MISMATCH`）。`format: "zip"` 解压时防御 Zip-Slip 路径穿越、符号链接与 Zip Bomb（文件数与解压体积上限）。
+- 制品目录默认只读、按 SHA-256 全局跨应用去重共享，并在全局 4 GiB 容量阈值上对无活跃引用的制品执行 LRU 回收。
+- `rt.artifact.list()` 返回当前应用引用的所有制品；`rt.artifact.remove(sha256)` 解除当前应用引用，仅当所有应用均不再引用时才物理清理底层只读目录。

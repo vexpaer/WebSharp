@@ -546,7 +546,7 @@ async function ui(m: any) {
     for (const peer of peers.values()) peer.reset(false);
     return;
   }
-  if (["revoke", "mode", "policy", "release"].includes(m.op)) {
+  if (["revoke", "mode", "sandbox", "policy", "release"].includes(m.op)) {
     if (!m.origin || grantKey(m.origin) !== m.origin) throw Error("DENIED");
     const frame = { origin: m.origin };
     if (m.op === "policy" || m.op === "release") {
@@ -569,6 +569,15 @@ async function ui(m: any) {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
       const saved = await admin("grant.approve", { mode: m.mode }, frame);
       if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
+    } else if (m.op === "sandbox") {
+      if (!["sandbox", "unsandboxed"].includes(m.sandboxMode))
+        throw Error("DENIED");
+      const saved = await admin(
+        "grant.sandbox",
+        { sandboxMode: m.sandboxMode },
+        frame,
+      );
+      if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
     } else await admin("grant.revoke", { stop: !!m.stop }, frame);
     for (const peer of peers.values())
       if (
@@ -576,7 +585,9 @@ async function ui(m: any) {
         peer.grantOrigin === m.origin ||
         peer.grantOrigin === resolvedGrantOrigin
       )
-        peer.reset(m.op === "mode" && m.mode !== "blocked");
+        peer.reset(
+          (m.op === "mode" && m.mode !== "blocked") || m.op === "sandbox",
+        );
     return;
   }
   if (["admin.status", "admin.logs", "admin.stop"].includes(m.op))

@@ -118,9 +118,20 @@ test("contract v2 remains frozen and additive-only", () => {
   assert.equal(ops.get("fs.writeAt")?.["x-permission"], "files");
   assert.equal(ops.get("fs.close")?.["x-permission"], "files");
   assert.equal(ops.get("proc.start")?.["x-permission"], "programs");
+  assert.equal(ops.get("artifact.ensure")?.["x-permission"], "network");
+  assert.equal(ops.get("artifact.ensure")?.["x-remember"], true);
+  assert.equal(ops.get("artifact.remove")?.["x-permission"], "files");
+  assert.equal(ops.get("artifact.remove")?.["x-remember"], true);
+  assert.equal(ops.get("artifact.list")?.["x-permission"], "files");
+  assert.equal(ops.get("artifact.list")?.["x-remember"], true);
+  assert.equal(
+    ops.has("grant.sandbox"),
+    false,
+    "Admin-only grant.sandbox must never be exposed in public contract schema",
+  );
 });
 
-test("frozen v2.0 SDK stays compatible with enriched Phase 1 runtime responses", async () => {
+test("frozen v2.0 SDK stays compatible with enriched Phase 1-3 runtime responses", async () => {
   assert.equal(typeof frozenSdk.connect, "function");
   assert.equal(typeof frozenSdk.autoConnect, "function");
   await assert.rejects(frozenSdk.connect(), (e) => e.code === "NOT_CONNECTED");
@@ -147,10 +158,11 @@ test("frozen v2.0 SDK stays compatible with enriched Phase 1 runtime responses",
             origin: "https://legacy-app.example",
             mode: "basic",
             capabilities: [...BASELINE_V2_OPS, "session.probe"],
-            // Additive Phase 1 fields must not break frozen v2.0 SDK
+            // Additive Phase 1-3 fields must not break frozen v2.0 SDK
             protocolVersion: 2,
             runtimeVersion: "0.2.0",
             platform: "linux",
+            sandboxMode: "sandbox",
             identity: { mode: "https" },
           },
         };
@@ -761,4 +773,157 @@ test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & stream
     if (prevWS === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prevWS;
   }
+});
+
+test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRef executable", async () => {
+  const digest = "a".repeat(64);
+  const store = new Map();
+  let seenExecutable = null;
+
+  await withMockWindow(
+    "https://phase3-app.example/",
+    (msg) => {
+      if (msg.bridge !== "positron.request") return;
+      const ok = (result) => ({
+        bridge: "positron.response",
+        id: msg.id,
+        ok: true,
+        result,
+      });
+      const caps = [
+        ...BASELINE_V2_OPS,
+        "session.probe",
+        "session.mux.open",
+        "proc.start",
+        "artifact.ensure",
+        "artifact.remove",
+        "artifact.list",
+      ];
+      if (msg.op === "session.probe") {
+        return ok({
+          available: true,
+          extensionInstalled: true,
+          hostConnected: true,
+          protocolVersion: 2,
+          runtimeVersion: "0.2.0",
+          platform: "windows",
+          mode: "basic",
+          sandboxMode: "sandbox",
+          identity: { mode: "https" },
+          capabilities: caps,
+        });
+      }
+      if (msg.op === "session.open") return ok("sid-p3");
+      if (msg.op === "session.info") {
+        return ok({
+          origin: "https://phase3-app.example",
+          mode: "basic",
+          sandboxMode: "sandbox",
+          protocolVersion: 2,
+          runtimeVersion: "0.2.0",
+          platform: "windows",
+          identity: { mode: "https" },
+          capabilities: caps,
+        });
+      }
+      if (msg.op === "artifact.ensure") {
+        assert.equal(msg.params.url, "https://cdn.example/tool.zip");
+        assert.equal(msg.params.sha256, digest);
+        assert.equal(msg.params.format, "zip");
+        const cached = store.has(digest);
+        const info = {
+          ref: { root: `artifact:${digest}`, path: "" },
+          sha256: digest,
+          format: "zip",
+          bytes: "2048",
+          cached,
+        };
+        store.set(digest, { ...info, cached: true });
+        return ok(info);
+      }
+      if (msg.op === "artifact.list") {
+        return ok(Array.from(store.values()));
+      }
+      if (msg.op === "artifact.remove") {
+        assert.equal(msg.params.sha256, digest);
+        store.delete(digest);
+        return ok(null);
+      }
+      if (msg.op === "proc.start") {
+        seenExecutable = msg.params.executable;
+        return ok({
+          id: "proc-sandbox-1",
+          state: "running",
+          lifetime: "session",
+          io: "pipes",
+          sandboxMode: "sandbox",
+          outputTruncated: false,
+        });
+      }
+      if (msg.op === "job.get") {
+        return ok({
+          id: msg.params.id,
+          state: "running",
+          lifetime: "session",
+          io: "pipes",
+          sandboxMode: "sandbox",
+          outputTruncated: false,
+        });
+      }
+      if (msg.op === "session.close") return ok(null);
+    },
+    async () => {
+      const probed = await currentSdk.probe();
+      assert.equal(probed.available, true);
+      assert.equal(probed.sandboxMode, "sandbox");
+
+      const rt = await currentSdk.connect();
+      const info = await rt.info();
+      assert.equal(info.sandboxMode, "sandbox");
+      assert.equal(rt.has("artifact.ensure"), true);
+      assert.equal(rt.has("artifact.remove"), true);
+      assert.equal(rt.has("artifact.list"), true);
+      assert.equal(rt.has("grant.sandbox"), false);
+
+      const first = await rt.artifact.ensure({
+        url: new URL("https://cdn.example/tool.zip"),
+        sha256: digest,
+        format: "zip",
+      });
+      assert.equal(first.cached, false);
+      assert.deepEqual(first.ref, {
+        root: `artifact:${digest}`,
+        path: "",
+      });
+
+      const second = await rt.artifact.ensure({
+        url: "https://cdn.example/tool.zip",
+        sha256: digest,
+        format: "zip",
+      });
+      assert.equal(second.cached, true);
+
+      const binRef = rt.fs.child(first.ref, "bin/tool.exe");
+      assert.deepEqual(binRef, {
+        root: `artifact:${digest}`,
+        path: "bin/tool.exe",
+      });
+
+      const proc = await rt.proc.start({
+        executable: binRef,
+        args: ["--version"],
+      });
+      assert.deepEqual(seenExecutable, binRef);
+      assert.equal((await proc.info()).sandboxMode, "sandbox");
+
+      const listed = await rt.artifact.list();
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0].sha256, digest);
+
+      await rt.artifact.remove(digest);
+      assert.deepEqual(await rt.artifact.list(), []);
+
+      await rt.disconnect();
+    },
+  );
 });

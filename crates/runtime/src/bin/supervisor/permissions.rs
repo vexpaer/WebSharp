@@ -356,6 +356,30 @@ impl State {
             self.revoke(&app, flag(p, "stop"))?;
             return Ok(V::Null);
         }
+        if op == "grant.sandbox" {
+            ensure!(!site.invalid_signature, "SIGNATURE_INVALID");
+            ensure!(
+                p.as_object().is_some_and(|fields| fields.len() == 1),
+                "INVALID_ARGUMENT"
+            );
+            let sandbox_mode = positron::platform::SandboxMode::parse(s(p, "sandboxMode")?)?;
+            let mut grant = self
+                .grants
+                .get(&app)
+                .cloned()
+                .unwrap_or_else(|| new_grant(&site.grant_origin, "basic"));
+            ensure!(grant["mode"] != "blocked", "DENIED");
+            grant["sandboxMode"] = sandbox_mode.as_str().into();
+            if grant["identity"].is_null() {
+                grant["identity"] = clean_identity(&site.identity);
+            }
+            if site.identity["mode"] == "signed" && origin.starts_with("file:") {
+                grant["lastOrigin"] = origin.into();
+            }
+            self.save_grant(&app, grant.clone())?;
+            self.disconnect_app(&app);
+            return Ok(grant);
+        }
         if op == "grant.approve" {
             ensure!(!site.invalid_signature, "SIGNATURE_INVALID");
             let mode = s(p, "mode")?;
@@ -376,6 +400,9 @@ impl State {
                         && saved["identity"]["sha256"].is_string()
                         && saved["identity"]["sha256"] != site.identity["sha256"];
                     grant["policies"] = saved["policies"].clone();
+                    if !unsigned_changed && saved["sandboxMode"].is_string() {
+                        grant["sandboxMode"] = saved["sandboxMode"].clone();
+                    }
                     if unsigned_changed {
                         if let Some(rules) = saved["rules"].as_object() {
                             let kept: serde_json::Map<String, V> = rules
@@ -404,6 +431,15 @@ impl State {
             self.disconnect_app(&app);
             return Ok(grant);
         }
+        let effective_sandbox = |grant: Option<&V>, changed: bool| -> &'static str {
+            if changed {
+                return "sandbox";
+            }
+            match grant.and_then(|g| g["sandboxMode"].as_str()) {
+                Some("unsandboxed") => "unsandboxed",
+                _ => "sandbox",
+            }
+        };
         if op == "session.probe" {
             if site.invalid_signature {
                 return Ok(json!({
@@ -412,6 +448,7 @@ impl State {
                     "protocolVersion": protocol_version(),
                     "runtimeVersion": env!("CARGO_PKG_VERSION"),
                     "platform": std::env::consts::OS,
+                    "sandboxMode": "sandbox",
                     "identity": site.identity,
                 }));
             }
@@ -426,12 +463,14 @@ impl State {
             } else {
                 raw_mode
             };
+            let sandbox_mode = effective_sandbox(grant.as_ref(), changed);
             let caps: Vec<_> = capabilities().collect();
             if effective_mode == "blocked" {
                 return Ok(json!({
                     "available": false,
                     "reason": "DENIED",
                     "mode": "blocked",
+                    "sandboxMode": "sandbox",
                     "protocolVersion": protocol_version(),
                     "runtimeVersion": env!("CARGO_PKG_VERSION"),
                     "platform": std::env::consts::OS,
@@ -442,6 +481,7 @@ impl State {
             return Ok(json!({
                 "available": true,
                 "mode": effective_mode,
+                "sandboxMode": sandbox_mode,
                 "protocolVersion": protocol_version(),
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
                 "platform": std::env::consts::OS,
@@ -460,16 +500,19 @@ impl State {
             None => "basic",
         };
         ensure!(matches!(raw_mode, "basic" | "full"), "DENIED");
-        let mode = if raw_mode == "full" && flag(&site.identity, "contentChanged") {
+        let changed = flag(&site.identity, "contentChanged");
+        let mode = if raw_mode == "full" && changed {
             "basic"
         } else {
             raw_mode
         };
+        let sandbox_mode = effective_sandbox(grant.as_ref(), changed);
         let session = json!({
             "app": app,
             "origin": origin,
             "grantOrigin": site.grant_origin,
             "mode": mode,
+            "sandboxMode": sandbox_mode,
             "doc": doc,
             "identity": site.identity,
             "sessionId": id(),
@@ -622,6 +665,18 @@ impl State {
         ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
         let op = s(q, "op")?;
         let group = category(op)?;
+        let p = &q["params"];
+        let sandboxed = session["sandboxMode"].as_str() != Some("unsandboxed");
+        // Explicit `root: "host"` is strictly forbidden in Sandbox Mode (even under full access).
+        if sandboxed && (group == "files" || group == "monitor") {
+            let explicit_host = |v: &V| {
+                positron::pathref::PathRef::parse(v)
+                    .is_ok_and(|r| r.root == positron::pathref::PathRoot::Host && !r.legacy_host)
+            };
+            if explicit_host(&p["ref"]) || explicit_host(&p["from"]) || explicit_host(&p["to"]) {
+                bail!("SANDBOX_RESTRICTED");
+            }
+        }
         if session["mode"] == "full" || group == "session" {
             return Ok(Vec::new());
         }
@@ -631,7 +686,6 @@ impl State {
         if !q["decision"].is_null() {
             ensure!(q["revision"] == session["revision"], "REVOKED");
         }
-        let p = &q["params"];
         let policies = &grant["policies"];
         if group == "tasks" && !matches!(op, "job.list" | "service.list" | "job.forget") {
             if let Some(j) = p["id"]
@@ -659,6 +713,15 @@ impl State {
         }
         if background(op, p) {
             ensure!(policies["background"] != "deny", "DENIED");
+        }
+        // Global content-addressed artifact already verified on disk needs zero network I/O.
+        if op == "artifact.ensure" && !content_changed {
+            if let Some(sha) = p["sha256"].as_str() {
+                let lower = sha.to_ascii_lowercase();
+                if positron::artifact::is_cached(&home(), &lower) {
+                    return Ok(Vec::new());
+                }
+            }
         }
         if matches!(op, "fs.readAt" | "fs.writeAt" | "fs.close") {
             if let Some(hid) = p["handleId"].as_str() {
@@ -743,6 +806,7 @@ impl State {
                 .unwrap_or_else(|| new_grant(&grant_origin, "basic"));
             ensure!(g["mode"] != "blocked", "DENIED");
             g["mode"] = "basic".into();
+            g["sandboxMode"] = "sandbox".into();
             g
         } else {
             self.basic_grant(&app, &grant_origin)?
@@ -769,12 +833,16 @@ impl State {
         if background(op, p) {
             rule["background"] = true.into();
         }
-        if op == "network.open" {
+        if op == "network.open" || op == "artifact.ensure" {
             rule["destination"] = url::Url::parse(s(p, "url")?)?
                 .origin()
                 .ascii_serialization()
                 .into();
-            rule["method"] = p["method"].clone();
+            rule["method"] = if op == "artifact.ensure" {
+                "GET".into()
+            } else {
+                p["method"].clone()
+            };
         }
         if op == "fs.select" {
             rule["selection"] = p.clone();
@@ -1103,6 +1171,96 @@ mod tests {
             .to_string(),
             "SIGNATURE_INVALID"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn sandbox_mode_defaults_blocks_explicit_host_and_downgrades_on_change() -> Result<()> {
+        let (mut st, _) = initialize(Connection::open_in_memory()?)?;
+        let dir = std::env::temp_dir().join(format!("positron-sandbox-{}", id()));
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("app.html");
+        fs::write(&file, b"<!doctype html><html><body>v1</body></html>")?;
+        let origin = url::Url::from_file_path(&file).unwrap().to_string();
+
+        // Default sandboxMode is always "sandbox"
+        let probe = st.request(
+            "p1",
+            "test",
+            &json!({"op":"session.probe","origin":origin,"params":{}}),
+        )?;
+        assert_eq!(probe["sandboxMode"], "sandbox");
+
+        let sid = st.request(
+            "s1",
+            "test",
+            &json!({"op":"session.open","origin":origin,"doc":"d1"}),
+        )?;
+        let info = st.request(
+            "s1",
+            "test",
+            &json!({"op":"session.info","sessionId":sid,"params":{}}),
+        )?;
+        assert_eq!(info["sandboxMode"], "sandbox");
+
+        // Explicit root: "host" is strictly blocked in sandbox mode
+        assert_eq!(
+            st.request(
+                "s1",
+                "test",
+                &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"host","path":"C:\\Windows"}}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "SANDBOX_RESTRICTED"
+        );
+
+        // Admin-only grant.sandbox toggles to unsandboxed and disconnects old session
+        st.request(
+            "ui",
+            "test",
+            &json!({"op":"grant.sandbox","origin":origin,"params":{"sandboxMode":"unsandboxed"}}),
+        )?;
+        assert!(!st.sessions.contains_key("s1"));
+
+        let sid2 = st.request(
+            "s2",
+            "test",
+            &json!({"op":"session.open","origin":origin,"doc":"d2"}),
+        )?;
+        let info2 = st.request(
+            "s2",
+            "test",
+            &json!({"op":"session.info","sessionId":sid2,"params":{}}),
+        )?;
+        assert_eq!(info2["sandboxMode"], "unsandboxed");
+
+        // Explicit root: "host" now reaches normal permission prompt instead of SANDBOX_RESTRICTED
+        assert_eq!(
+            st.request(
+                "s2",
+                "test",
+                &json!({"op":"fs.stat","sessionId":sid2,"params":{"ref":{"root":"host","path":"C:\\Windows"}}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+
+        // Modifying unsigned local file automatically forces sandboxMode back to "sandbox"
+        fs::write(
+            &file,
+            b"<!doctype html><html><body>v2-tampered</body></html>",
+        )?;
+        let probe_changed = st.request(
+            "p2",
+            "test",
+            &json!({"op":"session.probe","origin":origin,"params":{}}),
+        )?;
+        assert_eq!(probe_changed["sandboxMode"], "sandbox");
+        assert_eq!(probe_changed["identity"]["contentChanged"], true);
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

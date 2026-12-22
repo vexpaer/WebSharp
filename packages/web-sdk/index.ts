@@ -259,7 +259,13 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       let timer = setTimeout(
         timeout,
         call.timeoutMs ??
-          (op === "session.open" ? 5000 : op === "fs.select" ? 120000 : 10000),
+          (op === "session.open"
+            ? 5000
+            : op === "fs.select"
+              ? 120000
+              : op === "artifact.ensure"
+                ? 300000
+                : 10000),
       );
       function listener(e: MessageEvent) {
         const m = e.data;
@@ -272,7 +278,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         ) {
           if (m.bridge === "positron.pending" && call.timeoutMs === undefined) {
             clearTimeout(timer);
-            timer = setTimeout(timeout, op === "fs.select" ? 240000 : 125000);
+            timer = setTimeout(
+              timeout,
+              op === "artifact.ensure"
+                ? 420000
+                : op === "fs.select"
+                  ? 240000
+                  : 125000,
+            );
           }
           if (m.bridge === "positron.response")
             done(m.ok ? undefined : (m.error?.code ?? "INTERNAL"), m.result);
@@ -631,6 +644,20 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           activeMux(),
         );
       },
+    },
+    artifact: {
+      ensure(opts, call) {
+        const params: Record<string, unknown> = {
+          url: new URL(opts.url).href,
+          sha256: opts.sha256,
+        };
+        if (opts.format !== undefined) params.format = opts.format;
+        if (opts.filename !== undefined) params.filename = opts.filename;
+        if (opts.proxy !== undefined) params.proxy = opts.proxy;
+        return rpc("artifact.ensure", params, call);
+      },
+      remove: (sha256) => rpc("artifact.remove", { sha256 }),
+      list: () => rpc("artifact.list"),
     },
     proc: {
       start: async (p, o) => job((await rpc<JobInfo>("proc.start", p, o)).id),

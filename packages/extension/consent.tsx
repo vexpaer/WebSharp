@@ -29,21 +29,54 @@ type Intent = {
     from?: { path?: string };
     to?: { path?: string };
     command?: string;
-    executable?: string;
+    executable?: string | { root?: string; path?: string };
     shell?: string;
     io?: string;
     lifetime?: string;
-    cwd?: string | { path?: string };
+    cwd?: string | { root?: string; path?: string };
     args?: string[];
     process?: Intent["params"];
     mode?: string;
     method?: string;
     url?: string;
+    sha256?: string;
     recursive?: boolean;
     tool?: string;
   };
 };
+function formatExecutable(
+  exe: string | { root?: string; path?: string } | undefined,
+) {
+  if (!exe) return undefined;
+  if (typeof exe === "string") return exe;
+  return exe.root ? `${exe.root}/${exe.path ?? ""}` : exe.path;
+}
 function description({ op, params, background }: Intent, t: Translate) {
+  if (op === "artifact.ensure") {
+    const hash = params.sha256
+      ? ` · SHA-256 ${params.sha256.slice(0, 12)}`
+      : "";
+    return {
+      Icon: Globe,
+      title: t(
+        "Download and verify a local package?",
+        "允许下载并校验此本地资源包吗？",
+      ),
+      target: (params.url ?? "") + hash,
+    };
+  }
+  if (op === "artifact.remove" || op === "artifact.list") {
+    return {
+      Icon: FolderOpen,
+      title:
+        op === "artifact.remove"
+          ? t("Remove a cached package?", "允许移除已缓存的本地资源包吗？")
+          : t("View cached packages?", "允许查看已缓存的本地资源包吗？"),
+      target: params.sha256
+        ? `artifact:${params.sha256.slice(0, 12)}`
+        : undefined,
+    };
+  }
   if (op === "network.open") {
     const method = params.method ?? "GET";
     return {
@@ -232,7 +265,7 @@ function description({ op, params, background }: Intent, t: Translate) {
         ? typeof p.cwd === "string"
           ? p.cwd
           : undefined
-        : p.executable,
+        : formatExecutable(p.executable),
     };
   }
   const task: Record<string, string> = {
@@ -310,11 +343,17 @@ export function Consent() {
   const { title, warning, target, Icon } = description(intent, t);
   const p = op === "service.launch" ? (params.process ?? {}) : params;
   const shell =
-    op === "process.shell" || op === "process.spawn" || op === "service.launch";
+    op === "process.shell" ||
+    op === "process.spawn" ||
+    op === "service.launch" ||
+    op === "proc.start";
   const detail = shell
-    ? (op === "process.shell"
+    ? (op === "process.shell" || (op === "proc.start" && p.command)
         ? [p.command]
-        : [p.executable, ...(Array.isArray(p.args) ? p.args : [])]
+        : [
+            formatExecutable(p.executable),
+            ...(Array.isArray(p.args) ? p.args : []),
+          ]
       )
         .filter((v): v is string => typeof v === "string" && v.length > 0)
         .map(clean)

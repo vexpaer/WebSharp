@@ -20,8 +20,15 @@ pub type Input = Arc<Mutex<Box<dyn Write + Send>>>;
 pub type Frames = Arc<Mutex<mpsc::Receiver<Vec<u8>>>>;
 enum Child {
     Process(std::process::Child),
+    Sandboxed(positron::platform::windows::SandboxedProcess),
     Terminal(Box<dyn portable_pty::Child + Send + Sync>),
 }
+pub struct LaunchContext<'a> {
+    pub resolved_cwd: Option<&'a std::path::Path>,
+    pub resolved_exe: Option<&'a std::path::Path>,
+    pub sandbox_spec: Option<&'a positron::platform::SandboxSpec>,
+}
+
 pub struct Job {
     pub info: V,
     pub app: String,
@@ -139,6 +146,9 @@ impl Job {
         }
         let result = match self.child.as_mut().unwrap() {
             Child::Process(c) => c.try_wait().map(|s| s.map(|e| e.code().unwrap_or(-1))),
+            Child::Sandboxed(c) => c
+                .try_wait()
+                .map_err(|e| std::io::Error::other(e.to_string())),
             Child::Terminal(c) => c.try_wait().map(|s| s.map(|e| e.exit_code() as i32)),
         };
         match result {
@@ -231,8 +241,13 @@ impl Job {
         owner: &str,
         op: &str,
         p: &V,
-        resolved_cwd: Option<&std::path::Path>,
+        ctx: LaunchContext<'_>,
     ) -> Result<V> {
+        let LaunchContext {
+            resolved_cwd,
+            resolved_exe,
+            sandbox_spec,
+        } = ctx;
         let unified = op == "proc.start";
         let (io_mode, p) = if op == "service.launch" {
             ensure!(p["protocol"] == "stdio-framed-v1", "NOT_SUPPORTED");
@@ -276,7 +291,22 @@ impl Job {
 
         let use_shell = terminal || op == "process.shell" || (unified && p["shell"].is_string());
         let mut args = Vec::<String>::new();
-        let exe = if use_shell {
+        let exe = if let Some(path) = resolved_exe {
+            if !p["args"].is_null() {
+                for a in p["args"]
+                    .as_array()
+                    .ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))?
+                {
+                    args.push(
+                        a.as_str()
+                            .ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))?
+                            .into(),
+                    )
+                }
+            }
+            ensure!(path.is_file(), "TOOL_MISSING");
+            path.to_path_buf()
+        } else if use_shell {
             let sh = s(p, "shell")?;
             let exe = match sh {
                 "powershell" => {
@@ -308,7 +338,7 @@ impl Job {
                 }
                 args.push(s(p, "command")?.into())
             }
-            exe
+            which::which(exe).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?
         } else {
             if !p["args"].is_null() {
                 for a in p["args"]
@@ -322,9 +352,8 @@ impl Job {
                     )
                 }
             }
-            s(p, "executable")?
+            which::which(s(p, "executable")?).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?
         };
-        let exe = which::which(exe).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?;
         let lifetime = if p["lifetime"].is_null() {
             "session"
         } else {
@@ -342,34 +371,45 @@ impl Job {
         let updates = Arc::new(output::Updates::default());
         let mut master = None;
         let mut frames = None;
-        let mut command = Command::new(&exe);
-        let mut builder = CommandBuilder::new(&exe);
-        command.args(&args);
-        builder.args(&args);
-        if p["inheritEnv"] == false {
-            command.env_clear();
-            builder.env_clear()
-        }
+
+        let mut env_overrides: Vec<(String, Option<String>)> = Vec::new();
         if let Some(env) = p["env"].as_object() {
             for (k, v) in env {
                 if v.is_null() {
-                    command.env_remove(k);
-                    builder.env_remove(k)
+                    env_overrides.push((k.clone(), None));
                 } else {
-                    let v = s(&p["env"], k)?;
-                    command.env(k, v);
-                    builder.env(k, v)
+                    env_overrides.push((k.clone(), Some(s(&p["env"], k)?.to_owned())));
                 }
             }
         }
-        if let Some(cwd) = resolved_cwd {
-            command.current_dir(cwd);
-            builder.cwd(cwd);
-        } else if let Some(cwd) = p["cwd"].as_str() {
-            command.current_dir(cwd);
-            builder.cwd(cwd)
-        }
+        let inherit_env = p["inheritEnv"] != false;
+        let effective_cwd: Option<PathBuf> = resolved_cwd
+            .map(PathBuf::from)
+            .or_else(|| p["cwd"].as_str().map(PathBuf::from));
+
+        let use_app_container =
+            !terminal && sandbox_spec.is_some_and(|spec| spec.mode.is_sandboxed());
+        let actual_sandbox_mode = if use_app_container {
+            "sandbox"
+        } else {
+            "unsandboxed"
+        };
+
         let (child, pid, input): (Child, Option<u32>, Option<Box<dyn Write + Send>>) = if terminal {
+            let mut builder = CommandBuilder::new(&exe);
+            builder.args(&args);
+            if !inherit_env {
+                builder.env_clear();
+            }
+            for (k, v) in &env_overrides {
+                match v {
+                    Some(val) => builder.env(k, val),
+                    None => builder.env_remove(k),
+                }
+            }
+            if let Some(cwd) = &effective_cwd {
+                builder.cwd(cwd);
+            }
             let pair = portable_pty::native_pty_system().openpty(size(p)?)?;
             let mut c = pair.slave.spawn_command(builder)?;
             let raw = c.as_raw_handle().ok_or(anyhow::anyhow!("PROCESS_FAILED"))?;
@@ -387,7 +427,72 @@ impl Job {
             master = Some(pair.master);
             let pid = c.process_id();
             (Child::Terminal(c), pid, Some(writer))
+        } else if use_app_container {
+            use positron::platform::{windows::WindowsSandbox, PlatformSandbox, SpawnRequest};
+            let spec = sandbox_spec.unwrap();
+            let req = SpawnRequest {
+                executable: exe.clone(),
+                args: args.clone(),
+                cwd: effective_cwd.clone().or_else(|| Some(spec.app_dir.clone())),
+                env_overrides,
+                inherit_env,
+                stdin_piped: service || p["stdin"] == "pipe",
+                native_window: p["window"] == "native",
+            };
+            let mut c = WindowsSandbox.spawn_sandboxed(spec, &req)?;
+            if unsafe { AssignProcessToJobObject(h, c.as_raw_handle()) == 0 } || c.resume().is_err()
+            {
+                let _ = c.kill();
+                bail!("PROCESS_FAILED")
+            }
+            let mut out = c.stdout.take().unwrap();
+            readers.push(output::drain(
+                c.stderr.take().unwrap(),
+                &key,
+                1,
+                updates.clone(),
+            ));
+            if service {
+                let (tx, rx) = mpsc::sync_channel(4);
+                frames = Some(Arc::new(Mutex::new(rx)));
+                readers.push(thread::spawn(move || {
+                    let mut b = [0; 4];
+                    while out.read_exact(&mut b).is_ok() {
+                        let n = u32::from_le_bytes(b) as usize;
+                        if n > 16 * 1024 * 1024 {
+                            break;
+                        }
+                        let mut data = vec![0; n];
+                        if out.read_exact(&mut data).is_err() || tx.send(data).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            } else {
+                readers.push(output::drain(out, &key, 0, updates.clone()))
+            }
+            let pid = c.id();
+            let input = c.stdin.take().map(|x| Box::new(x) as Box<dyn Write + Send>);
+            (Child::Sandboxed(c), Some(pid), input)
         } else {
+            let mut command = Command::new(&exe);
+            command.args(&args);
+            if !inherit_env {
+                command.env_clear();
+            }
+            for (k, v) in &env_overrides {
+                match v {
+                    Some(val) => {
+                        command.env(k, val);
+                    }
+                    None => {
+                        command.env_remove(k);
+                    }
+                }
+            }
+            if let Some(cwd) = &effective_cwd {
+                command.current_dir(cwd);
+            }
             let mut c = command
                 .creation_flags(
                     CREATE_SUSPENDED
@@ -443,7 +548,7 @@ impl Job {
             let input = c.stdin.take().map(|x| Box::new(x) as Box<dyn Write + Send>);
             (Child::Process(c), Some(pid), input)
         };
-        let mut info = json!({"id":key,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal,"io":io_mode});
+        let mut info = json!({"id":key,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal,"io":io_mode,"sandboxMode":actual_sandbox_mode});
         if use_shell {
             info["shell"] = p["shell"].clone();
         }

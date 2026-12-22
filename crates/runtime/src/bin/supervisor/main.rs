@@ -150,6 +150,27 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                 );
                 return state.accept_selection(conn, &q, selection);
             }
+            if q["op"] == "artifact.ensure" {
+                state.authorize(conn, &q)?;
+                let req_art = positron::artifact::ArtifactRequest::parse(&q["params"])?;
+                let app = s(&state.sessions[conn], "app")?.to_owned();
+                drop(state);
+                let result = positron::artifact::ensure_artifact(
+                    &home(),
+                    &app,
+                    &req_art,
+                    positron::artifact::DEFAULT_MAX_STORE_BYTES,
+                )?;
+                state = st.lock().unwrap();
+                ensure!(
+                    state
+                        .sessions
+                        .get(conn)
+                        .is_some_and(|s| s["revision"] == revision),
+                    "REVOKED"
+                );
+                return Ok(result);
+            }
             // Random-access handle I/O executes strictly outside the global State lock.
             if matches!(
                 q["op"].as_str(),

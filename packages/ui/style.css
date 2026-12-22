@@ -839,3 +839,15 @@ header small::before,
   border-left: 3px solid #d97706;
   padding-left: 10px;
 }
+.sandbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.sandbox-bar.sandbox-unsandboxed {
+  border-color: #d97706;
+}

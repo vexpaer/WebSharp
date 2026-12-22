@@ -199,6 +199,7 @@ impl State {
             op,
             "grant.approve"
                 | "grant.revoke"
+                | "grant.sandbox"
                 | "session.open"
                 | "session.probe"
                 | "grant.policy"
@@ -239,6 +240,7 @@ impl State {
             return Ok(json!({
                 "origin": session["origin"],
                 "mode": session["mode"],
+                "sandboxMode": session["sandboxMode"].as_str().unwrap_or("sandbox"),
                 "capabilities": permissions::capabilities().collect::<Vec<_>>(),
                 "protocolVersion": protocol_version(),
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
@@ -251,6 +253,17 @@ impl State {
             return Ok(V::Null);
         }
         match op {
+            "artifact.ensure" => {
+                let req_art = positron::artifact::ArtifactRequest::parse(p)?;
+                positron::artifact::ensure_artifact(
+                    &home(),
+                    app,
+                    &req_art,
+                    positron::artifact::DEFAULT_MAX_STORE_BYTES,
+                )
+            }
+            "artifact.remove" => positron::artifact::remove_artifact(&home(), app, s(p, "sha256")?),
+            "artifact.list" => positron::artifact::list_artifacts(&home(), app),
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
             "environment.inspect" => Ok(
@@ -271,6 +284,57 @@ impl State {
                 } else {
                     None
                 };
+                let resolved_exe = if proc_params["executable"].is_object() {
+                    Some(
+                        self.resolve_path_ref(conn, app, &proc_params["executable"], false)?
+                            .0,
+                    )
+                } else {
+                    None
+                };
+                let sandbox_mode = match session["sandboxMode"].as_str() {
+                    Some("unsandboxed") => positron::platform::SandboxMode::Unsandboxed,
+                    _ => positron::platform::SandboxMode::Sandbox,
+                };
+                let sandbox_spec = if sandbox_mode.is_sandboxed() {
+                    let app_dir = positron::pathref::app_storage_dir(&home(), app, "data")?;
+                    let cache_dir = positron::pathref::app_storage_dir(&home(), app, "cache")?;
+                    let artifacts_dir = positron::artifact::artifacts_root(&home())?;
+                    let selections = self
+                        .selections
+                        .get(conn)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .map(|item| positron::platform::SandboxGrant {
+                                    path: item.path.clone(),
+                                    writable: item.access != "read",
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let allow_network = self
+                        .grants
+                        .get(app)
+                        .and_then(|g| g["policies"]["network"].as_str())
+                        != Some("deny");
+                    Some(positron::platform::SandboxSpec {
+                        app_key: app.to_owned(),
+                        mode: sandbox_mode,
+                        app_dir,
+                        cache_dir,
+                        artifacts_dir,
+                        selections,
+                        allow_network,
+                    })
+                } else {
+                    None
+                };
+                let launch_ctx = jobs::LaunchContext {
+                    resolved_cwd: resolved_cwd.as_deref(),
+                    resolved_exe: resolved_exe.as_deref(),
+                    sandbox_spec: sandbox_spec.as_ref(),
+                };
                 if let Some(key) = q["operationKey"].as_str() {
                     use sha2::{Digest, Sha256};
                     let payload = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
@@ -289,15 +353,14 @@ impl State {
                             &res.ok_or(anyhow::anyhow!("COMMIT_UNKNOWN"))?,
                         )?);
                     }
-                    let result =
-                        jobs::Job::launch(self, app, owner, op, p, resolved_cwd.as_deref())?;
+                    let result = jobs::Job::launch(self, app, owner, op, p, launch_ctx)?;
                     self.db.execute(
                         "UPDATE operations SET result=? WHERE app=? AND key=?",
                         params![result.to_string(), app, key],
                     )?;
                     Ok(result)
                 } else {
-                    jobs::Job::launch(self, app, owner, op, p, resolved_cwd.as_deref())
+                    jobs::Job::launch(self, app, owner, op, p, launch_ctx)
                 }
             }
             "job.list" | "service.list" => {

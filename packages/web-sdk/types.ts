@@ -33,9 +33,26 @@ export interface ShellOptions
   command: string;
   distribution?: string; // optional WSL distro
 }
+export type SandboxMode = "sandbox" | "unsandboxed";
+export type ArtifactFormat = "raw" | "zip";
+export interface ArtifactEnsureOptions {
+  url: string | URL;
+  sha256: string;
+  format?: ArtifactFormat;
+  filename?: string;
+  proxy?: "direct" | "system";
+}
+export interface ArtifactInfo {
+  ref: PathRef;
+  sha256: string;
+  format: ArtifactFormat;
+  bytes: Offset;
+  cached: boolean;
+  lastUsedAt?: string;
+}
 export type ProcIo = "pipes" | "pty" | "framed";
 export interface ProcStartOptions {
-  executable?: string;
+  executable?: string | PathRef;
   args?: string[];
   shell?: ShellKind;
   command?: string;
@@ -65,6 +82,7 @@ export interface JobInfo {
   lifetime: Lifetime;
   outputTruncated: boolean;
   io?: ProcIo;
+  sandboxMode?: SandboxMode;
   singletonKey?: string;
   reused?: boolean;
   protocol?: ServiceLaunch["protocol"];
@@ -189,6 +207,8 @@ export type AppIdentity =
 export interface SessionInfo {
   origin: string;
   mode: "full" | "basic";
+  /** OS kernel isolation level (`"sandbox"` by default; only toggleable in Dashboard). */
+  sandboxMode?: SandboxMode;
   /** Operations implemented by the runtime. Each request still needs authorization. */
   capabilities: string[];
   protocolVersion?: number;
@@ -205,6 +225,7 @@ export interface ProbeResult {
   runtimeVersion?: string;
   platform?: string;
   mode?: "full" | "basic" | "blocked";
+  sandboxMode?: SandboxMode;
   identity?: AppIdentity;
   capabilities?: string[];
   reason?: string;
@@ -229,6 +250,15 @@ export interface Session {
   network: {
     /** Native HTTPS or loopback HTTP with streaming bodies, safe headers, and controlled redirects. */
     fetch(url: string | URL, options?: NetworkOptions): Promise<Response>;
+  };
+  /** Decentralized content-addressed read-only artifact cache (`artifact:<sha256>`). */
+  artifact: {
+    ensure(
+      options: ArtifactEnsureOptions,
+      call?: CallOptions,
+    ): Promise<ArtifactInfo>;
+    remove(sha256: string): Promise<void>;
+    list(): Promise<ArtifactInfo[]>;
   };
   /** Unified process, terminal, job, and framed-service primitive with optional `singletonKey` reuse. */
   proc: {

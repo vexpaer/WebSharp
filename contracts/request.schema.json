@@ -2,14 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Positron public request",
   "type": "object",
-  "required": [
-    "id",
-    "v",
-    "type",
-    "sessionId",
-    "op",
-    "params"
-  ],
+  "required": ["id", "v", "type", "sessionId", "op", "params"],
   "properties": {
     "id": {
       "type": "string",
@@ -33,46 +26,129 @@
     },
     "op": {
       "oneOf": [
-        {"const": "session.probe", "x-permission": "session"},
-        {"const": "session.open", "x-permission": "session"},
-        {"const": "session.mux.open", "x-permission": "session"},
-        {"const": "session.info", "x-permission": "session"},
-        {"const": "session.close", "x-permission": "session", "x-updates-status": true},
-        {"const": "proc.start", "x-permission": "programs", "x-updates-status": true},
-        {"const": "process.spawn", "x-permission": "programs", "x-updates-status": true},
-        {"const": "process.shell", "x-permission": "terminal", "x-updates-status": true},
-        {"const": "terminal.open", "x-permission": "terminal", "x-remember": true, "x-gesture": true, "x-updates-status": true},
-        {"const": "terminal.resize", "x-permission": "tasks"},
-        {"const": "job.get", "x-permission": "tasks"},
-        {"const": "job.wait", "x-permission": "tasks"},
-        {"const": "job.list", "x-permission": "tasks", "x-remember": true},
-        {"const": "job.stop", "x-permission": "tasks"},
-        {"const": "job.forget", "x-permission": "tasks", "x-updates-status": true},
-        {"const": "job.output.open", "x-permission": "tasks"},
-        {"const": "job.input.open", "x-permission": "tasks"},
-        {"const": "job.closeStdin", "x-permission": "tasks"},
-        {"const": "fs.select", "x-permission": "files", "x-remember": true, "x-gesture": true, "x-updates-status": true},
-        {"const": "fs.open", "x-permission": "files", "x-remember": true},
-        {"const": "fs.readAt", "x-permission": "files"},
-        {"const": "fs.writeAt", "x-permission": "files"},
-        {"const": "fs.close", "x-permission": "files"},
-        {"const": "fs.read.open", "x-permission": "files", "x-remember": true},
-        {"const": "fs.write.open", "x-permission": "files", "x-remember": true},
-        {"const": "fs.list", "x-permission": "files", "x-remember": true},
-        {"const": "fs.stat", "x-permission": "files", "x-remember": true},
-        {"const": "fs.mkdir", "x-permission": "files", "x-remember": true},
-        {"const": "fs.move", "x-permission": "files"},
-        {"const": "fs.remove", "x-permission": "files"},
-        {"const": "fs.watch.subscribe", "x-permission": "monitor", "x-remember": true},
-        {"const": "service.launch", "x-permission": "programs", "x-updates-status": true},
-        {"const": "service.list", "x-permission": "tasks", "x-remember": true},
-        {"const": "service.get", "x-permission": "tasks"},
-        {"const": "service.channel.open", "x-permission": "tasks"},
-        {"const": "service.stop", "x-permission": "tasks"},
-        {"const": "environment.inspect", "x-permission": "system", "x-remember": true},
-        {"const": "environment.resolve", "x-permission": "system", "x-remember": true},
-        {"const": "system.snapshot", "x-permission": "system", "x-remember": true},
-        {"const": "network.open", "x-permission": "network", "x-remember": true}
+        { "const": "session.probe", "x-permission": "session" },
+        { "const": "session.open", "x-permission": "session" },
+        { "const": "session.mux.open", "x-permission": "session" },
+        { "const": "session.info", "x-permission": "session" },
+        {
+          "const": "session.close",
+          "x-permission": "session",
+          "x-updates-status": true
+        },
+        {
+          "const": "proc.start",
+          "x-permission": "programs",
+          "x-updates-status": true
+        },
+        {
+          "const": "process.spawn",
+          "x-permission": "programs",
+          "x-updates-status": true
+        },
+        {
+          "const": "process.shell",
+          "x-permission": "terminal",
+          "x-updates-status": true
+        },
+        {
+          "const": "terminal.open",
+          "x-permission": "terminal",
+          "x-remember": true,
+          "x-gesture": true,
+          "x-updates-status": true
+        },
+        { "const": "terminal.resize", "x-permission": "tasks" },
+        { "const": "job.get", "x-permission": "tasks" },
+        { "const": "job.wait", "x-permission": "tasks" },
+        { "const": "job.list", "x-permission": "tasks", "x-remember": true },
+        { "const": "job.stop", "x-permission": "tasks" },
+        {
+          "const": "job.forget",
+          "x-permission": "tasks",
+          "x-updates-status": true
+        },
+        { "const": "job.output.open", "x-permission": "tasks" },
+        { "const": "job.input.open", "x-permission": "tasks" },
+        { "const": "job.closeStdin", "x-permission": "tasks" },
+        {
+          "const": "fs.select",
+          "x-permission": "files",
+          "x-remember": true,
+          "x-gesture": true,
+          "x-updates-status": true
+        },
+        { "const": "fs.open", "x-permission": "files", "x-remember": true },
+        { "const": "fs.readAt", "x-permission": "files" },
+        { "const": "fs.writeAt", "x-permission": "files" },
+        { "const": "fs.close", "x-permission": "files" },
+        {
+          "const": "fs.read.open",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        {
+          "const": "fs.write.open",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        { "const": "fs.list", "x-permission": "files", "x-remember": true },
+        { "const": "fs.stat", "x-permission": "files", "x-remember": true },
+        { "const": "fs.mkdir", "x-permission": "files", "x-remember": true },
+        { "const": "fs.move", "x-permission": "files" },
+        { "const": "fs.remove", "x-permission": "files" },
+        {
+          "const": "fs.watch.subscribe",
+          "x-permission": "monitor",
+          "x-remember": true
+        },
+        {
+          "const": "service.launch",
+          "x-permission": "programs",
+          "x-updates-status": true
+        },
+        {
+          "const": "service.list",
+          "x-permission": "tasks",
+          "x-remember": true
+        },
+        { "const": "service.get", "x-permission": "tasks" },
+        { "const": "service.channel.open", "x-permission": "tasks" },
+        { "const": "service.stop", "x-permission": "tasks" },
+        {
+          "const": "environment.inspect",
+          "x-permission": "system",
+          "x-remember": true
+        },
+        {
+          "const": "environment.resolve",
+          "x-permission": "system",
+          "x-remember": true
+        },
+        {
+          "const": "system.snapshot",
+          "x-permission": "system",
+          "x-remember": true
+        },
+        {
+          "const": "network.open",
+          "x-permission": "network",
+          "x-remember": true
+        },
+        {
+          "const": "artifact.ensure",
+          "x-permission": "network",
+          "x-remember": true
+        },
+        {
+          "const": "artifact.remove",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        {
+          "const": "artifact.list",
+          "x-permission": "files",
+          "x-remember": true
+        }
       ]
     }
   },

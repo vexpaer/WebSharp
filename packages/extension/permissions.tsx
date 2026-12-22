@@ -29,6 +29,7 @@ type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
 type Grant = {
   origin: string;
   mode: "basic" | "blocked" | "full";
+  sandboxMode?: "sandbox" | "unsandboxed";
   identity?: AppIdentity;
   lastOrigin?: string;
   rules?: Record<
@@ -392,6 +393,33 @@ function SitePermissions(
       return;
     change("mode", { origin, mode: next });
   };
+  const sandboxMode = grant?.sandboxMode ?? "sandbox";
+  const setSandboxMode = (next: "sandbox" | "unsandboxed") => {
+    if (next === sandboxMode) return;
+    if (next === "unsandboxed") {
+      if (
+        !confirm(
+          displaySite(origin) +
+            "\n\n" +
+            t(
+              "Step 1/2: Disable OS kernel sandbox (AppContainer) for this app?\n\nUnsandboxed apps run with your full OS user privileges and can access root:'host' paths and arbitrary files. Only enable this for software you built or completely trust.",
+              "确认 1/2：要为此应用关闭 OS 内核沙箱（AppContainer）吗？\n\n无沙箱模式将以当前操作系统用户的完整权限运行，并开放 root:'host' 完整宿主路径。仅建议对你自己开发或完全信任的软件开启。",
+            ),
+        )
+      )
+        return;
+      if (
+        !confirm(
+          t(
+            "Step 2/2: Final confirmation — switch this app to Unsandboxed Mode and reconnect open pages?",
+            "确认 2/2：最终确认切换为「无沙箱模式」？当前已打开的页面将断开重连并应用新隔离级别。",
+          ),
+        )
+      )
+        return;
+    }
+    change("sandbox", { origin, sandboxMode: next });
+  };
   const activeIdentity = Object.values(status.identities ?? {}).find(
     (entry) => entry.grantOrigin === origin,
   )?.identity;
@@ -407,6 +435,10 @@ function SitePermissions(
             )
           : t("Unsigned local file", "未签名本地文件")
         : "";
+  const sandboxLabel =
+    sandboxMode === "unsandboxed"
+      ? t("Unsandboxed", "无沙箱")
+      : t("OS Sandbox", "OS 沙箱");
   return (
     <section className="site-permissions">
       <div className="site-heading">
@@ -417,6 +449,7 @@ function SitePermissions(
               ? t("Connected", "已连接")
               : t("Website", "网站")}
             {identityLabel ? " · " + identityLabel : ""}
+            {mode !== "blocked" ? " · " + sandboxLabel : ""}
             {mode !== "basic" ? " · " + siteMode(mode, t) : ""}
           </small>
         </span>
@@ -435,6 +468,44 @@ function SitePermissions(
           </select>
         )}
       </div>
+      {!compact && mode !== "blocked" && (
+        <div
+          className={
+            "sandbox-bar" +
+            (sandboxMode === "unsandboxed" ? " sandbox-unsandboxed" : "")
+          }
+        >
+          <span className="grow">
+            <b>{t("Execution isolation", "执行隔离")}</b>
+            <small>
+              {sandboxMode === "unsandboxed"
+                ? t(
+                    "Unsandboxed: full OS user privileges and root:'host' access enabled.",
+                    "无沙箱模式：已解除内核隔离，允许访问完整宿主路径与本机环境。",
+                  )
+                : t(
+                    "OS Sandbox (default): processes run isolated with access limited to app storage, selected items, and verified read-only artifacts.",
+                    "OS 沙箱（默认）：子进程由系统内核隔离，仅限应用目录、显式选取文件与只读校验包。",
+                  )}
+            </small>
+          </span>
+          <select
+            aria-label={t("Execution isolation", "执行隔离")}
+            value={sandboxMode}
+            disabled={busy}
+            onChange={(e) =>
+              setSandboxMode(e.target.value as "sandbox" | "unsandboxed")
+            }
+          >
+            <option value="sandbox">
+              {t("OS Sandbox (Default)", "OS 沙箱（默认）")}
+            </option>
+            <option value="unsandboxed">
+              {t("Unsandboxed (Full Trust)", "无沙箱（完全信任）")}
+            </option>
+          </select>
+        </div>
+      )}
       {identity?.mode === "unsigned" && identity.contentChanged && (
         <div className="notice identity-warn">
           <p>
