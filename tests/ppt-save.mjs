@@ -9,7 +9,7 @@ const browser = await chromium.launch(
     : { channel: "chromium" },
 );
 try {
-  const p = await browser.newPage();
+  const p = await browser.newPage({ locale: "zh-CN" });
   p.setDefaultTimeout(6000);
   p.on("dialog", (d) => d.accept());
   p.on("pageerror", console.error);

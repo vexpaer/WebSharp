@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { download, errorText, useApp } from "./common";
+import { L, useLang } from "./i18n";
 import { exportDeck, type Deck } from "./deck";
 
 const types = [
   {
-    description: "PowerPoint 演示文稿",
+    description: "PowerPoint Presentation",
     accept: {
       "application/vnd.openxmlformats-officedocument.presentationml.presentation":
         [".pptx"],
@@ -28,7 +29,7 @@ export function pptName(title: string) {
     .replace(/\.pptx$/i, "")
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     .replace(/[. ]+$/, "");
-  return (base || "未命名演示") + ".pptx";
+  return (base || L("未命名演示", "Untitled Deck")) + ".pptx";
 }
 
 export type Target =
@@ -38,8 +39,10 @@ export type Target =
     }
   | { path: string; modified?: string };
 type Open = (file: File, target: Target) => Promise<void>;
+
 export function useDeckSave(deck: Deck) {
   const { notice, rt } = useApp();
+  const { t } = useLang();
   const target = useRef<Target | null>(null),
     busy = useRef(false);
   const [saved, mark] = useState<Deck | null>(null);
@@ -47,7 +50,12 @@ export function useDeckSave(deck: Deck) {
   const [downloaded, sent] = useState<Deck | null>(null);
   function bind(data?: Deck, source?: Target) {
     if (busy.current) {
-      notice("正在保存，请稍后再切换文稿");
+      notice(
+        L(
+          "正在保存，请稍后再切换文稿",
+          "Saving in progress; wait before switching decks",
+        ),
+      );
       return false;
     }
     target.current = source ?? null;
@@ -60,16 +68,22 @@ export function useDeckSave(deck: Deck) {
     if (busy.current) return;
     const previous = target.current;
     if (!as && previous && deck === saved) {
-      notice("文件已是最新版本");
+      notice(L("文件已是最新版本", "File is already up to date"));
       return;
     }
     busy.current = true;
     setState("saving");
     try {
       const destination = as ? null : previous;
-      const conflict = "磁盘文件已变更，请用 Ctrl+Shift+S 另存副本";
+      const conflict = L(
+        "磁盘文件已变更，请用 Ctrl+Shift+S 另存副本",
+        "File changed on disk; use Ctrl+Shift+S to Save As",
+      );
       if (destination && "path" in destination) {
-        if (!rt) throw Error("请重新连接 Web#，或另存副本");
+        if (!rt)
+          throw Error(
+            L("请重新连接 Web#，或另存副本", "Reconnect Web# or Save As"),
+          );
         const ref = { path: destination.path };
         const blob = await exportDeck(deck);
         if ((await rt.fs.stat(ref)).modifiedAt !== destination.modified)
@@ -86,7 +100,12 @@ export function useDeckSave(deck: Deck) {
             download(await exportDeck(deck), pptName(deck.title));
             sent(deck);
             setState("idle");
-            notice("已请求下载 PPTX，请在浏览器下载列表确认");
+            notice(
+              L(
+                "已请求下载 PPTX，请在浏览器下载列表确认",
+                "PPTX download requested; check your browser downloads",
+              ),
+            );
             return;
           }
           handle = await picker.showSaveFilePicker({
@@ -94,7 +113,8 @@ export function useDeckSave(deck: Deck) {
             types,
             excludeAcceptAllOption: true,
           });
-          if (!/\.pptx$/i.test(handle.name)) throw Error("请选择 .pptx 文件");
+          if (!/\.pptx$/i.test(handle.name))
+            throw Error(L("请选择 .pptx 文件", "Please choose a .pptx file"));
         }
         const permission = (
           handle as FileSystemFileHandle & {
@@ -107,7 +127,12 @@ export function useDeckSave(deck: Deck) {
           permission &&
           (await permission.call(handle, { mode: "readwrite" })) !== "granted"
         )
-          throw Error("没有文件写入权限，请允许写入或另存副本");
+          throw Error(
+            L(
+              "没有文件写入权限，请允许写入或另存副本",
+              "Write permission denied; grant access or Save As",
+            ),
+          );
         const blob = await exportDeck(deck);
         if (
           destination &&
@@ -133,28 +158,41 @@ export function useDeckSave(deck: Deck) {
         setState("idle");
       else {
         setState("error");
-        notice("保存失败 · " + errorText(e));
+        notice(L("保存失败 · ", "Save failed · ") + errorText(e));
       }
     } finally {
       busy.current = false;
     }
   }
-  const status =
+  const statusKey =
     state === "saving"
-      ? "保存中…"
+      ? "saving"
       : state === "error"
-        ? "保存失败"
+        ? "error"
         : saved === deck
-          ? "已保存"
+          ? "saved"
           : downloaded === deck
-            ? "已请求下载"
+            ? "downloaded"
             : saved
-              ? "有更改"
-              : "未保存";
+              ? "modified"
+              : "unsaved";
+  const status =
+    statusKey === "saving"
+      ? t("保存中…", "Saving…")
+      : statusKey === "error"
+        ? t("保存失败", "Save Failed")
+        : statusKey === "saved"
+          ? t("已保存", "Saved")
+          : statusKey === "downloaded"
+            ? t("已请求下载", "Download Requested")
+            : statusKey === "modified"
+              ? t("有更改", "Modified")
+              : t("未保存", "Unsaved");
   return {
     save,
     bind,
     status,
+    statusKey,
     filename:
       target.current &&
       ("path" in target.current
@@ -167,7 +205,9 @@ export function useDeckSave(deck: Deck) {
             access: "readwrite",
           });
           if (!path || !/\.pptx$/i.test(path))
-            throw Error("请选择 PPTX 演示文稿");
+            throw Error(
+              L("请选择 PPTX 演示文稿", "Please select a PPTX presentation"),
+            );
           const { modifiedAt } = await rt.fs.stat({ path });
           const blob = await new Response(await rt.fs.read({ path })).blob();
           await open(new File([blob], path.split(/[\\/]/).pop()!), {

@@ -16,8 +16,6 @@ import {
   Zap,
   Minimize2,
   Check,
-  Copy,
-  RotateCcw,
   X,
   FileDiff,
   Ban,
@@ -29,6 +27,10 @@ import {
   Camera,
   MousePointerClick,
   Keyboard,
+  Bot,
+  Network,
+  ExternalLink,
+  RotateCcw,
 } from "lucide-react";
 import {
   type DiffInfo,
@@ -36,16 +38,16 @@ import {
   type TimelineStep,
   type Tool,
   type WorkEntry,
-  PERMISSION_INFO,
   baseName,
   describeStep,
   formatDuration,
   formatWorkedDuration,
+  getPermissionInfo,
   safeParseArgs,
   summarizeWorkEntries,
 } from "./agentTypes";
 import { renderMarkdown } from "./agentMarkdown";
-import { Icon } from "./common";
+import { useLang } from "./i18n";
 
 export function ToolIcon({
   name,
@@ -67,6 +69,10 @@ export function ToolIcon({
   }
   const errCls = status === "error" ? " err" : "";
   switch (name) {
+    case "subagent":
+      return <Bot className={"actIcon" + errCls} />;
+    case "swarm":
+      return <Network className={"actIcon" + errCls} />;
     case "shell":
       return <Terminal className={"actIcon" + errCls} />;
     case "edit":
@@ -101,6 +107,110 @@ export function ToolIcon({
   }
 }
 
+/**
+ * Smooth 90ms fade-in streaming text renderer.
+ * Coalesces rapid deltas so words/phrases glide in smoothly instead of popping char-by-char.
+ */
+export function StreamingText({ text }: { text: string }) {
+  const chunksRef = useRef<{ id: number; text: string }[]>([]);
+  const consumedRef = useRef(0);
+  const seqRef = useRef(1);
+  const lastFlushRef = useRef(0);
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    // Reset if text shrank or switched to a brand-new stream
+    if (text.length < consumedRef.current) {
+      chunksRef.current = text ? [{ id: seqRef.current++, text }] : [];
+      consumedRef.current = text.length;
+      lastFlushRef.current = performance.now();
+      setTick((n) => n + 1);
+      return;
+    }
+    if (text.length === consumedRef.current) return;
+
+    const flush = () => {
+      const delta = text.slice(consumedRef.current);
+      if (!delta) return;
+      consumedRef.current = text.length;
+      lastFlushRef.current = performance.now();
+      chunksRef.current = [
+        ...chunksRef.current,
+        { id: seqRef.current++, text: delta },
+      ];
+      setTick((n) => n + 1);
+    };
+
+    const elapsed = performance.now() - lastFlushRef.current;
+    if (elapsed >= 36) {
+      flush();
+      return;
+    }
+    const timer = window.setTimeout(flush, 36 - elapsed);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  // Synchronously flush on initial mount if text already exists
+  if (consumedRef.current === 0 && text.length > 0 && chunksRef.current.length === 0) {
+    chunksRef.current = [{ id: seqRef.current++, text }];
+    consumedRef.current = text.length;
+  }
+
+  return (
+    <span className="streamingText">
+      {chunksRef.current.map((c) => (
+        <span key={c.id} className="streamChunk">
+          {c.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Splits streaming markdown into stable committed blocks + actively streaming tail with 90ms fade-in. */
+export function StreamingMarkdownView({
+  content,
+  onCopy,
+}: {
+  content: string;
+  onCopy?: (msg: string) => void;
+}) {
+  const { stable, tail } = useMemo(() => {
+    if (!content) return { stable: "", tail: "" };
+    // Never split inside an unclosed fenced code block
+    const fenceMatches = content.match(/```/g);
+    const inCodeFence = Boolean(fenceMatches && fenceMatches.length % 2 === 1);
+    if (inCodeFence) {
+      const lastFence = content.lastIndexOf("```");
+      const breakBefore = content.lastIndexOf("\n\n", Math.max(0, lastFence - 1));
+      if (breakBefore > 0) {
+        return {
+          stable: content.slice(0, breakBefore),
+          tail: content.slice(breakBefore + 2),
+        };
+      }
+      return { stable: "", tail: content };
+    }
+    const idx = content.lastIndexOf("\n\n");
+    if (idx <= 0) return { stable: "", tail: content };
+    return {
+      stable: content.slice(0, idx),
+      tail: content.slice(idx + 2),
+    };
+  }, [content]);
+
+  return (
+    <div className="streamingMdWrap">
+      {stable && <MarkdownView content={stable} onCopy={onCopy} />}
+      {tail && (
+        <div className="md streamingTail">
+          <StreamingText text={tail} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MarkdownView({
   content,
   onCopy,
@@ -108,7 +218,8 @@ export function MarkdownView({
   content: string;
   onCopy?: (msg: string) => void;
 }) {
-  const html = useMemo(() => renderMarkdown(content), [content]);
+  const { lang, t } = useLang();
+  const html = useMemo(() => renderMarkdown(content), [content, lang]);
   return (
     <div
       className="md"
@@ -122,11 +233,11 @@ export function MarkdownView({
           ?.querySelector("pre code")?.textContent;
         if (code == null) return;
         void navigator.clipboard.writeText(code).then(() => {
-          btn.textContent = "已复制";
+          btn.textContent = t("已复制", "Copied");
           btn.dataset.copied = "1";
-          onCopy?.("已复制代码");
+          onCopy?.(t("已复制代码", "Code copied"));
           setTimeout(() => {
-            btn.textContent = "复制";
+            btn.textContent = t("复制", "Copy");
             delete btn.dataset.copied;
           }, 1600);
         });
@@ -165,6 +276,7 @@ export function CompactEventView({
   content: string;
   sourceCount?: number;
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   return (
     <div className="compactNode">
@@ -175,11 +287,14 @@ export function CompactEventView({
         onClick={() => setOpen((v) => !v)}
       >
         <Minimize2 className="actIcon" />
-        <span className="compactTitle">上下文摘要</span>
+        <span className="compactTitle">{t("上下文摘要", "Context Summary")}</span>
         <span className="compactHint">
           {sourceCount
-            ? `已自动压缩 ${sourceCount} 条历史消息`
-            : "已压缩历史上下文"}
+            ? t(
+                `已自动压缩 ${sourceCount} 条历史消息`,
+                `Compacted ${sourceCount} earlier messages`,
+              )
+            : t("已压缩历史上下文", "Earlier context compacted")}
         </span>
         {open ? (
           <ChevronDown className="chev" />
@@ -197,10 +312,13 @@ export function CompactEventView({
 }
 
 export function SwarmViewsBlock({
+  title,
   views,
 }: {
-  views: { role: string; content: string }[];
+  title?: string;
+  views: { role: string; name?: string; status?: string; content: string }[];
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   return (
     <div className="swarmBlock">
@@ -212,7 +330,8 @@ export function SwarmViewsBlock({
       >
         <GitFork className="actIcon" />
         <span className="actLabel">
-          多视角并行分析 · {views.map((v) => v.role).join(" / ")}
+          {title || t("蜂群协作汇总", "Swarm Results")} ·{" "}
+          {views.map((v) => (v.name ? `@${v.name}` : v.role)).join(" / ")}
         </span>
         {open ? (
           <ChevronDown className="chev" />
@@ -222,9 +341,11 @@ export function SwarmViewsBlock({
       </button>
       {open && (
         <div className="activityRail">
-          {views.map((v) => (
-            <details key={v.role} className="swarmItem">
-              <summary>{v.role}</summary>
+          {views.map((v, idx) => (
+            <details key={(v.name || v.role) + idx} className="swarmItem">
+              <summary>
+                {v.name ? `@${v.name} · ${v.role}` : v.role}
+              </summary>
               <div className="swarmText">
                 <MarkdownView content={v.content} />
               </div>
@@ -240,18 +361,19 @@ function StepRow({
   step,
   defaultOpen,
   onOpenDiff,
+  onInspectAgent,
 }: {
   step: TimelineStep;
   defaultOpen: boolean;
   onOpenDiff?: (path: string) => void;
+  onInspectAgent?: (id: string) => void;
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(defaultOpen);
   const wasRunning = useRef(step.status === "running");
 
   useEffect(() => {
-    if (step.status === "running") {
-      setOpen(true);
-    } else if (wasRunning.current && step.status === "done" && !step.direct) {
+    if (wasRunning.current && step.status === "done" && !step.direct) {
       setOpen(false);
     } else if (step.status === "error") {
       setOpen(true);
@@ -261,6 +383,7 @@ function StepRow({
 
   const desc = describeStep(step);
   const fullPath = String(step.args.path || step.diff?.path || "");
+  const agentInspectId = step.subagentId || step.workerName;
 
   return (
     <details
@@ -306,6 +429,20 @@ function StepRow({
             </>
           )}
         </span>
+        {agentInspectId && onInspectAgent && (
+          <button
+            type="button"
+            className="inspectChip"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onInspectAgent(agentInspectId);
+            }}
+          >
+            <ExternalLink />
+            <span>{t("侧栏查看", "Inspect")}</span>
+          </button>
+        )}
         {step.diff && (
           <span className="diffStats">
             <span className="statAdd">+{step.diff.added}</span>
@@ -330,7 +467,7 @@ function StepRow({
             <img
               className="cuShotImg"
               src={step.imageDataUrl}
-              alt="桌面截屏预览"
+              alt={t("桌面截屏预览", "Desktop screenshot preview")}
             />
           </div>
         )}
@@ -342,7 +479,9 @@ function StepRow({
         ) : (
           <pre>
             {step.output ||
-              (step.status === "running" ? "正在执行，等待输出…" : "(无输出)")}
+              (step.status === "running"
+                ? t("正在执行，等待输出…", "Running, waiting for output…")
+                : t("(无输出)", "(No output)"))}
           </pre>
         )}
       </div>
@@ -359,13 +498,8 @@ function ThinkingRow({
   durationMs?: number;
   active?: boolean;
 }) {
-  const [open, setOpen] = useState(Boolean(active));
-  const wasActive = useRef(Boolean(active));
-
-  useEffect(() => {
-    if (wasActive.current && !active) setOpen(false);
-    wasActive.current = Boolean(active);
-  }, [active]);
+  const { t } = useLang();
+  const [open, setOpen] = useState(false);
 
   return (
     <details
@@ -380,16 +514,21 @@ function ThinkingRow({
           <Sparkles className="actIcon" />
         )}
         <span className="stepText">
-          <span className="stepVerb">
+          <span className={"stepVerb" + (active ? " shimmerText" : "")}>
             {active
-              ? "正在思考…"
+              ? t("正在思考…", "Thinking…")
               : durationMs
-                ? `已思考 ${formatDuration(durationMs)}`
-                : "思考过程"}
+                ? t(
+                    `已思考 ${formatDuration(durationMs)}`,
+                    `Thought for ${formatDuration(durationMs)}`,
+                  )
+                : t("思考过程", "Thought process")}
           </span>
         </span>
       </summary>
-      <div className="thinkInlineBody">{text}</div>
+      <div className="thinkInlineBody">
+        {active ? <StreamingText text={text} /> : text}
+      </div>
     </details>
   );
 }
@@ -397,15 +536,18 @@ function ThinkingRow({
 function ExploreSubGroup({
   steps,
   onOpenDiff,
+  onInspectAgent,
 }: {
   steps: TimelineStep[];
   onOpenDiff?: (path: string) => void;
+  onInspectAgent?: (id: string) => void;
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   const targets = steps
     .map((s) => {
       if (s.toolName === "search") return `"${String(s.args.pattern || "")}"`;
-      return baseName(String(s.args.path || "")) || "工作区";
+      return baseName(String(s.args.path || "")) || t("工作区", "workspace");
     })
     .filter(Boolean);
   const preview =
@@ -420,7 +562,9 @@ function ExploreSubGroup({
       <summary className="stepSummary">
         <FolderTree className="actIcon" />
         <span className="stepText">
-          <span className="stepVerb">查阅了 {steps.length} 项</span>
+          <span className="stepVerb">
+            {t(`查阅了 ${steps.length} 项`, `Explored ${steps.length} items`)}
+          </span>
           {preview && (
             <>
               {" "}
@@ -436,6 +580,7 @@ function ExploreSubGroup({
             step={s}
             defaultOpen={false}
             onOpenDiff={onOpenDiff}
+            onInspectAgent={onInspectAgent}
           />
         ))}
       </div>
@@ -463,6 +608,7 @@ export function TurnWorkTray({
   startedAt,
   autoFoldTurn,
   onOpenDiff,
+  onInspectAgent,
 }: {
   entries: WorkEntry[];
   live: boolean;
@@ -472,7 +618,9 @@ export function TurnWorkTray({
   startedAt?: number;
   autoFoldTurn: boolean;
   onOpenDiff?: (path: string) => void;
+  onInspectAgent?: (id: string) => void;
 }) {
+  const { t } = useLang();
   const [elapsedMs, setElapsedMs] = useState(0);
 
   useEffect(() => {
@@ -496,15 +644,8 @@ export function TurnWorkTray({
     [entries, completedReport, turnDurationMs, live],
   );
 
-  // When a turn completes its final report and autoFoldTurn is on, collapse everything cleanly
-  // into a single "Worked for Xs" bar. While running, keep expanded to show live progress.
-  const initialExpanded = live
-    ? true
-    : direct
-      ? true
-      : completedReport && autoFoldTurn
-        ? false
-        : summary.failedCount > 0;
+  // Default collapsed during work AND auto-collapsed upon completion (only direct /run stays open)
+  const initialExpanded = direct ? true : false;
 
   const [expanded, setExpanded] = useState(initialExpanded);
   const userToggled = useRef(false);
@@ -512,23 +653,19 @@ export function TurnWorkTray({
   const wasCompleted = useRef(completedReport);
 
   useEffect(() => {
-    if (live) {
-      if (!userToggled.current) setExpanded(true);
-    } else if (
+    if (
       (wasLive.current && !live) ||
       (!wasCompleted.current && completedReport)
     ) {
-      if (!userToggled.current) {
-        if (direct) setExpanded(true);
-        else if (completedReport && autoFoldTurn) setExpanded(false);
-        else setExpanded(summary.failedCount > 0);
+      if (completedReport && autoFoldTurn && !direct) {
+        userToggled.current = false;
+        setExpanded(false);
       }
     }
     wasLive.current = live;
     wasCompleted.current = completedReport;
-  }, [live, direct, completedReport, autoFoldTurn, summary.failedCount]);
+  }, [live, direct, completedReport, autoFoldTurn]);
 
-  // Direct single `/run` command with no assistant report renders streamlined & open
   if (direct && entries.length === 1 && entries[0].kind === "tool") {
     return (
       <div className="activityGroup singleDirect">
@@ -536,6 +673,7 @@ export function TurnWorkTray({
           step={entries[0].step}
           defaultOpen={true}
           onOpenDiff={onOpenDiff}
+          onInspectAgent={onInspectAgent}
         />
       </div>
     );
@@ -581,12 +719,19 @@ export function TurnWorkTray({
             (!completedReport && summary.failedCount > 0 ? " err" : "")
           }
         />
-        <span className="workedHeadline">
-          {summary.running && elapsedMs >= 1000
-            ? `Working · ${formatWorkedDuration(elapsedMs)} · ${summary.headline}`
-            : summary.headline}
-        </span>
-        {summary.detail && <span className="workedMeta">{summary.detail}</span>}
+        {summary.running ? (
+          <span className="workedHeadline shimmerText">
+            Working...
+            {elapsedMs >= 1000 ? ` · ${formatWorkedDuration(elapsedMs)}` : ""}
+          </span>
+        ) : (
+          <span className="workedHeadline">{summary.headline}</span>
+        )}
+        {summary.running && summary.headline ? (
+          <span className="workedMeta">{summary.headline}</span>
+        ) : summary.detail ? (
+          <span className="workedMeta">{summary.detail}</span>
+        ) : null}
         {(summary.totalAdded > 0 || summary.totalRemoved > 0) && (
           <span className="diffStats">
             <span className="statAdd">+{summary.totalAdded}</span>
@@ -594,7 +739,9 @@ export function TurnWorkTray({
           </span>
         )}
         {summary.failedCount > 0 && (
-          <span className="exitBadge err">{summary.failedCount} 项异常</span>
+          <span className="exitBadge err">
+            {t(`${summary.failedCount} 项异常`, `${summary.failedCount} issues`)}
+          </span>
         )}
         {expanded ? (
           <ChevronDown className="chev" />
@@ -625,6 +772,7 @@ export function TurnWorkTray({
                 key={entry.id}
                 steps={entry.steps}
                 onOpenDiff={onOpenDiff}
+                onInspectAgent={onInspectAgent}
               />
             );
           }
@@ -632,14 +780,104 @@ export function TurnWorkTray({
             <StepRow
               key={entry.step.id}
               step={entry.step}
-              defaultOpen={
-                entry.step.status === "running" || entry.step.status === "error"
-              }
+              defaultOpen={entry.step.status === "error"}
               onOpenDiff={onOpenDiff}
+              onInspectAgent={onInspectAgent}
             />
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** Antigravity-style "N files changed +A -B" bar docked above the composer with expandable review list. */
+export function ChangesReviewBar({
+  diffs,
+  onReviewFile,
+  onRevertFile,
+  canRevert,
+}: {
+  diffs: DiffInfo[];
+  onReviewFile: (path: string) => void;
+  onRevertFile?: (diff: DiffInfo) => Promise<void>;
+  canRevert: boolean;
+}) {
+  const { t } = useLang();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!diffs.length) return null;
+  const totalAdded = diffs.reduce((s, d) => s + d.added, 0);
+  const totalRemoved = diffs.reduce((s, d) => s + d.removed, 0);
+
+  return (
+    <div className={"changesBar" + (expanded ? " expanded" : "")}>
+      <div className="changesBarHead">
+        <button
+          type="button"
+          className="changesBarToggle fill"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? (
+            <ChevronDown className="chev" />
+          ) : (
+            <ChevronRight className="chev" />
+          )}
+          <FileDiff className="actIcon" />
+          <span className="changesCount">
+            {t(
+              `${diffs.length} 个文件已变更`,
+              `${diffs.length} file${diffs.length > 1 ? "s" : ""} changed`,
+            )}
+          </span>
+          <span className="diffStats">
+            <span className="statAdd">+{totalAdded}</span>
+            <span className="statDel">-{totalRemoved}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="changesReviewBtn"
+          onClick={() => onReviewFile(diffs[0].path)}
+        >
+          {t("审查 Diff", "Review")}
+        </button>
+      </div>
+      {expanded && (
+        <div className="changesFileList">
+          {diffs.map((d) => (
+            <div key={d.path} className="changesFileRow">
+              <button
+                type="button"
+                className="changesFileBtn fill"
+                title={d.path}
+                onClick={() => onReviewFile(d.path)}
+              >
+                <span className="changesFileTag">
+                  {d.created ? "A" : "M"}
+                </span>
+                <span className="changesFileName">{baseName(d.path)}</span>
+                <span className="changesFileDir">{d.path}</span>
+                <span className="diffStats">
+                  <span className="statAdd">+{d.added}</span>
+                  <span className="statDel">-{d.removed}</span>
+                </span>
+              </button>
+              {canRevert && onRevertFile && (
+                <button
+                  type="button"
+                  className="changesMiniRevert"
+                  title={t("还原此文件", "Revert file")}
+                  onClick={() => void onRevertFile(d)}
+                >
+                  <RotateCcw />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -653,6 +891,7 @@ export function ApprovalCard({
   cwd: string;
   onDecision: (choice: "once" | "session" | "deny") => void;
 }) {
+  const { t } = useLang();
   const args = safeParseArgs(call.function.arguments);
   const name = call.function.name;
 
@@ -673,23 +912,25 @@ export function ApprovalCard({
   }, [onDecision]);
 
   const titleMap: Record<string, string> = {
-    shell: "确认执行 PowerShell 命令",
-    edit: "确认修改本地文件",
-    write: "确认写入本地文件",
-    read: "确认读取本地文件",
-    list: "确认浏览本地目录",
-    search: "确认搜索工作区",
+    shell: t("确认执行 Shell 命令", "Confirm Shell Command"),
+    edit: t("确认修改本地文件", "Confirm File Edit"),
+    write: t("确认写入本地文件", "Confirm File Write"),
+    read: t("确认读取本地文件", "Confirm File Read"),
+    list: t("确认浏览本地目录", "Confirm Directory Listing"),
+    search: t("确认搜索工作区", "Confirm Workspace Search"),
   };
 
   return (
     <div
       className="request approvalCard"
       role="alertdialog"
-      aria-label="确认本机操作"
+      aria-label={t("确认本机操作", "Confirm local action")}
     >
       <div className="approvalHead">
         <ToolIcon name={name} status="pending_approval" />
-        <b>{titleMap[name] || `确认本机操作 · ${name}`}</b>
+        <span>
+          {titleMap[name] || t(`确认本机操作 · ${name}`, `Confirm ${name}`)}
+        </span>
         <span className="approvalBadge">{name}</span>
       </div>
 
@@ -723,7 +964,9 @@ export function ApprovalCard({
         <div className="approvalEdit">
           <div className="approvalPath">
             {String(args.path || "")}
-            {args.overwrite ? " (覆盖)" : " (新建)"}
+            {args.overwrite
+              ? t(" (覆盖)", " (overwrite)")
+              : t(" (新建)", " (create)")}
           </div>
           <pre className="approvalPreview">
             {String(args.text || "").slice(0, 800)}
@@ -735,33 +978,36 @@ export function ApprovalCard({
           {typeof args.path === "string"
             ? args.path
             : typeof args.pattern === "string"
-              ? `搜索: ${args.pattern}`
+              ? `${t("搜索", "Search")}: ${args.pattern}`
               : call.function.arguments}
         </pre>
       )}
 
       <p className="approvalNote">
         <Clock className="inlineIcon" />
-        工作目录：{cwd || "默认"} · 工具输出将随本对话上下文发送给当前模型
+        {t(
+          `工作目录：${cwd || "默认"} · 工具输出将随本对话上下文发送给当前模型`,
+          `Working directory: ${cwd || "default"} · Tool output will be sent to the active model`,
+        )}
       </p>
 
       <div className="approvalActions">
         <button type="button" onClick={() => onDecision("deny")}>
-          拒绝
+          {t("拒绝", "Deny")}
         </button>
         <button
           type="button"
           className="ghostBtn"
           onClick={() => onDecision("session")}
         >
-          本会话允许 {name}
+          {t(`本会话允许 ${name}`, `Allow ${name} this session`)}
         </button>
         <button
           type="button"
           className="primary"
           onClick={() => onDecision("once")}
         >
-          允许本次
+          {t("允许本次", "Allow Once")}
         </button>
       </div>
     </div>
@@ -773,7 +1019,6 @@ export function PermissionControl({
   onChange,
   disabled,
   connected,
-  nativeMode,
 }: {
   value: PermissionMode;
   onChange: (m: PermissionMode) => void;
@@ -781,6 +1026,7 @@ export function PermissionControl({
   connected?: boolean;
   nativeMode?: string;
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -802,6 +1048,7 @@ export function PermissionControl({
 
   const ModeIcon =
     value === "full" ? ShieldAlert : value === "auto" ? Zap : Shield;
+  const curInfo = getPermissionInfo(value);
 
   return (
     <div className="permWrap" ref={ref}>
@@ -809,20 +1056,20 @@ export function PermissionControl({
         type="button"
         className={"permBtn perm-" + value}
         aria-expanded={open}
-        aria-label={"权限模式：" + PERMISSION_INFO[value].label}
-        title={PERMISSION_INFO[value].desc}
+        aria-label={t("权限模式：", "Permission mode: ") + curInfo.label}
+        title={curInfo.desc}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >
         <ModeIcon />
-        <span>{PERMISSION_INFO[value].short}</span>
+        <span>{curInfo.short}</span>
         <ChevronDown className="chev" />
       </button>
       {open && (
         <div className="permPopover" role="menu">
-          <div className="permPopHead">权限模式</div>
+          <div className="permPopHead">{t("权限模式", "Permission Mode")}</div>
           {(["ask", "auto", "full"] as PermissionMode[]).map((mode) => {
-            const info = PERMISSION_INFO[mode];
+            const info = getPermissionInfo(mode);
             const ItemIcon =
               mode === "full" ? ShieldAlert : mode === "auto" ? Zap : Shield;
             return (
@@ -842,7 +1089,7 @@ export function PermissionControl({
                 <ItemIcon className="permOptIcon" />
                 <div className="permOptText">
                   <div className="permOptTitle">
-                    <b>{info.label}</b>
+                    <span>{info.label}</span>
                     {value === mode && <Check className="checkMark" />}
                   </div>
                   <span>{info.desc}</span>
@@ -852,103 +1099,14 @@ export function PermissionControl({
           })}
           {!connected && (
             <div className="permFootNote">
-              未连接 Web# 本机服务，工具将在连接后启用。
+              {t(
+                "未连接 Web# 本机服务，工具将在连接后启用。",
+                "Not connected to Web# runtime; local tools activate after connecting.",
+              )}
             </div>
           )}
         </div>
       )}
     </div>
-  );
-}
-
-export function DiffDrawer({
-  diffs,
-  selectedPath,
-  onSelectPath,
-  onClose,
-  onCopy,
-  onRevert,
-  canRevert,
-}: {
-  diffs: DiffInfo[];
-  selectedPath: string;
-  onSelectPath: (p: string) => void;
-  onClose: () => void;
-  onCopy: (text: string) => void;
-  onRevert?: (diff: DiffInfo) => Promise<void>;
-  canRevert: boolean;
-}) {
-  const [reverting, setReverting] = useState(false);
-  const current =
-    diffs.find((d) => d.path === selectedPath) || diffs[0] || null;
-  const totalAdded = diffs.reduce((s, d) => s + d.added, 0);
-  const totalRemoved = diffs.reduce((s, d) => s + d.removed, 0);
-
-  return (
-    <aside className="diffDrawer" aria-label="文件变更详情">
-      <div className="diffDrawerHead">
-        <div className="line">
-          <FileDiff className="actIcon" />
-          <b>变更文件 ({diffs.length})</b>
-          <span className="diffStats">
-            <span className="statAdd">+{totalAdded}</span>
-            <span className="statDel">-{totalRemoved}</span>
-          </span>
-        </div>
-        <Icon label="关闭变更面板" onClick={onClose}>
-          <X />
-        </Icon>
-      </div>
-      <div className="diffFileTabs">
-        {diffs.map((d) => (
-          <button
-            key={d.path}
-            type="button"
-            className={current?.path === d.path ? "active" : ""}
-            title={d.path}
-            onClick={() => onSelectPath(d.path)}
-          >
-            <span className="diffTabName">{baseName(d.path)}</span>
-            <span className="diffStats">
-              <span className="statAdd">+{d.added}</span>
-              <span className="statDel">-{d.removed}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      {current && (
-        <div className="diffDrawerBody scroll fill">
-          <div className="diffMetaBar">
-            <span className="mono diffFullPath" title={current.path}>
-              {current.path}
-            </span>
-            <div className="line">
-              <Icon label="复制 Diff" onClick={() => onCopy(current.patch)}>
-                <Copy />
-              </Icon>
-              {canRevert && onRevert && (
-                <button
-                  type="button"
-                  className="revertBtn"
-                  disabled={reverting}
-                  onClick={async () => {
-                    setReverting(true);
-                    try {
-                      await onRevert(current);
-                    } finally {
-                      setReverting(false);
-                    }
-                  }}
-                >
-                  <RotateCcw />
-                  {reverting ? "还原中…" : "还原此文件"}
-                </button>
-              )}
-            </div>
-          </div>
-          <DiffView patch={current.patch} />
-        </div>
-      )}
-    </aside>
   );
 }

@@ -1,0 +1,523 @@
+body.illustrator {
+  --bg: #1b1b1e;
+  --panel: #242428;
+  --surface: #2c2c32;
+  --surface-2: #36363e;
+  --edge: #393942;
+  --edge-strong: #4e4e5a;
+  --text: #eceef2;
+  --mute: #9c9ea8;
+  --faint: #70727c;
+  --hover: #32323a;
+  --accent: #e87a1e;
+  --soft: rgba(232, 122, 30, 0.16);
+  --board-bg: #141417;
+  --ruler-bg: #202024;
+  --shadow: 0 16px 44px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.3);
+  background: var(--bg);
+  color: var(--text);
+}
+
+body.illustrator.aiLight {
+  --bg: #ebedf2;
+  --panel: #ffffff;
+  --surface: #f5f6f9;
+  --surface-2: #e9ecf2;
+  --edge: #d8dce6;
+  --edge-strong: #bcc2d0;
+  --text: #1b1d24;
+  --mute: #616574;
+  --faint: #888d9c;
+  --hover: #eceff5;
+  --soft: rgba(232, 122, 30, 0.12);
+  --board-bg: #dfe2ea;
+  --ruler-bg: #f0f2f6;
+  --shadow: 0 12px 32px rgba(16, 24, 40, 0.12), 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+body.illustrator .top {
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  height: 50px;
+}
+
+body.illustrator .drop,
+body.illustrator .toast,
+body.illustrator dialog {
+  background: var(--panel);
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+body.illustrator .aiSubBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+
+body.illustrator .aiSubBar button {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 8px;
+  color: var(--mute);
+  font-weight: 450;
+}
+
+body.illustrator .aiSubBar button:hover {
+  color: var(--text);
+}
+
+body.illustrator .aiSubBar button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+body.illustrator .aiSubBar .divider {
+  margin: 0 4px;
+  height: 16px;
+}
+
+body.illustrator .aiDesk {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Left Illustrator Tool Rail */
+body.illustrator .aiToolRail {
+  width: 52px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--edge);
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  overflow-y: auto;
+}
+
+body.illustrator .aiToolBtn {
+  width: 38px;
+  height: 36px;
+  min-width: 38px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--mute);
+  position: relative;
+}
+
+body.illustrator .aiToolBtn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+body.illustrator .aiToolBtn.active {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+body.illustrator .aiToolKey {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-size: 8.5px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  opacity: 0.65;
+  line-height: 1;
+}
+
+body.illustrator .aiToolSep {
+  width: 24px;
+  height: 1px;
+  background: var(--edge);
+  margin: 4px 0;
+}
+
+/* Dual Fill / Stroke Swatch Widget (classic Illustrator bottom of rail) */
+body.illustrator .aiSwatchWidget {
+  margin-top: auto;
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+body.illustrator .aiSwatchStack {
+  position: relative;
+  width: 34px;
+  height: 34px;
+}
+
+body.illustrator .aiFillBox {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1.5px solid var(--edge-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  z-index: 2;
+  padding: 0;
+  min-height: 0;
+}
+
+body.illustrator .aiStrokeBox {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 3.5px solid #ffffff;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--edge-strong);
+  z-index: 1;
+  padding: 0;
+  min-height: 0;
+}
+
+body.illustrator .aiSwapBtn {
+  width: 28px;
+  height: 22px;
+  min-width: 28px;
+  min-height: 22px;
+  padding: 0;
+  color: var(--mute);
+}
+
+body.illustrator .aiSwapBtn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Center Viewport with Rulers */
+body.illustrator .aiViewportWrap {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  grid-template-rows: 22px 1fr;
+  background: var(--board-bg);
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+body.illustrator .aiRulerCorner {
+  background: var(--ruler-bg);
+  border-right: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+  font-size: 9px;
+  color: var(--faint);
+  display: grid;
+  place-items: center;
+}
+
+body.illustrator .aiRulerX,
+body.illustrator .aiRulerY {
+  background: var(--ruler-bg);
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: none;
+}
+
+body.illustrator .aiRulerX {
+  border-bottom: 1px solid var(--edge);
+}
+
+body.illustrator .aiRulerY {
+  border-right: 1px solid var(--edge);
+}
+
+body.illustrator .aiRulerTickX {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--edge);
+  font-size: 9px;
+  color: var(--faint);
+  padding-left: 3px;
+  line-height: 14px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+}
+
+body.illustrator .aiRulerTickY {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--edge);
+  font-size: 9px;
+  color: var(--faint);
+  padding-top: 2px;
+  padding-left: 2px;
+  writing-mode: vertical-rl;
+  font-family: "SFMono-Regular", Consolas, monospace;
+}
+
+body.illustrator .aiStage {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+body.illustrator .aiSvgHost {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+body.illustrator .aiPenHint {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--edge-strong);
+  font-size: 12px;
+  color: var(--text);
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 8;
+}
+
+/* Right Inspector Panel */
+body.illustrator .aiInspector {
+  width: 288px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.illustrator .aiInspTabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 6px;
+  gap: 4px;
+  border-bottom: 1px solid var(--edge);
+}
+
+body.illustrator .aiInspTabs button {
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--mute);
+  border-radius: 7px;
+}
+
+body.illustrator .aiInspTabs button.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+body.illustrator .aiInspBody {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+body.illustrator .aiCard {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+body.illustrator .aiCardTitle {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+body.illustrator .aiGrid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+body.illustrator .aiGrid2 label,
+body.illustrator .aiCard label {
+  font-size: 11.5px;
+  color: var(--mute);
+  gap: 4px;
+}
+
+body.illustrator .aiCard input[type="number"],
+body.illustrator .aiCard input[type="text"],
+body.illustrator .aiCard select,
+body.illustrator .aiCard textarea {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  color: var(--text);
+  padding: 5px 7px;
+  font-size: 12px;
+  width: 100%;
+}
+
+body.illustrator .aiSeg {
+  display: flex;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+body.illustrator .aiSeg button {
+  flex: 1;
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  color: var(--mute);
+  border-radius: 6px;
+}
+
+body.illustrator .aiSeg button.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+body.illustrator .aiSwatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 5px;
+}
+
+body.illustrator .aiSwatchDot {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+body.illustrator .aiSwatchDot:hover {
+  transform: scale(1.1);
+}
+
+/* Layers Tree */
+body.illustrator .aiLayerGroup {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+body.illustrator .aiLayerHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+body.illustrator .aiLayerDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+body.illustrator .aiLayerItems {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 2px;
+}
+
+body.illustrator .aiLayerRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+body.illustrator .aiLayerRow:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+body.illustrator .aiLayerRow.selected {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+body.illustrator .aiLayerNameBtn {
+  flex: 1;
+  justify-content: flex-start;
+  min-height: 24px;
+  padding: 2px 4px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.illustrator .aiLayerRow .icon,
+body.illustrator .aiLayerHead .icon {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px;
+}
+
+body.illustrator .aiLayerRow .icon svg,
+body.illustrator .aiLayerHead .icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Footer status bar */
+body.illustrator .foot {
+  background: var(--panel);
+  border-top: 1px solid var(--edge);
+  color: var(--mute);
+  height: 30px;
+}
+
+body.illustrator .foot button {
+  min-height: 24px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  color: var(--mute);
+}
+
+@media (max-width: 860px) {
+  body.illustrator .aiInspector {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 12;
+    box-shadow: var(--shadow);
+  }
+}

@@ -27,7 +27,15 @@ for (const name of ["terminal-workspace", "data-lab", "compute-agent"])
 const studio = new JSZip();
 mkdirSync("release/Positron-Studio", { recursive: true });
 mkdirSync("release/WebSharp-Studio", { recursive: true });
-for (const name of ["agent", "word", "ppt", "video", "code"]) {
+for (const name of [
+  "agent",
+  "word",
+  "ppt",
+  "video",
+  "code",
+  "illustrator",
+  "prompts",
+]) {
   await bundle(
     "examples/studio/" + name + ".tsx",
     "dist/examples",

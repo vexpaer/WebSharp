@@ -13,7 +13,10 @@ const errors = [];
 const dir = resolve("dist/qa");
 mkdirSync(dir, { recursive: true });
 async function open(name) {
-  const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const p = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    locale: "zh-CN",
+  });
   p.setDefaultTimeout(6500);
   p.on("pageerror", (e) => {
     console.log(e.message);

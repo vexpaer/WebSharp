@@ -11,10 +11,105 @@ import {
   computerUseTools,
   isComputerUseTool,
 } from "./agentComputerUse";
+import { L } from "./i18n";
 
-export function getActiveTools(includeComputerUse: boolean) {
-  return includeComputerUse ? [...agentTools, ...computerUseTools] : agentTools;
-}
+export const subagentTool = {
+  type: "function" as const,
+  function: {
+    name: "subagent",
+    description:
+      "Spawn an independent subagent with its own context to research, inspect files, analyze code, review, or perform a focused subtask in parallel. Use multiple subagent calls in one turn to parallelize independent work.",
+    parameters: {
+      type: "object",
+      properties: {
+        role: {
+          type: "string",
+          description:
+            "Short job title for the subagent, e.g. 'Codebase Researcher', 'Security Reviewer', 'Test Writer'",
+        },
+        prompt: {
+          type: "string",
+          description:
+            "Clear, self-contained task instructions and what output to return",
+        },
+        read_only: {
+          type: "boolean",
+          description:
+            "If true (default), restrict the subagent to read/list/search only; set false to allow edit/write/shell",
+        },
+        model: {
+          type: "string",
+          description: "Optional model ID override for this subagent",
+        },
+      },
+      required: ["role", "prompt"],
+      additionalProperties: false,
+    },
+  },
+};
+
+export const swarmTool = {
+  type: "function" as const,
+  function: {
+    name: "swarm",
+    description:
+      "Manage an Antigravity-style multi-agent Swarm on a shared message board. Actions: 'title' sets the swarm title; 'add' spawns a named worker (or sharded workers when 'tasks' is provided) and runs them in parallel; 'status' lists workers and board activity; 'post' sends follow-up instructions to a waiting worker or posts to the board; 'kill' ends a worker.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["title", "add", "status", "post", "kill"],
+          description: "Swarm management action",
+        },
+        title: {
+          type: "string",
+          description: "Short title for the swarm (used with action='title')",
+        },
+        name: {
+          type: "string",
+          description:
+            "Worker roster name (lowercase slug, e.g. 'frontend', 'auditor', 'worker') for add/post/kill",
+        },
+        role: {
+          type: "string",
+          description: "Human-readable role title for the worker",
+        },
+        brief: {
+          type: "string",
+          description:
+            "Assignment brief posted to the shared board explaining what this worker owns and what done looks like",
+        },
+        tasks: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional array of per-worker subtask slices for action='add', spawning <name>-1..k in parallel",
+        },
+        message: {
+          type: "string",
+          description: "Message body for action='post'",
+        },
+        to: {
+          type: "string",
+          description:
+            "Target worker name to wake/instruct for action='post' (omit to broadcast)",
+        },
+        read_only: {
+          type: "boolean",
+          description:
+            "If true, restrict spawned worker(s) to read-only inspection",
+        },
+        model: {
+          type: "string",
+          description: "Optional model ID for spawned worker(s)",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+};
 
 export const agentTools = [
   {
@@ -132,11 +227,11 @@ export const agentTools = [
     type: "function" as const,
     function: {
       name: "shell",
-      description: "Run a PowerShell command in the workspace directory",
+      description: "Run a shell command in the workspace directory",
       parameters: {
         type: "object",
         properties: {
-          command: { type: "string", description: "PowerShell command to run" },
+          command: { type: "string", description: "Shell command to run" },
         },
         required: ["command"],
         additionalProperties: false,
@@ -144,6 +239,36 @@ export const agentTools = [
     },
   },
 ];
+
+export const readOnlyTools = agentTools.filter((t) =>
+  ["list", "read", "search"].includes(t.function.name),
+);
+
+export function getActiveTools(
+  opts:
+    | boolean
+    | {
+        includeWorkspace?: boolean;
+        includeComputerUse?: boolean;
+        includeSubagent?: boolean;
+        includeSwarm?: boolean;
+        readOnly?: boolean;
+      },
+): readonly Record<string, unknown>[] {
+  if (typeof opts === "boolean") {
+    return opts
+      ? [...agentTools, subagentTool, ...computerUseTools]
+      : [...agentTools, subagentTool];
+  }
+  const out: Record<string, unknown>[] = [];
+  if (opts.includeWorkspace !== false) {
+    out.push(...(opts.readOnly ? readOnlyTools : agentTools));
+  }
+  if (opts.includeSubagent !== false) out.push(subagentTool);
+  if (opts.includeSwarm) out.push(swarmTool);
+  if (opts.includeComputerUse && !opts.readOnly) out.push(...computerUseTools);
+  return out;
+}
 
 export function normalizePath(p: string): string {
   const parts: string[] = [];
@@ -201,6 +326,8 @@ export function needsApproval(
   guardDangerous = true,
 ): boolean {
   const name = call.function.name;
+  // Orchestration tools (subagent/swarm) delegate actual file/shell approvals to their steps
+  if (name === "subagent" || name === "swarm") return false;
   const args = safeParseArgs(call.function.arguments);
   if (
     guardDangerous &&
@@ -213,8 +340,6 @@ export function needsApproval(
   if (permission === "full") return false;
   if (sessionAllowed.has(name)) return false;
   if (permission === "ask") return true;
-  // Auto mode: safe read/search/list and in-workspace edit/write run automatically;
-  // shell commands and out-of-workspace operations require confirmation.
   if (name === "shell") return true;
   if (["list", "read", "search", "edit", "write"].includes(name)) {
     return !isInsideWorkspace(
@@ -247,7 +372,6 @@ export function computeLineDiff(
     };
   }
 
-  // Guard LCS memory for very large files
   if (oldLines.length * newLines.length > 300000) {
     let prefix = 0;
     while (
@@ -343,7 +467,6 @@ export function computeLineDiff(
     j++;
   }
 
-  // Group into hunks with 3 lines of context
   const CONTEXT = 3;
   const changedIdx: number[] = [];
   ops.forEach((op, idx) => {
@@ -355,7 +478,7 @@ export function computeLineDiff(
       path,
       added: 0,
       removed: 0,
-      patch: "(无内容变更)",
+      patch: L("(无内容变更)", "(No content changes)"),
       before,
       after,
       created: false,
@@ -422,13 +545,18 @@ export async function executeTool(
         /win/i.test(navigator.platform || navigator.userAgent)));
 
   if (!cwd && name !== "shell" && !isComputerUseTool(name)) {
-    throw Error("请先选择工作区");
+    throw Error(L("请先选择工作区", "Please select a workspace folder first"));
   }
   signal.throwIfAborted();
 
   if (isComputerUseTool(name)) {
     const op = name.replace(/^computer_/, "");
-    onStream?.("正在调用常驻原生 Computer Use 引擎…");
+    onStream?.(
+      L(
+        "正在调用常驻原生 Computer Use 引擎…",
+        "Calling resident native Computer Use worker…",
+      ),
+    );
     const res = await computerUse.invoke(
       rt,
       sandboxMode,
@@ -441,7 +569,10 @@ export async function executeTool(
     if (name === "computer_screenshot") {
       const mime = String(res.mime || "image/jpeg");
       const dataUrl = `data:${mime};base64,${res.dataBase64}`;
-      const summary = `已截取桌面画面 ${res.width}x${res.height}（物理分辨率 ${res.screenWidth}x${res.screenHeight}，坐标映射比例 ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)}）`;
+      const summary = L(
+        `已截取桌面画面 ${res.width}x${res.height}（物理分辨率 ${res.screenWidth}x${res.screenHeight}，坐标映射比例 ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)}）`,
+        `Captured desktop ${res.width}x${res.height} (physical ${res.screenWidth}x${res.screenHeight}, scale ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)})`,
+      );
       return {
         content: summary,
         meta: {
@@ -501,7 +632,10 @@ export async function executeTool(
       const truncated = numbered.length > 32768;
       const content = truncated
         ? numbered.slice(0, 32768) +
-          `\n… (已截断，文件共 ${lines.length} 行，可使用 start_line / end_line 分段读取)`
+          L(
+            `\n… (已截断，文件共 ${lines.length} 行，可使用 start_line / end_line 分段读取)`,
+            `\n… (truncated; file has ${lines.length} lines — use start_line / end_line)`,
+          )
         : numbered;
       return {
         content,
@@ -540,7 +674,9 @@ export async function executeTool(
       const diff = computeLineDiff(target, before, text);
       return {
         content:
-          (before === null ? "文件已创建 " : "文件已写入 ") +
+          (before === null
+            ? L("文件已创建 ", "Created ")
+            : L("文件已写入 ", "Wrote ")) +
           target +
           ` (+${diff.added} -${diff.removed})`,
         meta: {
@@ -559,22 +695,30 @@ export async function executeTool(
       const oldText = String(args.old_text ?? "");
       const newText = String(args.new_text ?? "");
       const replaceAll = Boolean(args.replace_all);
-      if (!oldText) throw Error("old_text 不能为空");
+      if (!oldText)
+        throw Error(L("old_text 不能为空", "old_text cannot be empty"));
       const before = await new Response(
         await rt.fs.read({ path: target }, { length: "524288", signal }),
       ).text();
-      // Preserve CRLF if present in file
       const usesCrlf = before.includes("\r\n");
       const normBefore = before.replace(/\r\n/g, "\n");
       const normOld = oldText.replace(/\r\n/g, "\n");
       const normNew = newText.replace(/\r\n/g, "\n");
       const parts = normBefore.split(normOld);
       if (parts.length === 1) {
-        throw Error("未找到匹配的 old_text，请先读取文件确认准确上下文");
+        throw Error(
+          L(
+            "未找到匹配的 old_text，请先读取文件确认准确上下文",
+            "old_text not found; read the file first to verify exact context",
+          ),
+        );
       }
       if (parts.length > 2 && !replaceAll) {
         throw Error(
-          `找到 ${parts.length - 1} 处匹配，请提供更多上下文或设置 replace_all: true`,
+          L(
+            `找到 ${parts.length - 1} 处匹配，请提供更多上下文或设置 replace_all: true`,
+            `Found ${parts.length - 1} matches; provide more context or set replace_all: true`,
+          ),
         );
       }
       const normAfter = replaceAll
@@ -588,7 +732,7 @@ export async function executeTool(
       await w.close();
       const diff = computeLineDiff(target, before, after);
       return {
-        content: `已更新 ${target} (+${diff.added} -${diff.removed})\n\n${diff.patch}`,
+        content: `${L("已更新", "Updated")} ${target} (+${diff.added} -${diff.removed})\n\n${diff.patch}`,
         meta: {
           kind: "tool",
           toolName: "edit",
@@ -602,7 +746,8 @@ export async function executeTool(
 
     case "search": {
       const pattern = String(args.pattern || "").trim();
-      if (!pattern) throw Error("搜索关键字不能为空");
+      if (!pattern)
+        throw Error(L("搜索关键字不能为空", "Search pattern cannot be empty"));
       const target = resolvePath(
         typeof args.path === "string" ? args.path : ".",
         cwd,
@@ -618,7 +763,7 @@ export async function executeTool(
           "if (Test-Path -LiteralPath $t -PathType Leaf) { $files = @(Get-Item -LiteralPath $t) }",
           "else { $files = Get-ChildItem -LiteralPath $t -Recurse -File | Where-Object { $_.FullName -notmatch '(\\\\|/)(node_modules|\\.git|target|dist|release)(\\\\|/)' -and $_.Length -lt 524288 } }",
           "$hits = $files | Select-String -Pattern $p -SimpleMatch | Select-Object -First 80",
-          "if (!$hits) { Write-Output '未找到匹配内容' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
+          "if (!$hits) { Write-Output 'No matches found' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
         ].join("; ");
         job = await rt.process.shell({
           shell: "powershell",
@@ -650,7 +795,7 @@ export async function executeTool(
         }
         await job.wait({ signal });
         return {
-          content: out.trim() || "未找到匹配内容",
+          content: out.trim() || L("未找到匹配内容", "No matches found"),
           meta: {
             kind: "tool",
             toolName: "search",
@@ -704,7 +849,7 @@ export async function executeTool(
     }
 
     default:
-      throw Error("不支持的操作: " + name);
+      throw Error(L("不支持的操作：", "Unsupported tool: ") + name);
   }
 }
 

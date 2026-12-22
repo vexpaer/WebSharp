@@ -1,6 +1,7 @@
 import pptxgen from "pptxgenjs";
 import JSZip from "jszip";
 import { uid } from "./common";
+import { L } from "./i18n";
 import { scene } from "./scenes";
 export type Item = {
   id: string;
@@ -65,17 +66,17 @@ export function starter(): Deck {
     b = false,
   ) => shape("text", x, y, w, Math.round(size * 1.7), c, text, size, b);
   return {
-    title: "去看海的路上",
+    title: L("去看海的路上", "Journey to the Coast"),
     slides: [
       slide("#233044", [
         img(0),
-        txt("去看海的路上", 86, 114, 940, 90, "#ffffff", true),
+        txt(L("去看海的路上", "Journey to the Coast"), 86, 114, 940, 90, "#ffffff", true),
         txt("A JOURNEY TO THE COAST", 94, 258, 660, 26),
-        txt("十月  /  东岸手记", 94, 596, 860, 23),
+        txt(L("十月  /  东岸手记", "October  /  East Shore Notes"), 94, 596, 860, 23),
       ]),
       slide("#f7f5ef", [
         img(1, 650, 0, 630, 720),
-        txt("海岸与风", 76, 206, 520, 68, "#183941", true),
+        txt(L("海岸与风", "Coast & Wind"), 76, 206, 520, 68, "#183941", true),
         shape(
           "text",
           78,
@@ -83,20 +84,23 @@ export function starter(): Deck {
           500,
           200,
           "#37575b",
-          "每一段海岸都有自己的节奏。\n当潮水退去，岩石、沙纹和风的方向，\n都比地图上的线条更清楚。",
+          L(
+            "每一段海岸都有自己的节奏。\n当潮水退去，岩石、沙纹和风的方向，\n都比地图上的线条更清楚。",
+            "Every coastline keeps its own rhythm.\nWhen the tide recedes, rocks, ripples, and wind\nspeak clearer than lines on any map.",
+          ),
           27,
         ),
       ]),
       slide("#19363d", [
-        txt("从清晨到日落", 72, 70, 1040, 56, "#ffffff", true),
-        ...["薄雾", "暮色", "月升"].flatMap((a, i) => [
+        txt(L("从清晨到日落", "From Dawn to Dusk"), 72, 70, 1040, 56, "#ffffff", true),
+        ...[L("薄雾", "Mist"), L("暮色", "Dusk"), L("月升", "Moonrise")].flatMap((a, i) => [
           img([1, 0, 2][i], 74 + i * 388, 220, 356, 274),
           txt(a, 76 + i * 388, 524, 340, 32),
         ]),
       ]),
       slide("#182242", [
         img(2),
-        txt("下一站，沿岸向北。", 80, 130, 1150, 69, "#ffffff", true),
+        txt(L("下一站，沿岸向北。", "Next stop, north along the shore."), 80, 130, 1150, 69, "#ffffff", true),
       ]),
     ],
   };
@@ -270,6 +274,7 @@ export async function importDeck(file: File): Promise<Deck> {
     }
     slides.push(page);
   }
-  if (!slides.length) throw Error("未找到可编辑的幻灯片");
+  if (!slides.length)
+    throw Error(L("未找到可编辑的幻灯片", "No editable slides found"));
   return { title: file.name.replace(/\.pptx$/i, ""), slides };
 }

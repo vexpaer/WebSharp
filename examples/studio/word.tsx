@@ -48,8 +48,10 @@ import {
   useApp,
   dataURL,
 } from "./common";
+import { L, useLang } from "./i18n";
 import { readDoc, writeDoc } from "./docx";
 import "./word.css";
+
 const Typography = TextStyle.extend({
   addAttributes() {
     return {
@@ -68,20 +70,27 @@ const Typography = TextStyle.extend({
     };
   },
 });
+
 const sample = () => ({
-  title: "海岸观察笔记",
-  html: "<h1>潮水退去以后</h1><p><em>海岸观察笔记　·　十月，东岸</em></p><p>天还没亮，潮水已经退到了防波堤的尽头。沿着湿润的沙滩往北走，脚下偶尔传来空心的轻响。那是昨夜留在沙面上的一层薄壳，还来不及被风吹散。</p><h2>潮间带的清晨</h2><p>我们把第一根标尺插在岩石旁。一个小时里，水线缓慢移动了三次。退潮时露出的浅水洼里，细小的虾群在海藻的阴影下聚拢。只要稍微蹲低一点，就能看见它们透明的触须。</p><blockquote><p>同一片海滩，每天只有几分钟看起来像昨天。</p></blockquote><h2>下一次出发</h2><ul><li><p>在同一块礁石旁记录水线和风向。</p></li><li><p>沿北侧步道拍摄固定机位的照片。</p></li><li><p>带上细头铅笔和防水记录纸。</p></li></ul><p></p>",
+  title: L("海岸观察笔记", "Coastal Field Notes"),
+  html: L(
+    "<h1>潮水退去以后</h1><p><em>海岸观察笔记　·　十月，东岸</em></p><p>天还没亮，潮水已经退到了防波堤的尽头。沿着湿润的沙滩往北走，脚下偶尔传来空心的轻响。那是昨夜留在沙面上的一层薄壳，还来不及被风吹散。</p><h2>潮间带的清晨</h2><p>我们把第一根标尺插在岩石旁。一个小时里，水线缓慢移动了三次。退潮时露出的浅水洼里，细小的虾群在海藻的阴影下聚拢。只要稍微蹲低一点，就能看见它们透明的触须。</p><blockquote><p>同一片海滩，每天只有几分钟看起来像昨天。</p></blockquote><h2>下一次出发</h2><ul><li><p>在同一块礁石旁记录水线和风向。</p></li><li><p>沿北侧步道拍摄固定机位的照片。</p></li><li><p>带上细头铅笔和防水记录纸。</p></li></ul><p></p>",
+    "<h1>After the Tide Recedes</h1><p><em>Coastal Field Notes · October, East Shore</em></p><p>Before dawn, the tide has already retreated to the end of the breakwater. Walking north along the damp sand, hollow crackles echo underfoot from thin shells left overnight.</p><h2>Morning in the Intertidal Zone</h2><p>We planted the first marker beside the rock ledge. Within an hour the waterline shifted three times. In shallow tide pools, translucent shrimp gathered in the shade of kelp.</p><blockquote><p>The same shoreline looks like yesterday for only a few minutes each day.</p></blockquote><h2>Next Expedition</h2><ul><li><p>Log the waterline and wind direction beside the same reef.</p></li><li><p>Capture tripod-aligned photos along the north trail.</p></li><li><p>Pack fine-tip pencils and waterproof field paper.</p></li></ul><p></p>",
+  ),
 });
+
 function Word() {
   const project = useProject("studio.word.1", sample);
   return project.ready ? <Writer project={project} /> : null;
 }
+
 function Writer({
   project: p,
 }: {
   project: ReturnType<typeof useProject<ReturnType<typeof sample>>>;
 }) {
   const { run, notice } = useApp();
+  const { t } = useLang();
   const [scale, zoom] = useState(100),
     [outline, toggle] = useState(innerWidth > 930),
     [find, search] = useState(false),
@@ -105,7 +114,9 @@ function Writer({
     content: p.data.html,
     onUpdate: ({ editor }) =>
       p.change((d) => ({ ...d, html: editor.getHTML() }), false),
-    editorProps: { attributes: { "aria-label": "正文", spellcheck: "false" } },
+    editorProps: {
+      attributes: { "aria-label": L("正文", "Document body"), spellcheck: "false" },
+    },
   });
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -116,7 +127,12 @@ function Writer({
         }
         if (e.key === "s") {
           e.preventDefault();
-          notice("自动保存已开启，可从导出菜单下载文稿");
+          notice(
+            L(
+              "自动保存已开启，可从导出菜单下载文稿",
+              "Auto-save is enabled; use the Export menu to download",
+            ),
+          );
         }
       }
     };
@@ -174,30 +190,46 @@ function Writer({
           <>
             <Files
               reset={() => {
-                if (confirm("新建文稿会替换当前草稿，是否继续？"))
-                  load("未命名文稿", "<p></p>");
+                if (
+                  confirm(
+                    t(
+                      "新建文稿会替换当前草稿，是否继续？",
+                      "Create a blank document and replace the current draft?",
+                    ),
+                  )
+                )
+                  load(t("未命名文稿", "Untitled Document"), "<p></p>");
               }}
               accept=".docx,.txt,.html,.htm"
               open={async (f) => {
                 const html = await readDoc(f);
-                if (confirm("打开文件并替换当前草稿？"))
+                if (
+                  confirm(
+                    t(
+                      "打开文件并替换当前草稿？",
+                      "Open file and replace the current draft?",
+                    ),
+                  )
+                )
                   load(f.name.replace(/\.[^.]+$/, ""), html);
               }}
               extra={
                 <button onClick={() => load(sample().title, sample().html)}>
-                  载入示例
+                  {t("载入示例", "Load Sample")}
                 </button>
               }
             />
             <div className="history line">
-              {btn("撤销", Undo2, () => chain().undo().run())}
-              {btn("重做", Redo2, () => chain().redo().run())}
+              {btn(t("撤销", "Undo"), Undo2, () => chain().undo().run())}
+              {btn(t("重做", "Redo"), Redo2, () => chain().redo().run())}
             </div>
           </>
         }
       >
-        {btn("查找和替换", Search, () => search(!find))}
-        {btn("打印或存为 PDF", Printer, () => window.print())}
+        {btn(t("查找和替换", "Find and Replace"), Search, () => search(!find))}
+        {btn(t("打印或存为 PDF", "Print or Save PDF"), Printer, () =>
+          window.print(),
+        )}
         <Export
           items={{
             [title + ".docx"]: () => writeDoc(ed.getHTML(), title),
@@ -221,10 +253,12 @@ function Writer({
           if ((e.target as HTMLElement).closest("button")) e.preventDefault();
         }}
       >
-        {btn("文档大纲", PanelLeft, () => toggle(!outline))}
+        {btn(t("文档大纲", "Document Outline"), PanelLeft, () =>
+          toggle(!outline),
+        )}
         <div className="divider" />
         <select
-          aria-label="段落样式"
+          aria-label={t("段落样式", "Paragraph style")}
           value={ed.getAttributes("heading").level || 0}
           onChange={(e) => {
             const level = Number(e.target.value) as 1 | 2 | 3;
@@ -232,35 +266,42 @@ function Writer({
             else chain().setParagraph().run();
           }}
         >
-          {["正文", "标题 1", "标题 2", "标题 3"].map((s, i) => (
-            <option key={s} value={i}>
+          {[
+            t("正文", "Normal"),
+            t("标题 1", "Heading 1"),
+            t("标题 2", "Heading 2"),
+            t("标题 3", "Heading 3"),
+          ].map((s, i) => (
+            <option key={i} value={i}>
               {s}
             </option>
           ))}
         </select>
         <select
-          aria-label="字体"
+          aria-label={t("字体", "Font family")}
           value={ed.getAttributes("textStyle").fontFamily || ""}
           onChange={(e) =>
             chain().setMark("textStyle", { fontFamily: e.target.value }).run()
           }
         >
-          <option value="">系统字体</option>
-          <option value="Microsoft YaHei">微软雅黑</option>
-          <option value="SimSun">宋体</option>
-          <option value="KaiTi">楷体</option>
+          <option value="">{t("系统字体", "System Font")}</option>
+          <option value="Microsoft YaHei">
+            {t("微软雅黑", "Microsoft YaHei")}
+          </option>
+          <option value="SimSun">{t("宋体", "SimSun")}</option>
+          <option value="KaiTi">{t("楷体", "KaiTi")}</option>
           <option value="Georgia">Georgia</option>
           <option value="Arial">Arial</option>
           <option value="Consolas">Consolas</option>
         </select>
         <select
-          aria-label="字号"
+          aria-label={t("字号", "Font size")}
           value={ed.getAttributes("textStyle").fontSize || ""}
           onChange={(e) =>
             chain().setMark("textStyle", { fontSize: e.target.value }).run()
           }
         >
-          <option value="">字号</option>
+          <option value="">{t("字号", "Size")}</option>
           {[9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 56, 72].map(
             (size) => (
               <option key={size} value={size + "pt"}>
@@ -270,56 +311,70 @@ function Writer({
           )}
         </select>
         <div className="divider" />
-        {btn("粗体", Bold, () => chain().toggleBold().run(), "bold")}
-        {btn("斜体", Italic, () => chain().toggleItalic().run(), "italic")}
+        {btn(t("粗体", "Bold"), Bold, () => chain().toggleBold().run(), "bold")}
         {btn(
-          "下划线",
+          t("斜体", "Italic"),
+          Italic,
+          () => chain().toggleItalic().run(),
+          "italic",
+        )}
+        {btn(
+          t("下划线", "Underline"),
           Under,
           () => chain().toggleUnderline().run(),
           "underline",
         )}
         {btn(
-          "删除线",
+          t("删除线", "Strikethrough"),
           Strikethrough,
           () => chain().toggleStrike().run(),
           "strike",
         )}
         <input
           type="color"
-          title="文字颜色"
+          title={t("文字颜色", "Text color")}
           value={ed.getAttributes("textStyle").color || "#202126"}
           onChange={(e) => chain().setColor(e.target.value).run()}
         />
         <div className="divider" />
-        {btn("左对齐", AlignLeft, () => chain().setTextAlign("left").run())}
-        {btn("居中", AlignCenter, () => chain().setTextAlign("center").run())}
-        {btn("右对齐", AlignRight, () => chain().setTextAlign("right").run())}
+        {btn(t("左对齐", "Align Left"), AlignLeft, () =>
+          chain().setTextAlign("left").run(),
+        )}
+        {btn(t("居中", "Align Center"), AlignCenter, () =>
+          chain().setTextAlign("center").run(),
+        )}
+        {btn(t("右对齐", "Align Right"), AlignRight, () =>
+          chain().setTextAlign("right").run(),
+        )}
         <div className="divider" />
         {btn(
-          "项目符号",
+          t("项目符号", "Bullet List"),
           List,
           () => chain().toggleBulletList().run(),
           "bulletList",
         )}
         {btn(
-          "编号",
+          t("编号", "Numbered List"),
           ListOrdered,
           () => chain().toggleOrderedList().run(),
           "orderedList",
         )}
         {btn(
-          "引用",
+          t("引用", "Blockquote"),
           Quote,
           () => chain().toggleBlockquote().run(),
           "blockquote",
         )}
         <div className="divider" />
         {btn(
-          "插入链接",
+          t("插入链接", "Insert Link"),
           Link2,
           () => {
             const href = prompt(
-              "输入 HTTPS 链接，留空移除",
+              t(
+                "输入 HTTPS 链接，留空移除",
+                "Enter an HTTPS URL (leave empty to remove)",
+              ),
               ed.getAttributes("link").href || "https://",
             );
             if (href === "") chain().unsetLink().run();
@@ -328,7 +383,7 @@ function Writer({
           },
           "link",
         )}
-        {btn("插入图片", ImagePlus, () =>
+        {btn(t("插入图片", "Insert Image"), ImagePlus, () =>
           run(async () => {
             const [f] = await choose("image/jpeg,image/png,image/webp");
             if (f)
@@ -337,16 +392,26 @@ function Writer({
                 .run();
           }),
         )}
-        {btn("插入表格", Table2, () =>
+        {btn(t("插入表格", "Insert Table"), Table2, () =>
           chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
         )}
         {ed.isActive("table") && (
           <>
-            <button onClick={() => chain().addRowAfter().run()}>加行</button>
-            <button onClick={() => chain().addColumnAfter().run()}>加列</button>
-            <button onClick={() => chain().deleteRow().run()}>删行</button>
-            <button onClick={() => chain().deleteColumn().run()}>删列</button>
-            {btn("删除表格", Trash2, () => chain().deleteTable().run())}
+            <button onClick={() => chain().addRowAfter().run()}>
+              {t("加行", "+ Row")}
+            </button>
+            <button onClick={() => chain().addColumnAfter().run()}>
+              {t("加列", "+ Col")}
+            </button>
+            <button onClick={() => chain().deleteRow().run()}>
+              {t("删行", "- Row")}
+            </button>
+            <button onClick={() => chain().deleteColumn().run()}>
+              {t("删列", "- Col")}
+            </button>
+            {btn(t("删除表格", "Delete Table"), Trash2, () =>
+              chain().deleteTable().run(),
+            )}
           </>
         )}
       </div>
@@ -354,7 +419,7 @@ function Writer({
         <div className="toolbar search">
           <input
             autoFocus
-            placeholder="查找"
+            placeholder={t("查找", "Find")}
             value={term}
             onChange={(e) => {
               query(e.target.value);
@@ -365,11 +430,11 @@ function Writer({
               if (e.key === "Escape") search(false);
             }}
           />
-          <small>{hits.length} 项</small>
-          {btn("上一个", ChevronUp, () => go(index - 1))}
-          {btn("下一个", ChevronDown, () => go(index + 1))}
+          <small>{t(`${hits.length} 项`, `${hits.length} matches`)}</small>
+          {btn(t("上一个", "Previous"), ChevronUp, () => go(index - 1))}
+          {btn(t("下一个", "Next"), ChevronDown, () => go(index + 1))}
           <input
-            placeholder="替换为"
+            placeholder={t("替换为", "Replace with")}
             value={replacement}
             onChange={(e) => replace(e.target.value)}
           />
@@ -383,15 +448,15 @@ function Writer({
               focus(0);
             }}
           >
-            全部替换
+            {t("全部替换", "Replace All")}
           </button>
-          {btn("关闭查找", X, () => search(false))}
+          {btn(t("关闭查找", "Close Find"), X, () => search(false))}
         </div>
       )}
       <div className="desk fill">
         {outline && (
           <aside className="pane">
-            <h3>文档大纲</h3>
+            <h3>{t("文档大纲", "Outline")}</h3>
             {headings.map((h) => (
               <button
                 key={h.pos}
@@ -406,7 +471,11 @@ function Writer({
                 {h.text}
               </button>
             ))}
-            {!headings.length && <small>添加标题后会显示在这里</small>}
+            {!headings.length && (
+              <small>
+                {t("添加标题后会显示在这里", "Headings will appear here")}
+              </small>
+            )}
           </aside>
         )}
         <div className="paperScroll scroll fill">
@@ -416,20 +485,20 @@ function Writer({
         </div>
       </div>
       <footer className="foot">
-        <span>{count} 字符</span>
+        <span>{t(`${count} 字符`, `${count} chars`)}</span>
         <span>·</span>
         {p.status}
         <div className="fill" />
-        {btn("缩小", Minus, () => zoom(Math.max(40, scale - 10)))}
+        {btn(t("缩小", "Zoom Out"), Minus, () => zoom(Math.max(40, scale - 10)))}
         <input
           type="range"
-          aria-label="缩放"
+          aria-label={t("缩放", "Zoom")}
           min="40"
           max="180"
           value={scale}
           onChange={(e) => zoom(+e.target.value)}
         />
-        {btn("放大", Plus, () => zoom(Math.min(180, scale + 10)))}
+        {btn(t("放大", "Zoom In"), Plus, () => zoom(Math.min(180, scale + 10)))}
         <button onClick={() => zoom(100)}>{scale}%</button>
       </footer>
     </div>

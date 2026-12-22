@@ -1,5 +1,6 @@
 import { Muxer, ArrayBufferTarget } from "mp4-muxer";
 import { Player, timeline, type Film } from "./film";
+import { L } from "./i18n";
 const sampleRate = 48000,
   fps = 30;
 async function mix(f: Film, duration: number, signal: AbortSignal) {
@@ -27,7 +28,12 @@ async function mix(f: Film, duration: number, signal: AbortSignal) {
       );
     } catch {
       if (asset.type === "audio")
-        throw Error("无法解码配乐，请使用实时录制或本机 FFmpeg。");
+        throw Error(
+          L(
+            "无法解码配乐，请使用实时录制或本机 FFmpeg。",
+            "Cannot decode audio track; use live recording or native FFmpeg.",
+          ),
+        );
     }
   }
   const attach = (
@@ -92,7 +98,12 @@ export async function encode(
     !(await VideoEncoder.isConfigSupported(videoConfig)).supported ||
     !(await AudioEncoder.isConfigSupported(audioConfig)).supported
   )
-    throw Error("当前设备不支持 H.264/AAC 编码，请选择实时录制或本机导出。");
+    throw Error(
+      L(
+        "当前设备不支持 H.264/AAC 编码，请选择实时录制或本机导出。",
+        "H.264/AAC WebCodecs encoding is unavailable on this device. Use live recording or native export.",
+      ),
+    );
   const target = new ArrayBufferTarget();
   const mux = new Muxer({
     target,
@@ -153,7 +164,10 @@ export async function encode(
       const el = span && p.media.get(span.c.asset)?.el;
       if (el instanceof HTMLVideoElement && el.seeking) {
         await new Promise<void>((ok, no) => {
-          const timer = setTimeout(() => no(Error("视频定位超时")), 8000);
+          const timer = setTimeout(
+            () => no(Error(L("视频定位超时", "Video seek timed out"))),
+            8000,
+          );
           el.addEventListener(
             "seeked",
             () => {

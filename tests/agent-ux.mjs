@@ -12,16 +12,24 @@ const errors = [];
 mkdirSync("dist/qa", { recursive: true });
 
 try {
-  // 7. Verify all Studio & SDK example HTML pages embed inline SVG favicons
-  for (const name of ["agent", "code", "video", "word", "ppt"]) {
+  // 1. Verify all 7 Studio & 3 SDK example HTML pages embed inline SVG favicons & styles
+  for (const name of [
+    "agent",
+    "code",
+    "video",
+    "word",
+    "ppt",
+    "illustrator",
+    "prompts",
+  ]) {
     const html = readFileSync(
-      resolve("release/Positron-Studio/" + name + ".html"),
+      resolve("release/WebSharp-Studio/" + name + ".html"),
       "utf8",
     );
     assert.match(
       html,
       /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/,
-      `Missing favicon in release/Positron-Studio/${name}.html`,
+      `Missing favicon in release/WebSharp-Studio/${name}.html`,
     );
     assert.match(html, /<style>/, `Missing inlined style in ${name}.html`);
   }
@@ -38,7 +46,8 @@ try {
   }
 
   const page = await browser.newPage({
-    viewport: { width: 1360, height: 860 },
+    viewport: { width: 1400, height: 880 },
+    locale: "zh-CN",
   });
   page.setDefaultTimeout(7000);
   page.on("pageerror", (e) => {
@@ -47,17 +56,15 @@ try {
   });
 
   await page.goto(
-    pathToFileURL(resolve("release/Positron-Studio/agent.html")).href,
+    pathToFileURL(resolve("release/WebSharp-Studio/agent.html")).href,
   );
   await page.locator(".composer textarea").waitFor();
 
-  // Verify favicon in live DOM
+  // Verify favicon & default dark theme + comfortable wide layout
   assert.match(
     await page.locator('link[rel="icon"]').getAttribute("href"),
     /^data:image\/svg\+xml,/,
   );
-
-  // Verify default dark theme + comfortable wide layout (> 900px on 1360px viewport)
   assert.equal(
     await page.evaluate(() => document.documentElement.dataset.theme),
     "dark",
@@ -67,6 +74,54 @@ try {
     composerBox && composerBox.width >= 960,
     `Expected wider composer area (>=960px), got ${composerBox?.width}`,
   );
+
+  // Verify bottom-left workspace address & permission button styling (no background, non-bold address)
+  const bottomLeftStyles = await page.evaluate(() => {
+    const ws = document.querySelector(".wsBtn");
+    const perm = document.querySelector(".permBtn");
+    const wsCs = ws ? getComputedStyle(ws) : null;
+    const permCs = perm ? getComputedStyle(perm) : null;
+    return {
+      wsBg: wsCs?.backgroundColor,
+      wsWeight: Number(wsCs?.fontWeight || 0),
+      permBg: permCs?.backgroundColor,
+    };
+  });
+  assert.equal(
+    bottomLeftStyles.wsBg,
+    "rgba(0, 0, 0, 0)",
+    `Workspace button should have no background, got ${bottomLeftStyles.wsBg}`,
+  );
+  assert(
+    bottomLeftStyles.wsWeight <= 400,
+    `Workspace button should not be bold, got weight ${bottomLeftStyles.wsWeight}`,
+  );
+  assert.equal(
+    bottomLeftStyles.permBg,
+    "rgba(0, 0, 0, 0)",
+    `Permission button should have no background, got ${bottomLeftStyles.permBg}`,
+  );
+
+  // Verify bottom-right model selector opens Codex-style popover (NOT full settings dialog) and displays reasoning effort
+  const modelBtn = page.locator(".modelBtn");
+  await modelBtn.waitFor();
+  await modelBtn.click();
+  await page.locator(".codexModelPop").waitFor();
+  assert.equal(
+    await page.locator("dialog.agentSettingsDialog[open]").count(),
+    0,
+    "Clicking model button must open Codex popover, not full Settings dialog",
+  );
+  await page.locator(".codexEffortGrid button", { hasText: "极高" }).click();
+  assert.match(await modelBtn.innerText(), /极高/);
+  await page.screenshot({ path: "dist/qa/agent-codex-popover.png" });
+  await page.keyboard.press("Escape");
+
+  // Verify live /command recognition highlight chip while typing
+  const textarea = page.locator(".composer textarea");
+  await textarea.fill("/swarm hello");
+  await page.locator(".cmdInlineMark").waitFor();
+  assert.match(await page.locator(".cmdInlineMark").innerText(), /\/swarm/);
 
   // Verify permission mode selector (Ask -> Auto -> Full Access -> /mode ask)
   const permBtn = page.locator(".permBtn");
@@ -78,7 +133,6 @@ try {
   await permBtn.click();
   await page.getByRole("menuitemradio", { name: /Full Access/ }).click();
   assert.match(await permBtn.innerText(), /Full Access/);
-  const textarea = page.locator(".composer textarea");
   await textarea.fill("/mode ask");
   await textarea.press("Enter");
   assert.match(await permBtn.innerText(), /Ask/);
@@ -95,7 +149,7 @@ try {
     const tx = db.transaction("keyval", "readwrite");
     const sampleThread = {
       id: "codex-turn-fold-demo",
-      title: "重构 Positron Agent 体验并补齐测试",
+      title: "重构 Web# Agent 体验并补齐测试",
       cwd: "C:\\workspace\\positron",
       updatedAt: Date.now(),
       messages: [
@@ -108,7 +162,7 @@ try {
         {
           role: "user",
           content:
-            "帮我把思考和命令一起折叠进 Worked for，去掉思考下的复制按钮，并加上 Fork 与本地存储迁移。",
+            "/swarm 帮我把思考和命令一起折叠进 Worked for，去掉思考下的复制按钮，并加上 Fork 与本地存储迁移。",
         },
         {
           role: "assistant",
@@ -258,7 +312,7 @@ try {
           reasoning: "核对完毕，整理最终汇报给用户。",
           reasoningMs: 900,
           content:
-            '已经完成 **Positron Agent** 全部 7 项升级：\n\n```ts\nexport type WidthMode = "compact" | "comfortable" | "wide" | "full";\n```\n\n- 思考过程与工具步骤已合并进 `Worked for ...` 统一折叠条，不再出现孤立的复制按钮\n- 连续只读探查自动合并为子分组，展开清爽有序\n- 消息底部保留 **复制 / Fork**，已移除重新生成按钮',
+            '已经完成 **Web# Agent** 全部升级：\n\n```ts\nexport type WidthMode = "compact" | "comfortable" | "wide" | "full";\n```\n\n- 思考过程、工具步骤与中间汇报已合并进 `Worked for ...` 统一折叠条\n- 右侧检查器支持 Diff / 蜂群与子 Agent / 上下文分布 / 文件\n- 消息底部保留 **复制 / Fork**',
           meta: { kind: "report", turnDurationMs: 615000 },
         },
       ],
@@ -274,29 +328,50 @@ try {
   await page.reload();
   await page.locator(".turnWorkTray").waitFor();
 
-  // 3. Completed turn with final report MUST auto-collapse into "Worked for 10m 15s"
+  // Verify recognized /command pill rendered in sent user message
+  assert.match(await page.locator(".user .cmdPill").innerText(), /\/swarm/);
+
+  // Verify Antigravity-style ChangesReviewBar above composer ("1 个文件已变更 +10 -2") & expandable review
+  const changesBar = page.locator(".changesBar");
+  await changesBar.waitFor();
+  assert.match(await changesBar.innerText(), /\+10/);
+  assert.match(await changesBar.innerText(), /-2/);
+  await page.locator(".changesBarToggle").click();
+  await page.locator(".changesFileList").waitFor();
+  assert.match(await page.locator(".changesFileList").innerText(), /local-html\.mjs/);
+  await page.locator(".changesReviewBtn").click();
+  await page.locator(".rightSidebar").waitFor();
+  assert.match(await page.locator(".rightSidebar").innerText(), /local-html\.mjs/);
+
+  // Verify Right Inspector Sidebar Context tab (Claude Code style 100-dot grid + breakdown)
+  await page.locator(".inspectorTabs button", { hasText: "上下文" }).click();
+  await page.locator(".ctxDotGrid").waitFor();
+  assert.equal(await page.locator(".ctxDot").count(), 100);
+  await page.screenshot({ path: "dist/qa/agent-sidebar-context.png" });
+  // Close sidebar so layout assertions stay clean
+  await page.locator('button[aria-label="关闭右侧边栏"]').click();
+
+  // Completed turn with final report MUST auto-collapse into "Worked for 10m 15s"
   const trayHead = page.locator(".turnWorkHead");
   assert.equal(await trayHead.getAttribute("aria-expanded"), "false");
   assert.match(await trayHead.innerText(), /Worked for 10m 15s/);
   await page.screenshot({ path: "dist/qa/agent-worked-collapsed.png" });
 
-  // 1 & 2. Expand "Worked for ..." -> thinking + merged explore group + edit + failed command + note all live inside!
+  // Expand "Worked for ..." -> thinking + merged explore group + edit + failed command + intermediate report all live inside!
   await trayHead.click();
   assert.equal(await trayHead.getAttribute("aria-expanded"), "true");
   assert.equal(await page.locator(".thinkStep").count(), 2);
-  // Zero copy buttons inside thinking steps or work tray!
   assert.equal(
     await page.locator(".turnWorkTray button[aria-label='复制']").count(),
     0,
   );
-  // Consecutive read steps merged into exploreSubGroup ("查阅了 2 项")
   assert.match(
     await page.locator(".exploreSubGroup").innerText(),
     /查阅了 2 项/,
   );
   await page.screenshot({ path: "dist/qa/agent-worked-expanded.png" });
 
-  // 6. Final assistant message has Copy + Fork, and NO Regenerate ("重新生成")
+  // Final assistant message has Copy + Fork, and NO Regenerate ("重新生成")
   const finalActions = page.locator("article.assistant .messageActions").last();
   assert.equal(
     await finalActions.locator("button[aria-label='复制']").count(),
@@ -308,20 +383,42 @@ try {
   );
   assert.equal(await page.locator("button[aria-label='重新生成']").count(), 0);
 
-  // Test clicking Fork creates a new branched conversation!
+  // Test clicking Fork creates a new branched conversation
   await finalActions.locator("button[aria-label='Fork']").click();
   await page.locator(".toast").getByText("已从此处创建分支对话").waitFor();
   assert.match(await page.locator(".headline input").inputValue(), /^Fork · /);
 
-  // 4. Open Antigravity-style 2-column Settings dialog & verify GPT OAuth, Computer Use, Storage Migration, and Appearance tabs
+  // Open spacious Settings dialog & verify size >= 800px and NO bold fonts anywhere inside!
   await page.getByRole("button", { name: "模型设置" }).click();
-  await page.locator(".settingsNav").waitFor();
+  const dlg = page.locator("dialog.agentSettingsDialog");
+  await dlg.waitFor();
+  const dlgBox = await dlg.boundingBox();
+  assert(
+    dlgBox && dlgBox.width >= 820,
+    `Expected spacious Settings dialog (>=820px wide), got ${dlgBox?.width}`,
+  );
+  const maxSettingsWeight = await dlg.evaluate((el) => {
+    let maxW = 0;
+    for (const node of el.querySelectorAll("*")) {
+      const w = Number(getComputedStyle(node).fontWeight || 400);
+      if (w > maxW) maxW = w;
+    }
+    return maxW;
+  });
+  assert(
+    maxSettingsWeight <= 400,
+    `Settings dialog must have no bold fonts (<=400), found font-weight ${maxSettingsWeight}`,
+  );
 
   // Verify GPT OAuth login mode toggle + model chips
   await page.getByRole("button", { name: "ChatGPT / GPT 账号登录" }).click();
   await page.getByRole("button", { name: "使用 ChatGPT 账号登录" }).waitFor();
   await page.getByRole("button", { name: "gpt-5.3-codex" }).waitFor();
   await page.getByRole("button", { name: "自定义 API（OpenAI 兼容）" }).click();
+
+  // Configure mock API and test editing Settings WHILE busy + live shimmer "Working..."
+  await dlg.locator("input").nth(0).fill("http://127.0.0.1:45678");
+  await dlg.locator("input").nth(2).fill("mock-model");
 
   // Verify Computer Use section in Permissions tab
   await page.locator(".settingsNav button", { hasText: "权限与安全" }).click();
@@ -337,9 +434,130 @@ try {
   await page.screenshot({ path: "dist/qa/agent-settings-appearance.png" });
   await page.getByRole("button", { name: "完成" }).click();
 
+  // Verify editing Settings while Agent is actively working + Codex shimmer Working...
+  let releaseStream;
+  const streamGate = new Promise((res) => (releaseStream = res));
+  await page.route("http://127.0.0.1:45678/**", async (r) => {
+    await streamGate;
+    await r.fulfill({
+      contentType: "text/event-stream",
+      body:
+        "data: " +
+        JSON.stringify({
+          choices: [{ delta: { content: "Live-settings-ok" } }],
+        }) +
+        "\n\ndata: [DONE]\n\n",
+    });
+  });
+  await textarea.fill("Check live settings during run");
+  await textarea.press("Enter");
+  await page.locator(".shimmerText").waitFor();
+  // Settings button MUST remain clickable while busy!
+  await page.getByRole("button", { name: "模型设置" }).click();
+  await dlg.waitFor();
+  await page.getByRole("button", { name: "完成" }).click();
+  releaseStream();
+  await page.getByText("Live-settings-ok").waitFor();
+
+  await page.close();
+
+  // 2. Verify automatic English i18n (en-US browser locale) on Agent
+  const enPage = await browser.newPage({
+    viewport: { width: 1360, height: 860 },
+    locale: "en-US",
+  });
+  enPage.setDefaultTimeout(7000);
+  enPage.on("pageerror", (e) => errors.push(e.message));
+  await enPage.goto(
+    pathToFileURL(resolve("release/WebSharp-Studio/agent.html")).href,
+  );
+  await enPage.getByRole("button", { name: "Settings" }).waitFor();
+  await enPage.getByRole("button", { name: "New Chat" }).waitFor();
+  // Verify manual language toggle in header switches to Chinese immediately
+  await enPage.locator(".langBtn").click();
+  await enPage.getByRole("button", { name: "简体中文" }).click();
+  await enPage.getByRole("button", { name: "模型设置" }).waitFor();
+  await enPage.close();
+
+  // 3. Verify Illustrator vector editor (zh-CN + en-US + drawing + SVG export)
+  const aiPage = await browser.newPage({
+    viewport: { width: 1400, height: 880 },
+    locale: "en-US",
+  });
+  aiPage.setDefaultTimeout(7000);
+  aiPage.on("pageerror", (e) => errors.push(e.message));
+  await aiPage.goto(
+    pathToFileURL(resolve("release/WebSharp-Studio/illustrator.html")).href,
+  );
+  await aiPage.locator("svg.aiSvgHost").first().waitFor();
+  await aiPage.getByText("Layers").first().waitFor();
+  // Switch to Rectangle tool (M) and drag on canvas to draw a new shape
+  await aiPage.keyboard.press("m");
+  const svgBox = await aiPage
+    .locator("svg.aiSvgHost")
+    .first()
+    .boundingBox();
+  assert(svgBox && svgBox.width > 200, "Illustrator SVG canvas must render");
+  await aiPage.mouse.move(svgBox.x + 120, svgBox.y + 120);
+  await aiPage.mouse.down();
+  await aiPage.mouse.move(svgBox.x + 240, svgBox.y + 200, { steps: 4 });
+  await aiPage.mouse.up();
+  await aiPage.screenshot({ path: "dist/qa/illustrator.png" });
+  // Switch to Direct Selection (A) without error
+  await aiPage.keyboard.press("a");
+  // Export SVG download
+  await aiPage.getByRole("button", { name: "Export" }).click();
+  const [svgDl] = await Promise.all([
+    aiPage.waitForEvent("download"),
+    aiPage.getByRole("button", { name: /SVG/ }).first().click(),
+  ]);
+  assert.match(svgDl.suggestedFilename(), /\.svg$/i);
+  await aiPage.close();
+
+  // 4. Verify Prompt Notebook (en-US + variables playground + versions diff + Send to Agent handoff)
+  const pnCtx = await browser.newContext({
+    viewport: { width: 1400, height: 880 },
+    locale: "en-US",
+  });
+  const pnPage = await pnCtx.newPage();
+  pnPage.setDefaultTimeout(7000);
+  pnPage.on("pageerror", (e) => errors.push(e.message));
+  await pnPage.goto(
+    pathToFileURL(resolve("release/WebSharp-Studio/prompts.html")).href,
+  );
+  await pnPage.getByRole("button", { name: "New Prompt" }).waitFor();
+  await pnPage.locator('[data-testid="prompt-preview"]').waitFor();
+  // Edit variable input in Playground and verify live preview updates
+  const langVarInput = pnPage
+    .locator(".pnVarField", { hasText: "language" })
+    .locator("input, textarea")
+    .first();
+  await langVarInput.fill("Rust2026");
+  await pnPage
+    .locator('[data-testid="prompt-preview"]')
+    .getByText("Rust2026")
+    .first()
+    .waitFor();
+  await pnPage.screenshot({ path: "dist/qa/prompts.png" });
+  // Switch to Versions & Diff tab and save a new snapshot
+  await pnPage.getByRole("tab", { name: /Versions/ }).click();
+  await pnPage.locator(".pnDiffBox").waitFor();
+  // Click Send to Agent -> verify handoff arrives in Agent composer!
+  const [agentPopup] = await Promise.all([
+    pnCtx.waitForEvent("page"),
+    pnPage.locator(".pnSendAgentTop").click(),
+  ]);
+  await agentPopup.locator(".composer textarea").waitFor();
+  const handedVal = await agentPopup.locator(".composer textarea").inputValue();
+  assert(
+    handedVal.includes("Rust2026"),
+    `Expected Prompt Notebook handoff in Agent composer, got: ${handedVal.slice(0, 80)}`,
+  );
+  await pnCtx.close();
+
   assert.deepEqual(errors, []);
   console.log(
-    "PASS Agent v2 + Web# 0.3.1 UX: Worked-for turn folding, merged reads, thinking without copy, Copy+Fork without regenerate, wider layout, 2-column settings with GPT OAuth, Computer Use, storage migration, and all 8 favicons",
+    "PASS Agent UX (Codex model/effort popover, non-bold spacious settings, live busy settings, shimmer Working..., ChangesReviewBar, Right Inspector 100-dot Context, /command highlight, Worked-for folding) + auto i18n (zh/en) + Illustrator + Prompt Notebook handoff + all 10 favicons",
   );
 } finally {
   await browser.close();

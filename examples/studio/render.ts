@@ -1,13 +1,16 @@
 import type { Session, Job } from "@positron/sdk";
 import { type Film, Player, timeline } from "./film";
 import { uid } from "./common";
+import { L } from "./i18n";
 
 async function output(job: Job) {
   const result = await job.wait();
   let text = "";
   for await (const e of job.output()) text += new TextDecoder().decode(e.bytes);
   if (result.exitCode !== 0)
-    throw Error(text.slice(-400) || "本地编码器异常退出");
+    throw Error(
+      text.slice(-400) || L("本地编码器异常退出", "Local encoder exited abnormally"),
+    );
   return text;
 }
 function speed(rate: number) {
@@ -29,15 +32,21 @@ export async function render(
     kind: "directory",
     access: "create",
   });
-  if (!path) throw Error("请选择输出目录");
+  if (!path) throw Error(L("请选择输出目录", "Please select an output folder"));
   const exe = await rt.environment.resolve("ffmpeg");
   if (!exe.available)
-    throw Error("找不到 FFmpeg，请安装并加入 PATH 后重启 Web#。");
+    throw Error(
+      L(
+        "找不到 FFmpeg，请安装并加入 PATH 后重启 Web#。",
+        "FFmpeg not found. Install it, add to PATH, and restart Web#.",
+      ),
+    );
   const sep = path.includes("\\") ? "\\" : "/";
   const baseDir = path.replace(/[\\/]+$/, "");
   const dir = baseDir + sep + "Positron-" + uid();
   const filename =
-    film.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 90) || "影片";
+    film.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 90) ||
+    L("影片", "video");
   const out = baseDir + sep + filename + "-" + uid().slice(0, 6) + ".mp4";
   const tmp: string[] = [];
   const spans = timeline(film),
@@ -127,7 +136,7 @@ export async function render(
         rate < 0.25 ||
         rate > 4
       )
-        throw Error("无效音轨参数");
+        throw Error(L("无效音轨参数", "Invalid audio track parameters"));
       args.push("-i", file);
       const label = "a" + labels.length;
       const ramp = Math.min(fade, (end - start) / rate / 2);
@@ -216,7 +225,10 @@ export async function render(
       const el = span && player.media.get(span.c.asset)?.el;
       if (el instanceof HTMLVideoElement && el.seeking) {
         await new Promise<void>((ok, no) => {
-          const timer = setTimeout(() => no(Error("视频定位超时")), 8000);
+          const timer = setTimeout(
+            () => no(Error(L("视频定位超时", "Video seek timed out"))),
+            8000,
+          );
           el.addEventListener(
             "seeked",
             () => {
@@ -230,7 +242,10 @@ export async function render(
       }
       const jpeg = await new Promise<Blob>((ok, no) =>
         canvas.toBlob(
-          (b) => (b ? ok(b) : no(Error("无法生成画面"))),
+          (b) =>
+            b
+              ? ok(b)
+              : no(Error(L("无法生成画面", "Failed to render video frame"))),
           "image/jpeg",
           0.95,
         ),

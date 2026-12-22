@@ -1158,7 +1158,15 @@ test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resi
   }
 
   // Single-HTML WebSharp-Studio outputs embed favicons, Web# titles, Computer Use, and GPT OAuth
-  for (const app of ["agent", "code", "video", "word", "ppt"]) {
+  for (const app of [
+    "agent",
+    "code",
+    "video",
+    "word",
+    "ppt",
+    "illustrator",
+    "prompts",
+  ]) {
     const html = readFileSync(`release/WebSharp-Studio/${app}.html`, "utf8");
     assert.match(html, /<title>Web# · /);
     assert.match(html, /<link rel="icon" type="image\/svg\+xml"/);
@@ -1167,6 +1175,14 @@ test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resi
   assert.ok(
     agentHtml.includes("WebSharpCU"),
     "agent.html must embed Windows C# Computer Use worker",
+  );
+  assert.ok(
+    agentHtml.includes("__WEBSHARP_CU_BOOT__:"),
+    "agent.html must bootstrap Computer Use worker over stdin to stay under Windows 32,767-char CreateProcess limit",
+  );
+  assert.ok(
+    !agentHtml.includes("-EncodedCommand ${"),
+    "agent.html must not pass full worker script via -EncodedCommand",
   );
   assert.ok(
     agentHtml.includes("computer_screenshot"),

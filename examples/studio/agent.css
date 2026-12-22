@@ -1173,7 +1173,67 @@ body.agent .composer:focus-within {
   border-color: var(--edge-strong);
 }
 
+body.agent .composerInputWrap {
+  position: relative;
+}
+
+body.agent .cmdHighlightLayer {
+  position: absolute;
+  inset: 0;
+  padding: 6px 8px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow: hidden;
+  color: transparent;
+}
+
+body.agent .cmdInlineMark {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: transparent;
+  border-radius: 5px;
+  padding: 1px 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+body.agent .recognizedCmdBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+body.agent .cmdPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--accent);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 450;
+  vertical-align: baseline;
+}
+
+body.agent .cmdPill svg {
+  width: 12px;
+  height: 12px;
+}
+
+body.agent .recognizedCmdDesc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 body.agent .composer textarea {
+  position: relative;
+  z-index: 1;
   width: 100%;
   min-height: 54px;
   max-height: 30vh;
@@ -1219,24 +1279,57 @@ body.agent .composerBar .wsBtn,
 body.agent .composerBar .modelBtn {
   color: var(--mute);
   font-size: 12.5px;
+  font-weight: 400;
   min-height: 30px;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border-radius: 9px;
+  background: transparent;
+  border: 0;
+}
+
+body.agent .composerBar .wsBtn {
+  font-weight: 400;
+  background: transparent;
+  color: var(--mute);
 }
 
 body.agent .composerBar .wsBtn.active {
+  font-weight: 400;
   color: var(--text);
-  background: var(--surface-2);
+  background: transparent;
+}
+
+body.agent .composerBar .wsBtn:hover {
+  color: var(--text);
+  background: transparent;
 }
 
 body.agent .composerBar .wsBtn span,
-body.agent .composerBar .modelBtn span {
-  max-width: 150px;
+body.agent .composerBar .modelBtn .modelBtnName {
+  max-width: 165px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Permission Mode Selector (Ask / Auto / Full Access) */
+body.agent .composerBar .modelBtn {
+  gap: 5px;
+  color: var(--text);
+}
+
+body.agent .composerBar .modelBtn:hover {
+  background: var(--hover);
+}
+
+body.agent .modelBtnSep {
+  color: var(--faint);
+}
+
+body.agent .modelBtnEffort {
+  color: var(--mute);
+  font-size: 12px;
+}
+
+/* Permission Mode Selector (Ask / Auto / Full Access) — clean borderless & no fill */
 body.agent .permWrap,
 body.agent .modelPicker {
   position: relative;
@@ -1244,12 +1337,18 @@ body.agent .modelPicker {
 
 body.agent .permBtn {
   min-height: 30px;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border-radius: 9px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 12.5px;
+  font-weight: 400;
   gap: 5px;
+  background: transparent;
   border: 1px solid transparent;
+}
+
+body.agent .permBtn:hover {
+  background: transparent;
+  opacity: 0.85;
 }
 
 body.agent .permBtn svg {
@@ -1259,18 +1358,20 @@ body.agent .permBtn svg {
 
 body.agent .permBtn.perm-ask {
   color: var(--perm-ask);
+  background: transparent;
+  border-color: transparent;
 }
 
 body.agent .permBtn.perm-auto {
   color: var(--perm-auto);
-  background: color-mix(in srgb, var(--perm-auto) 12%, transparent);
-  border-color: color-mix(in srgb, var(--perm-auto) 28%, transparent);
+  background: transparent;
+  border-color: transparent;
 }
 
 body.agent .permBtn.perm-full {
   color: var(--perm-full);
-  background: color-mix(in srgb, var(--perm-full) 14%, transparent);
-  border-color: color-mix(in srgb, var(--perm-full) 34%, transparent);
+  background: transparent;
+  border-color: transparent;
 }
 
 body.agent .permPopover,
@@ -1291,19 +1392,46 @@ body.agent .modelPopover {
   gap: 3px;
 }
 
-body.agent .modelPopover {
+body.agent .modelPopover.codexModelPop {
   left: auto;
   right: 0;
-  min-width: 210px;
-  max-height: 44vh;
+  min-width: 290px;
+  max-width: min(340px, 88vw);
+  padding: 8px;
+  gap: 6px;
+}
+
+body.agent .codexPopSection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+body.agent .codexPopHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+body.agent .codexModelList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
   overflow: auto;
 }
 
 body.agent .modelPopover button {
   width: 100%;
   justify-content: space-between;
-  padding: 7px 10px;
+  padding: 6px 9px;
   font-size: 12.5px;
+  font-weight: 400;
   color: var(--text);
 }
 
@@ -1312,12 +1440,64 @@ body.agent .modelPopover button.active {
   color: var(--accent);
 }
 
+body.agent .codexModelId {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.agent .codexQuickInputRow {
+  padding: 2px 4px;
+}
+
+body.agent .codexQuickInputRow input {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  font-size: 12.5px;
+  padding: 6px 9px;
+}
+
+body.agent .codexPopDivider {
+  height: 1px;
+  background: var(--edge);
+  margin: 2px 0;
+}
+
+body.agent .codexEffortGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+
+body.agent .codexEffortGrid .effortChip {
+  justify-content: center;
+  padding: 5px 4px;
+  min-height: 26px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--mute);
+}
+
+body.agent .codexEffortGrid .effortChip.active {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
 body.agent .modelConfigLink {
   border-top: 1px solid var(--edge);
-  margin-top: 3px;
+  margin-top: 2px;
   padding-top: 8px !important;
   color: var(--mute) !important;
   justify-content: flex-start !important;
+  border-radius: 0 0 8px 8px !important;
 }
 
 body.agent .permPopHead {
@@ -1512,30 +1692,49 @@ body.agent .prompts button:hover {
   background: var(--surface-2);
 }
 
-/* Context Meter Ring */
+/* Accurate SVG Context Meter Ring */
 body.agent .meter {
-  display: grid;
+  display: inline-grid;
   place-items: center;
   position: relative;
   border-radius: 50%;
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
   flex: none;
-  cursor: default;
+  cursor: pointer;
+  background: transparent;
 }
 
-body.agent .meter:before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--surface);
+body.agent .meter:hover {
+  background: var(--hover);
 }
 
-body.agent .meter span {
+body.agent .meterSvg {
+  width: 19px;
+  height: 19px;
+  transform: rotate(-90deg);
+}
+
+body.agent .meterTrack {
+  fill: none;
+  stroke: var(--meter-track);
+  stroke-width: 2.6;
+}
+
+body.agent .meterArc {
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.24s ease, stroke 0.2s ease;
+}
+
+body.agent .meter span[role="tooltip"] {
   display: none;
   position: absolute;
-  bottom: 28px;
+  bottom: 32px;
   right: -54px;
   padding: 8px 12px;
   background: #1d2028;
@@ -1545,19 +1744,239 @@ body.agent .meter span {
   width: max-content;
   max-width: 65vw;
   font-size: 12px;
+  font-weight: 400;
   box-shadow: var(--shadow);
   z-index: 30;
+  pointer-events: none;
 }
 
-body.agent .meter:hover span,
-body.agent .meter:focus span {
+body.agent .meter:hover span[role="tooltip"],
+body.agent .meter:focus span[role="tooltip"] {
   display: block;
 }
 
-/* Diff Review Drawer */
-body.agent .diffDrawer {
-  width: min(480px, 46vw);
+/* Smooth 90ms fade-in for streaming answer & thinking text */
+body.agent .streamingText {
+  white-space: pre-wrap;
+}
+
+body.agent .streamChunk {
+  display: inline;
+  animation: streamFadeIn 90ms ease-out both;
+}
+
+body.agent .streamingTail {
+  margin-top: 8px;
+}
+
+@keyframes streamFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Codex Working... Shimmer Sweep */
+body.agent .workingRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13.5px;
+}
+
+body.agent .shimmerText {
+  display: inline-block;
+  font-weight: 450;
+  background: linear-gradient(
+    90deg,
+    var(--mute) 0%,
+    var(--mute) 34%,
+    var(--text) 50%,
+    var(--mute) 66%,
+    var(--mute) 100%
+  );
+  background-size: 240% 100%;
+  background-position: 120% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: codexShimmer 1.75s linear infinite;
+}
+
+@keyframes codexShimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+body.agent .intermediateReport {
+  opacity: 0.94;
+}
+
+/* Antigravity-style "N files changed +A -B" expandable bar */
+body.agent .changesBar {
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  overflow: hidden;
+  font-size: 12.5px;
+}
+
+body.agent .changesBarHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+}
+
+body.agent .changesBarToggle {
+  justify-content: flex-start;
+  padding: 3px 6px;
+  min-height: 28px;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--text);
+}
+
+body.agent .changesReviewBtn {
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 450;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--text);
+}
+
+body.agent .changesReviewBtn:hover {
+  border-color: var(--edge-strong);
+  background: var(--hover);
+}
+
+body.agent .changesFileList {
+  border-top: 1px solid var(--edge);
+  padding: 4px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+body.agent .changesFileRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+body.agent .changesFileBtn {
+  justify-content: flex-start;
+  padding: 4px 8px;
+  min-height: 26px;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+  overflow: hidden;
+}
+
+body.agent .changesFileTag {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 10.5px;
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--accent);
   flex-shrink: 0;
+}
+
+body.agent .changesFileName {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  flex-shrink: 0;
+}
+
+body.agent .changesFileDir {
+  color: var(--faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+
+body.agent .changesMiniRevert {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px;
+  color: var(--mute);
+}
+
+body.agent .changesMiniRevert svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Swarm Active Banner */
+body.agent .swarmActiveBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+body.agent .swarmActiveBar .actIcon {
+  color: var(--accent);
+}
+
+body.agent .inspectChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  min-height: 22px;
+  font-size: 11px;
+  font-weight: 400;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--mute);
+}
+
+body.agent .inspectChip:hover {
+  color: var(--text);
+  border-color: var(--edge-strong);
+}
+
+body.agent .inspectChip svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* Right Inspector Sidebar (Diff / Agents / Context / Files) */
+body.agent .rightSidebar {
+  position: relative;
+  flex-shrink: 0;
+  min-width: 300px;
+  max-width: 62vw;
   background: var(--panel);
   border-left: 1px solid var(--edge);
   display: flex;
@@ -1565,26 +1984,473 @@ body.agent .diffDrawer {
   min-height: 0;
 }
 
-body.agent .diffDrawerHead {
+body.agent .sidebarResizer {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+
+body.agent .sidebarResizer:hover {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+body.agent .rightSidebarHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--edge);
+}
+
+body.agent .inspectorTabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body.agent .inspectorTabs button {
+  padding: 5px 8px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mute);
+  border-radius: 8px;
+  gap: 5px;
+}
+
+body.agent .inspectorTabs button svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.agent .inspectorTabs button.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+body.agent .tabCount {
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  color: var(--mute);
+}
+
+body.agent .tabCount.live {
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+
+body.agent .inspectorBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+body.agent .inspectorEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 42px 18px;
+  color: var(--mute);
+}
+
+body.agent .inspectorEmpty svg {
+  width: 28px;
+  height: 28px;
+  opacity: 0.45;
+}
+
+body.agent .inspectorSummaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--mute);
+  padding: 0 2px;
+}
+
+body.agent .inspectorCard {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body.agent .inspectorCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.agent .cardTitle {
   font-size: 13px;
+  color: var(--text);
+}
+
+body.agent .miniBtn {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--text);
+}
+
+body.agent .miniBtn:hover {
+  border-color: var(--edge-strong);
+}
+
+body.agent .backBtn {
+  justify-content: flex-start;
+  padding: 4px 8px;
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+body.agent .agentsOverview,
+body.agent .agentDetailView {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body.agent .agentCardList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.agent .agentCard {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  text-align: left;
+  white-space: normal;
+  font-weight: 400;
+}
+
+body.agent .agentCard:hover {
+  border-color: var(--edge-strong);
+  background: var(--surface-2);
+}
+
+body.agent .agentCardTop,
+body.agent .agentDetailHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+body.agent .agentName {
+  color: var(--text);
+  font-family: "SFMono-Regular", Consolas, monospace;
+}
+
+body.agent .agentRole {
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.agent .agentBadge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--edge);
+  color: var(--mute);
+}
+
+body.agent .agentCardSub {
+  font-size: 12px;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.agent .agentDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mute);
+  flex-shrink: 0;
+}
+
+body.agent .agentDot.working,
+body.agent .agentDot.running {
+  background: var(--accent);
+  animation: agentPulse 1.2s ease-in-out infinite;
+}
+
+body.agent .agentDot.done,
+body.agent .agentDot.waiting {
+  background: var(--add-fg);
+}
+
+body.agent .agentDot.errored,
+body.agent .agentDot.error {
+  background: var(--del-fg);
+}
+
+body.agent .agentMetaLine {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+body.agent .agentBriefBox,
+body.agent .agentStreamBox,
+body.agent .agentOutputBox,
+body.agent .agentStepsList {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+body.agent .miniStep {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+body.agent .miniStep summary {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+}
+
+body.agent .miniStep pre {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 11.5px;
+}
+
+body.agent .swarmBoardSection {
+  border-top: 1px solid var(--edge);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.agent .boardHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+body.agent .boardList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+body.agent .boardPost {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+body.agent .boardPostMeta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+body.agent .boardPostBody {
+  color: var(--mute);
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+/* Claude Code style Context Breakdown */
+body.agent .ctxHeadRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.agent .ctxPctBig {
+  font-size: 24px;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+body.agent .ctxDotGrid {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 4px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+}
+
+body.agent .ctxDot {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  display: block;
+}
+
+body.agent .ctxStackBar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+body.agent .ctxTable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+body.agent .ctxRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body.agent .ctxRow.free {
+  padding-top: 6px;
+  border-top: 1px solid var(--edge);
+  color: var(--mute);
+}
+
+body.agent .ctxSwatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+body.agent .ctxNum {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+body.agent .ctxPct {
+  width: 44px;
+  text-align: right;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
+body.agent .ctxExtraStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--mute);
+}
+
+/* Workspace Files Tab */
+body.agent .wsFileList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.agent .wsFileRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+body.agent .wsFileName {
+  justify-content: flex-start;
+  padding: 4px 6px;
+  min-height: 27px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.agent .filePreviewBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.agent .filePreviewCode {
+  margin: 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  border: 1px solid var(--edge);
+  max-height: 52vh;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 body.agent .diffFileTabs {
   display: flex;
   gap: 4px;
-  padding: 8px 10px;
+  padding: 6px 8px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--edge);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
   background: var(--surface);
 }
 
 body.agent .diffFileTabs button {
   font-size: 12px;
+  font-weight: 400;
   padding: 4px 9px;
   min-height: 28px;
   border-radius: 7px;
@@ -1602,8 +2468,7 @@ body.agent .diffFileTabs button.active {
 body.agent .diffDrawerBody {
   display: flex;
   flex-direction: column;
-  padding: 10px 12px;
-  gap: 10px;
+  gap: 8px;
 }
 
 body.agent .diffMetaBar {
@@ -1649,7 +2514,7 @@ body.agent .turnWorkTray.workedBar .turnWorkHead {
 }
 
 body.agent .workedHeadline {
-  font-weight: 520;
+  font-weight: 450;
   color: var(--mute);
   white-space: nowrap;
 }
@@ -1717,56 +2582,62 @@ body.agent .noteBody {
   min-width: 0;
 }
 
-/* Antigravity-style 2-column Settings Dialog */
+/* Spacious, non-bold Agent Settings Dialog */
 body.agent dialog {
-  width: min(820px, 95vw);
-  max-height: 88vh;
+  width: min(1060px, 94vw);
+  max-height: 92vh;
   background: var(--panel);
   border-color: var(--edge-strong);
   color: var(--text);
   overflow: hidden;
 }
 
+body.agent dialog.agentSettingsDialog,
+body.agent dialog.agentSettingsDialog * {
+  font-weight: 400 !important;
+}
+
 body.agent .dialogBody {
-  gap: 14px;
-  padding: 20px 22px;
-  max-height: 88vh;
+  gap: 16px;
+  padding: 24px 28px;
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
 }
 
 body.agent .settingsShell {
   display: flex;
-  gap: 16px;
+  gap: 24px;
   min-height: 0;
   flex: 1;
-  height: min(520px, 64vh);
+  height: min(660px, 76vh);
 }
 
 body.agent .settingsNav {
-  width: 174px;
+  width: 214px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-right: 12px;
+  gap: 4px;
+  padding-right: 16px;
   border-right: 1px solid var(--edge);
 }
 
 body.agent .settingsNav button {
   width: 100%;
   justify-content: flex-start;
-  gap: 9px;
-  padding: 8px 10px;
-  font-size: 13px;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 400;
   color: var(--mute);
   border-radius: 9px;
   transition: none;
 }
 
 body.agent .settingsNav button svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 
 body.agent .settingsNav button:hover {
@@ -1778,7 +2649,41 @@ body.agent .settingsNav button.active,
 body.agent .settingsNav button[aria-pressed="true"] {
   background: var(--surface-2);
   color: var(--text);
-  font-weight: 560;
+  font-weight: 400;
+}
+
+body.agent .settingsBusyHint {
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+body.agent .settingItemTitle {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+body.agent .unlimitedNote {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  font-size: 12.5px;
+}
+
+body.agent .cmdHelpKey {
+  min-width: 84px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--accent);
 }
 
 body.agent .settingsContent {
@@ -2119,12 +3024,13 @@ body.agent .warnNote {
 }
 
 @media (max-width: 900px) {
+  body.agent .rightSidebar,
   body.agent .diffDrawer {
     position: absolute;
     right: 0;
     top: 0;
     bottom: 0;
-    width: min(440px, 92vw);
+    width: min(440px, 92vw) !important;
     z-index: 14;
     box-shadow: var(--shadow);
   }

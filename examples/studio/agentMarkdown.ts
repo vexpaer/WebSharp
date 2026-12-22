@@ -97,12 +97,15 @@ function highlightCode(code: string, lang: string): string {
   });
 }
 
+import { L } from "./i18n";
+
 const renderer = new Renderer();
 renderer.code = ({ text, lang }) => {
   const safeLang = (lang || "").trim().replace(/[^a-zA-Z0-9_+#.-]/g, "");
   const label = safeLang || "code";
   const body = highlightCode(text, safeLang);
-  return `<div class="codeBlock"><div class="codeHead"><span class="codeLang">${escapeHtml(label)}</span><button type="button" class="codeCopy" data-copy="1">复制</button></div><pre><code>${body}</code></pre></div>`;
+  const copyLabel = L("复制", "Copy");
+  return `<div class="codeBlock"><div class="codeHead"><span class="codeLang">${escapeHtml(label)}</span><button type="button" class="codeCopy" data-copy="1">${copyLabel}</button></div><pre><code>${body}</code></pre></div>`;
 };
 
 export function splitThinkTags(raw: string): {

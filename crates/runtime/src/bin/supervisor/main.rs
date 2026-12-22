@@ -202,9 +202,11 @@ fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 reply["result"] = x
             }
             Err(e) => {
-                let code = e.to_string();
-                let code = if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') {
-                    &code
+                let raw = e.to_string();
+                let is_code =
+                    !raw.is_empty() && raw.bytes().all(|c| c.is_ascii_uppercase() || c == b'_');
+                let code = if is_code {
+                    raw.as_str()
                 } else {
                     match e.downcast_ref::<std::io::Error>().map(|x| x.kind()) {
                         Some(std::io::ErrorKind::NotFound) => "NOT_FOUND",
@@ -213,8 +215,13 @@ fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                         _ => "IO_ERROR",
                     }
                 };
+                let message = if is_code || raw.trim().is_empty() {
+                    code.to_string()
+                } else {
+                    format!("{code}: {}", raw.trim())
+                };
                 reply["ok"] = false.into();
-                reply["error"] = json!({"code":code,"requestId":req,"message":code});
+                reply["error"] = json!({"code":code,"requestId":req,"message":message});
                 if code == "PERMISSION_REQUIRED" {
                     let op = q["op"].as_str().unwrap_or("");
                     reply["error"]["canRemember"] = permissions::can_remember(op).into();

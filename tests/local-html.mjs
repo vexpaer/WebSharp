@@ -223,7 +223,7 @@ try {
     );
   };
   await app.goto(origin);
-  const connected = () => app.getByText("已连接", { exact: true }).waitFor();
+  const connected = () => app.getByText(/^(已连接|Connected)$/).waitFor();
   await connected();
 
   const grants = async () => (await admin.call("admin.status")).result.grants;
@@ -283,7 +283,7 @@ try {
   );
   const command = async () => {
     await app.locator("textarea").fill("/run Write-Output LocalHtmlTest");
-    await app.getByRole("button", { name: "发送", exact: true }).click();
+    await app.getByRole("button", { name: /^(发送|Send)$/ }).click();
   };
   const once = prompt("Only this time", /PowerShell/);
   await command();
@@ -386,7 +386,7 @@ try {
     resolve("release/Positron-Studio/word.html"),
   ).href;
   await other.goto(second);
-  await other.getByText("已连接", { exact: true }).waitFor();
+  await other.getByText(/^(已连接|Connected)$/).waitFor();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
   const denied = prompt("Deny", /Read this file/);
   await assert.rejects(
@@ -424,9 +424,9 @@ try {
     r.fulfill({ path: resolve("release/Positron-Studio/ppt.html") }),
   );
   await https.goto("https://example.test/one");
-  await https.getByText("已连接", { exact: true }).waitFor();
+  await https.getByText(/^(已连接|Connected)$/).waitFor();
   await https.goto("https://example.test/two");
-  await https.getByText("已连接", { exact: true }).waitFor();
+  await https.getByText(/^(已连接|Connected)$/).waitFor();
   assert(!(await grants()).some((g) => g.origin === "https://example.test"));
   console.log("PASS HTTPS automatic connection and same-site revisit");
   await https.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });

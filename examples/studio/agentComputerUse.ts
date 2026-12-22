@@ -2,19 +2,24 @@
  * Single-HTML Resident Native Computer Use Worker (Approach 1).
  *
  * Runs zero external binaries and requires zero Web# plugin changes:
- * - Windows: spawns ONE persistent PowerShell process (`singletonKey`) that
- *   compiles an embedded C# Win32 + UIAutomation assembly once in memory via
- *   `Add-Type`, then processes JSON-lines commands over stdin/stdout at
- *   ~1-3 ms for mouse/keyboard/window ops and ~20-40 ms for scaled JPEG capture.
- * - macOS / Linux: spawns ONE persistent Python3 JSON-lines loop using native
- *   OS screen-capture and input automation utilities.
+ * - Windows: spawns ONE persistent PowerShell process (`singletonKey`) with a
+ *   tiny (<400 char) stdin bootstrapper so it never hits the Windows 32,767-char
+ *   CreateProcess command-line limit. The embedded C# Win32 + UIAutomation class
+ *   (`WebSharpCU`) is delivered over stdin, compiled once in memory via
+ *   `Add-Type` (compatible with both Windows PowerShell 5.1 and PowerShell 7),
+ *   and processes JSON-lines commands over stdin/stdout at ~1-3 ms for input
+ *   ops and ~20-40 ms for scaled JPEG capture.
+ * - macOS / Linux: spawns ONE persistent Python3 JSON-lines loop via the same
+ *   tiny stdin bootstrapper using native OS screen-capture and input tools.
  *
  * Strictly gated behind `sandboxMode === "unsandboxed"` so sandboxed web apps
  * never attempt desktop control.
  */
 import type { Proc, Session } from "@positron/sdk";
+import { L } from "./i18n";
 
 const WIRE_PREFIX = "__WEBSHARP_CU__:";
+const BOOT_PREFIX = "__WEBSHARP_CU_BOOT__:";
 
 export type CuPlatform = "windows" | "macos" | "linux";
 
@@ -50,16 +55,114 @@ export interface CuUiNode {
 }
 
 /**
+ * Tiny Windows PowerShell bootstrap command (<400 chars, no double quotes, no nested powershell.exe).
+ * Reads a single `__WEBSHARP_CU_BOOT__:<base64-utf8>` line from stdin and executes the resident worker.
+ */
+export const WINDOWS_BOOTSTRAP_CMD =
+  "$ErrorActionPreference='Stop';if($PSStyle){$PSStyle.OutputRendering='PlainText'};[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);$b=[Console]::In.ReadLine();if($b -and $b.StartsWith('__WEBSHARP_CU_BOOT__:')){iex([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b.Substring(21))))}";
+
+/**
+ * Tiny Unix Python3 bootstrap command (<220 chars).
+ * Reads a single `__WEBSHARP_CU_BOOT__:<base64-utf8>` line from stdin and executes the resident worker.
+ */
+export const UNIX_BOOTSTRAP_CMD =
+  "python3 -u -c \"import base64,sys;b=sys.stdin.readline().strip();exec(base64.b64decode(b[21:]).decode('utf-8')) if b.startswith('__WEBSHARP_CU_BOOT__:') else None\"";
+
+/**
  * Embedded Windows resident C# worker compiled once in memory via PowerShell `Add-Type`.
- * Supports DPI-aware screenshot + JPEG scaling, SendInput mouse/Unicode keyboard/hotkeys,
- * Win32 window enumeration/focus, and UIAutomation accessibility tree inspection.
+ * Compatible with BOTH PowerShell 7 (Core / .NET 6-10) and Windows PowerShell 5.1 (.NET Framework 4.x):
+ * avoids System.Web.Extensions/JavaScriptSerializer completely and dynamically resolves desktop assemblies.
  */
 export const WINDOWS_RESIDENT_PS_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-$csharp = @'
+$refs = New-Object System.Collections.Generic.List[string]
+$isCore = ($PSVersionTable.PSEdition -eq 'Core')
+
+if ($isCore) {
+  foreach ($asmName in @('System.Drawing', 'System.Drawing.Common', 'System.Drawing.Primitives', 'System.Windows.Forms', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase', 'System.ComponentModel.Primitives')) {
+    try { Add-Type -AssemblyName $asmName -ErrorAction Stop } catch { }
+  }
+  $wanted = '^(System\.Drawing(\.Common|\.Primitives)?|System\.Windows\.Forms|UIAutomationClient|UIAutomationTypes|WindowsBase|System\.ComponentModel\.Primitives|System\.Collections|System\.Linq|System\.Runtime\.InteropServices|System\.Threading\.Thread|System\.Console)$'
+  foreach ($a in [AppDomain]::CurrentDomain.GetAssemblies()) {
+    try {
+      $n = $a.GetName().Name
+      if ($n -match $wanted -and $a.Location) {
+        if (-not $refs.Contains($a.Location)) { [void]$refs.Add($a.Location) }
+      }
+    } catch { }
+  }
+} else {
+  foreach ($asmName in @('System.Drawing', 'System.Windows.Forms', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase')) {
+    try {
+      Add-Type -AssemblyName $asmName -ErrorAction Stop
+      [void]$refs.Add($asmName)
+    } catch { }
+  }
+}
+
+$hasUia = $false
+try {
+  $null = [System.Windows.Automation.AutomationElement]
+  $hasUia = $true
+} catch {
+  $hasUia = $false
+}
+
+$uiaUsing = if ($hasUia) { "using System.Windows.Automation;" } else { "" }
+$uiaMethod = if ($hasUia) {
+@'
+    public static List<Dictionary<string, object>> ReadUiTree(int maxNodes) {
+        var nodes = new List<Dictionary<string, object>>();
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return nodes;
+        try {
+            var root = AutomationElement.FromHandle(fg);
+            if (root == null) return nodes;
+            var queue = new Queue<AutomationElement>();
+            queue.Enqueue(root);
+            var walker = TreeWalker.ControlViewWalker;
+            while (queue.Count > 0 && nodes.Count < maxNodes) {
+                var el = queue.Dequeue();
+                try {
+                    var rect = el.Current.BoundingRectangle;
+                    string name = el.Current.Name ?? "";
+                    string type = el.Current.ControlType != null ? el.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") : "";
+                    if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 && (!string.IsNullOrWhiteSpace(name) || type == "Edit" || type == "Button")) {
+                        nodes.Add(new Dictionary<string, object> {
+                            {"name", name.Length > 80 ? name.Substring(0, 80) : name},
+                            {"type", type},
+                            {"x", (int)Math.Round(rect.X / Math.Max(0.01, lastScaleX))},
+                            {"y", (int)Math.Round(rect.Y / Math.Max(0.01, lastScaleY))},
+                            {"width", (int)Math.Round(rect.Width / Math.Max(0.01, lastScaleX))},
+                            {"height", (int)Math.Round(rect.Height / Math.Max(0.01, lastScaleY))}
+                        });
+                    }
+                    var child = walker.GetFirstChild(el);
+                    int count = 0;
+                    while (child != null && count < 40 && queue.Count < maxNodes * 2) {
+                        queue.Enqueue(child);
+                        child = walker.GetNextSibling(child);
+                        count++;
+                    }
+                } catch { }
+            }
+        } catch { }
+        return nodes;
+    }
+'@
+} else {
+@'
+    public static List<Dictionary<string, object>> ReadUiTree(int maxNodes) {
+        return new List<Dictionary<string, object>>();
+    }
+'@
+}
+
+$csharp = @"
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -70,9 +173,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Web.Script.Serialization;
-using System.Windows.Automation;
 using System.Windows.Forms;
+$uiaUsing
 
 public static class WebSharpCU {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -106,8 +208,8 @@ public static class WebSharpCU {
     const uint MOUSEEVENTF_WHEEL = 0x0800;
     const uint KEYEVENTF_KEYUP = 0x0002, KEYEVENTF_UNICODE = 0x0004;
 
-    static double lastScaleX = 1.0, lastScaleY = 1.0;
-    static int lastScreenW = 1920, lastScreenH = 1080;
+    public static double lastScaleX = 1.0, lastScaleY = 1.0;
+    public static int lastScreenW = 1920, lastScreenH = 1080;
 
     static readonly Dictionary<string, ushort> VkMap = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase) {
         {"enter", 0x0D}, {"return", 0x0D}, {"tab", 0x09}, {"esc", 0x1B}, {"escape", 0x1B},
@@ -120,6 +222,15 @@ public static class WebSharpCU {
         {"f7", 0x76}, {"f8", 0x77}, {"f9", 0x78}, {"f10", 0x79}, {"f11", 0x7A}, {"f12", 0x7B}
     };
 
+    public static void Init() {
+        try { SetProcessDPIAware(); } catch { }
+        try {
+            var b = Screen.PrimaryScreen.Bounds;
+            lastScreenW = b.Width;
+            lastScreenH = b.Height;
+        } catch { }
+    }
+
     static ushort ResolveVk(string key) {
         ushort vk;
         if (VkMap.TryGetValue(key, out vk)) return vk;
@@ -130,7 +241,7 @@ public static class WebSharpCU {
         throw new Exception("Unknown key: " + key);
     }
 
-    static void SendMouse(uint flags, uint data = 0) {
+    static void SendMouse(uint flags, uint data) {
         var inp = new INPUT[1];
         inp[0].type = INPUT_MOUSE;
         inp[0].U.mi.dwFlags = flags;
@@ -146,7 +257,7 @@ public static class WebSharpCU {
         SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
     }
 
-    static void TypeUnicode(string text) {
+    public static void TypeUnicode(string text) {
         var inputs = new List<INPUT>(text.Length * 2);
         foreach (char ch in text) {
             if (ch == '\r') continue;
@@ -165,10 +276,42 @@ public static class WebSharpCU {
         if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(INPUT)));
     }
 
-    static int ScaleX(double x, bool physical) { return (int)Math.Round(physical ? x : x * lastScaleX); }
-    static int ScaleY(double y, bool physical) { return (int)Math.Round(physical ? y : y * lastScaleY); }
+    public static void PressKey(string key) {
+        ushort vk = ResolveVk(key);
+        SendVk(vk, false);
+        SendVk(vk, true);
+    }
 
-    static Dictionary<string, object> Capture(int maxW, long quality) {
+    public static void PressHotkey(string[] keys) {
+        var arr = new List<ushort>();
+        foreach (var k in keys) arr.Add(ResolveVk(k));
+        foreach (var vk in arr) SendVk(vk, false);
+        Thread.Sleep(25);
+        for (int k = arr.Count - 1; k >= 0; k--) SendVk(arr[k], true);
+    }
+
+    public static Dictionary<string, object> Mouse(string act, double xIn, double yIn, bool hasXY, bool physical, double endXIn, double endYIn, int delta) {
+        int x = (int)Math.Round(physical ? xIn : xIn * lastScaleX);
+        int y = (int)Math.Round(physical ? yIn : yIn * lastScaleY);
+        if (act != "scroll" || hasXY) SetCursorPos(x, y);
+        if (act == "click") { SendMouse(MOUSEEVENTF_LEFTDOWN, 0); SendMouse(MOUSEEVENTF_LEFTUP, 0); }
+        else if (act == "double_click") { SendMouse(MOUSEEVENTF_LEFTDOWN, 0); SendMouse(MOUSEEVENTF_LEFTUP, 0); Thread.Sleep(45); SendMouse(MOUSEEVENTF_LEFTDOWN, 0); SendMouse(MOUSEEVENTF_LEFTUP, 0); }
+        else if (act == "right_click") { SendMouse(MOUSEEVENTF_RIGHTDOWN, 0); SendMouse(MOUSEEVENTF_RIGHTUP, 0); }
+        else if (act == "down") { SendMouse(MOUSEEVENTF_LEFTDOWN, 0); }
+        else if (act == "up") { SendMouse(MOUSEEVENTF_LEFTUP, 0); }
+        else if (act == "drag") {
+            int ex = (int)Math.Round(physical ? endXIn : endXIn * lastScaleX);
+            int ey = (int)Math.Round(physical ? endYIn : endYIn * lastScaleY);
+            SendMouse(MOUSEEVENTF_LEFTDOWN, 0); Thread.Sleep(40);
+            for (int s = 1; s <= 12; s++) { SetCursorPos(x + (ex - x) * s / 12, y + (ey - y) * s / 12); Thread.Sleep(12); }
+            SendMouse(MOUSEEVENTF_LEFTUP, 0);
+        } else if (act == "scroll") {
+            SendMouse(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
+        }
+        return new Dictionary<string, object> { {"ok", true}, {"x", x}, {"y", y}, {"action", act} };
+    }
+
+    public static Dictionary<string, object> Capture(int maxW, long quality) {
         var bounds = Screen.PrimaryScreen.Bounds;
         lastScreenW = bounds.Width; lastScreenH = bounds.Height;
         int outW = bounds.Width, outH = bounds.Height;
@@ -208,7 +351,7 @@ public static class WebSharpCU {
         }
     }
 
-    static List<Dictionary<string, object>> ListWindows() {
+    public static List<Dictionary<string, object>> ListWindows() {
         var list = new List<Dictionary<string, object>>();
         IntPtr fg = GetForegroundWindow();
         EnumWindows((hWnd, lParam) => {
@@ -228,7 +371,7 @@ public static class WebSharpCU {
         return list;
     }
 
-    static bool FocusWindow(string needle) {
+    public static bool FocusWindow(string needle) {
         bool found = false;
         EnumWindows((hWnd, lParam) => {
             if (!IsWindowVisible(hWnd)) return true;
@@ -245,135 +388,83 @@ public static class WebSharpCU {
         return found;
     }
 
-    static List<Dictionary<string, object>> ReadUiTree(int maxNodes) {
-        var nodes = new List<Dictionary<string, object>>();
-        IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero) return nodes;
-        try {
-            var root = AutomationElement.FromHandle(fg);
-            if (root == null) return nodes;
-            var queue = new Queue<AutomationElement>();
-            queue.Enqueue(root);
-            var walker = TreeWalker.ControlViewWalker;
-            while (queue.Count > 0 && nodes.Count < maxNodes) {
-                var el = queue.Dequeue();
-                try {
-                    var rect = el.Current.BoundingRectangle;
-                    string name = el.Current.Name ?? "";
-                    string type = el.Current.ControlType != null ? el.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") : "";
-                    if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 && (!string.IsNullOrWhiteSpace(name) || type == "Edit" || type == "Button")) {
-                        nodes.Add(new Dictionary<string, object> {
-                            {"name", name.Length > 80 ? name.Substring(0, 80) : name},
-                            {"type", type},
-                            {"x", (int)Math.Round(rect.X / Math.Max(0.01, lastScaleX))},
-                            {"y", (int)Math.Round(rect.Y / Math.Max(0.01, lastScaleY))},
-                            {"width", (int)Math.Round(rect.Width / Math.Max(0.01, lastScaleX))},
-                            {"height", (int)Math.Round(rect.Height / Math.Max(0.01, lastScaleY))}
-                        });
-                    }
-                    var child = walker.GetFirstChild(el);
-                    int count = 0;
-                    while (child != null && count < 40 && queue.Count < maxNodes * 2) {
-                        queue.Enqueue(child);
-                        child = walker.GetNextSibling(child);
-                        count++;
-                    }
-                } catch { }
-            }
-        } catch { }
-        return nodes;
-    }
-
-    static double Num(Dictionary<string, object> d, string k, double def = 0) {
-        object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToDouble(v) : def;
-    }
-    static string Str(Dictionary<string, object> d, string k, string def = "") {
-        object v; return d.TryGetValue(k, out v) && v != null ? v.ToString() : def;
-    }
-    static bool Flag(Dictionary<string, object> d, string k) {
-        object v; return d.TryGetValue(k, out v) && v != null && Convert.ToBoolean(v);
-    }
-
-    public static void Loop() {
-        SetProcessDPIAware();
-        var ser = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
-        Console.WriteLine("__WEBSHARP_CU__:{\"ready\":true,\"platform\":\"windows\"}");
-        Console.Out.Flush();
-        string line;
-        while ((line = Console.In.ReadLine()) != null) {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            string reqId = "";
-            try {
-                var req = ser.Deserialize<Dictionary<string, object>>(line);
-                reqId = Str(req, "id");
-                string op = Str(req, "op");
-                Dictionary<string, object> res;
-                if (op == "ping") {
-                    res = new Dictionary<string, object> { {"ok", true}, {"screenWidth", lastScreenW}, {"screenHeight", lastScreenH} };
-                } else if (op == "screenshot") {
-                    res = Capture((int)Num(req, "maxWidth", 1280), (long)Num(req, "quality", 72));
-                } else if (op == "mouse") {
-                    string act = Str(req, "action", "click");
-                    bool phys = Flag(req, "physical");
-                    int x = ScaleX(Num(req, "x"), phys), y = ScaleY(Num(req, "y"), phys);
-                    if (act != "scroll" || req.ContainsKey("x")) SetCursorPos(x, y);
-                    if (act == "click") { SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); }
-                    else if (act == "double_click") { SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); Thread.Sleep(45); SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); }
-                    else if (act == "right_click") { SendMouse(MOUSEEVENTF_RIGHTDOWN); SendMouse(MOUSEEVENTF_RIGHTUP); }
-                    else if (act == "down") { SendMouse(MOUSEEVENTF_LEFTDOWN); }
-                    else if (act == "up") { SendMouse(MOUSEEVENTF_LEFTUP); }
-                    else if (act == "drag") {
-                        int ex = ScaleX(Num(req, "endX"), phys), ey = ScaleY(Num(req, "endY"), phys);
-                        SendMouse(MOUSEEVENTF_LEFTDOWN); Thread.Sleep(40);
-                        for (int s = 1; s <= 12; s++) { SetCursorPos(x + (ex - x) * s / 12, y + (ey - y) * s / 12); Thread.Sleep(12); }
-                        SendMouse(MOUSEEVENTF_LEFTUP);
-                    } else if (act == "scroll") {
-                        int delta = (int)Num(req, "delta", -360);
-                        SendMouse(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
-                    }
-                    res = new Dictionary<string, object> { {"ok", true}, {"x", x}, {"y", y}, {"action", act} };
-                } else if (op == "keyboard") {
-                    string act = Str(req, "action", "type");
-                    if (act == "type") {
-                        TypeUnicode(Str(req, "text"));
-                    } else if (act == "key") {
-                        ushort vk = ResolveVk(Str(req, "key"));
-                        SendVk(vk, false); SendVk(vk, true);
-                    } else if (act == "hotkey") {
-                        var arr = ((System.Collections.IEnumerable)req["keys"]).Cast<object>().Select(o => ResolveVk(o.ToString())).ToList();
-                        foreach (var vk in arr) SendVk(vk, false);
-                        Thread.Sleep(25);
-                        for (int k = arr.Count - 1; k >= 0; k--) SendVk(arr[k], true);
-                    }
-                    res = new Dictionary<string, object> { {"ok", true}, {"action", act} };
-                } else if (op == "windows") {
-                    string act = Str(req, "action", "list");
-                    if (act == "focus") {
-                        bool ok = FocusWindow(Str(req, "title"));
-                        res = new Dictionary<string, object> { {"ok", ok}, {"focused", ok} };
-                    } else {
-                        res = new Dictionary<string, object> { {"ok", true}, {"windows", ListWindows()} };
-                    }
-                } else if (op == "ui_tree") {
-                    res = new Dictionary<string, object> { {"ok", true}, {"nodes", ReadUiTree((int)Num(req, "maxNodes", 80))} };
-                } else {
-                    res = new Dictionary<string, object> { {"ok", false}, {"error", "Unknown op: " + op} };
-                }
-                res["id"] = reqId;
-                Console.WriteLine("__WEBSHARP_CU__:" + ser.Serialize(res));
-                Console.Out.Flush();
-            } catch (Exception ex) {
-                var err = new Dictionary<string, object> { {"id", reqId}, {"ok", false}, {"error", ex.Message} };
-                Console.WriteLine("__WEBSHARP_CU__:" + ser.Serialize(err));
-                Console.Out.Flush();
-            }
-        }
-    }
+$uiaMethod
 }
-'@
+"@
 
-Add-Type -TypeDefinition $csharp -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Web.Extensions, UIAutomationClient, UIAutomationTypes
-[WebSharpCU]::Loop()
+if (-not ('WebSharpCU' -as [type])) {
+  Add-Type -TypeDefinition $csharp -ReferencedAssemblies $refs.ToArray()
+}
+[WebSharpCU]::Init()
+
+function Emit-Cu($obj) {
+  $json = $obj | ConvertTo-Json -Compress -Depth 10
+  [Console]::Out.WriteLine('__WEBSHARP_CU__:' + $json)
+  [Console]::Out.Flush()
+}
+
+Emit-Cu @{ ready = $true; platform = 'windows'; psEdition = $PSVersionTable.PSEdition; uia = $hasUia }
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $line = $line.Trim()
+  if (-not $line) { continue }
+  if ($line.StartsWith('__WEBSHARP_CU_BOOT__:')) {
+    Emit-Cu @{ ready = $true; platform = 'windows'; reused = $true }
+    continue
+  }
+  $reqId = ''
+  try {
+    $req = $line | ConvertFrom-Json
+    if ($null -ne $req.id) { $reqId = [string]$req.id }
+    $op = [string]$req.op
+    $res = $null
+    if ($op -eq 'ping') {
+      $res = @{ ok = $true; screenWidth = [WebSharpCU]::lastScreenW; screenHeight = [WebSharpCU]::lastScreenH }
+    } elseif ($op -eq 'screenshot') {
+      $mw = if ($null -ne $req.maxWidth) { [int]$req.maxWidth } elseif ($null -ne $req.max_width) { [int]$req.max_width } else { 1280 }
+      $q = if ($null -ne $req.quality) { [long]$req.quality } else { 72L }
+      $res = [WebSharpCU]::Capture($mw, $q)
+    } elseif ($op -eq 'mouse') {
+      $act = if ($req.action) { [string]$req.action } else { 'click' }
+      $hasXY = ($null -ne $req.x -or $null -ne $req.y)
+      $x = if ($null -ne $req.x) { [double]$req.x } else { 0.0 }
+      $y = if ($null -ne $req.y) { [double]$req.y } else { 0.0 }
+      $phys = [bool]$req.physical
+      $ex = if ($null -ne $req.endX) { [double]$req.endX } else { 0.0 }
+      $ey = if ($null -ne $req.endY) { [double]$req.endY } else { 0.0 }
+      $delta = if ($null -ne $req.delta) { [int]$req.delta } else { -360 }
+      $res = [WebSharpCU]::Mouse($act, $x, $y, $hasXY, $phys, $ex, $ey, $delta)
+    } elseif ($op -eq 'keyboard') {
+      $act = if ($req.action) { [string]$req.action } else { 'type' }
+      if ($act -eq 'type') {
+        [WebSharpCU]::TypeUnicode([string]$req.text)
+      } elseif ($act -eq 'key') {
+        [WebSharpCU]::PressKey([string]$req.key)
+      } elseif ($act -eq 'hotkey') {
+        $ks = @($req.keys | ForEach-Object { [string]$_ })
+        [WebSharpCU]::PressHotkey($ks)
+      }
+      $res = @{ ok = $true; action = $act }
+    } elseif ($op -eq 'windows') {
+      $act = if ($req.action) { [string]$req.action } else { 'list' }
+      if ($act -eq 'focus') {
+        $ok = [WebSharpCU]::FocusWindow([string]$req.title)
+        $res = @{ ok = $ok; focused = $ok }
+      } else {
+        $res = @{ ok = $true; windows = [WebSharpCU]::ListWindows() }
+      }
+    } elseif ($op -eq 'ui_tree') {
+      $mn = if ($null -ne $req.maxNodes) { [int]$req.maxNodes } else { 80 }
+      $res = @{ ok = $true; nodes = [WebSharpCU]::ReadUiTree($mn) }
+    } else {
+      $res = @{ ok = $false; error = ('Unknown op: ' + $op) }
+    }
+    $res['id'] = $reqId
+    Emit-Cu $res
+  } catch {
+    Emit-Cu @{ id = $reqId; ok = $false; error = $_.Exception.Message }
+  }
+}
 `;
 
 /**
@@ -417,7 +508,8 @@ def handle(req):
     if op == "ping":
         return {"ok": True, "platform": OS_NAME}
     if op == "screenshot":
-        return capture(int(req.get("maxWidth", 1280)), int(req.get("quality", 72)))
+        mw = req.get("maxWidth", req.get("max_width", 1280))
+        return capture(int(mw), int(req.get("quality", 72)))
     if op == "mouse":
         act = req.get("action", "click")
         x, y = int(req.get("x", 0)), int(req.get("y", 0))
@@ -476,6 +568,9 @@ emit({"ready": True, "platform": OS_NAME})
 for raw in sys.stdin:
     raw = raw.strip()
     if not raw:
+        continue
+    if raw.startswith("__WEBSHARP_CU_BOOT__:"):
+        emit({"ready": True, "platform": OS_NAME, "reused": True})
         continue
     req_id = ""
     try:
@@ -628,20 +723,6 @@ export function isComputerUseTool(name: string): boolean {
   return name.startsWith("computer_");
 }
 
-function toBase64Utf16Le(text: string): string {
-  const bytes = new Uint8Array(text.length * 2);
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    bytes[i * 2] = code & 0xff;
-    bytes[i * 2 + 1] = (code >> 8) & 0xff;
-  }
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(bin);
-}
-
 function toBase64Utf8(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let bin = "";
@@ -690,7 +771,10 @@ export class ComputerUseManager {
   ): Promise<void> {
     if (sandboxMode !== "unsandboxed") {
       throw Error(
-        "原生 Computer Use 需要宿主机桌面权限。请先打开 Web# 扩展管理中心（Dashboard），将本页的执行隔离手动切换为「无沙箱（完全信任）」。",
+        L(
+          "原生 Computer Use 需要宿主机桌面权限。请先打开 Web# 扩展管理中心（Dashboard），将本页的执行隔离手动切换为「无沙箱（完全信任）」。",
+          'Native Computer Use requires host desktop access. Open the Web# Extension Dashboard and manually switch this page\'s isolation mode to "Unsandboxed".',
+        ),
       );
     }
     if (this.ready && this.proc && this.writer) return;
@@ -704,19 +788,19 @@ export class ComputerUseManager {
       const proc = isWin
         ? await rt.proc.start({
             shell: "powershell",
-            command: `powershell -NoProfile -NonInteractive -EncodedCommand ${toBase64Utf16Le(WINDOWS_RESIDENT_PS_SCRIPT)}`,
+            command: WINDOWS_BOOTSTRAP_CMD,
             io: "pipes",
             stdin: "pipe",
             lifetime: "session",
-            singletonKey: "websharp-cu-win-v1",
+            singletonKey: "websharp-cu-win-v2",
           })
         : await rt.proc.start({
             shell: "bash",
-            command: `python3 -u -c "import base64; exec(base64.b64decode('${toBase64Utf8(UNIX_RESIDENT_PY_SCRIPT)}').decode('utf-8'))"`,
+            command: UNIX_BOOTSTRAP_CMD,
             io: "pipes",
             stdin: "pipe",
             lifetime: "session",
-            singletonKey: "websharp-cu-unix-v1",
+            singletonKey: "websharp-cu-unix-v2",
           });
 
       this.proc = proc;
@@ -726,8 +810,15 @@ export class ComputerUseManager {
 
       const readyPromise = new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => {
-          reject(Error("Computer Use 常驻引擎启动超时（15s）"));
-        }, 15000);
+          reject(
+            Error(
+              L(
+                "Computer Use 常驻引擎启动超时（25s）",
+                "Computer Use resident worker startup timed out (25s)",
+              ),
+            ),
+          );
+        }, 25000);
         this.readyResolve = () => {
           clearTimeout(timer);
           resolve();
@@ -738,7 +829,7 @@ export class ComputerUseManager {
         };
       });
 
-      // Background reader draining framed JSON-lines over PB2 multiplexed stdout
+      // Start background reader draining framed JSON-lines over PB2 multiplexed stdout BEFORE sending bootstrap payload
       void (async () => {
         const decoder = new TextDecoder();
         let buf = "";
@@ -750,7 +841,7 @@ export class ComputerUseManager {
           })) {
             const text = decoder.decode(ev.bytes, { stream: true });
             if (ev.channel === "stderr") {
-              lastErr = (lastErr + text).slice(-1200);
+              lastErr = (lastErr + text).slice(-1600);
               continue;
             }
             buf += text;
@@ -775,7 +866,12 @@ export class ComputerUseManager {
                   this.pending.delete(String(msg.id ?? ""));
                   if (msg.ok === false) {
                     entry.reject(
-                      Error(String(msg.error || "Computer Use 执行失败")),
+                      Error(
+                        String(
+                          msg.error ||
+                            L("Computer Use 执行失败", "Computer Use failed"),
+                        ),
+                      ),
                     );
                   } else {
                     entry.resolve(msg);
@@ -789,7 +885,13 @@ export class ComputerUseManager {
         } catch {
           /* Stream aborted or closed */
         } finally {
-          const reason = Error(lastErr.trim() || "Computer Use 常驻引擎已停止");
+          const reason = Error(
+            lastErr.trim() ||
+              L(
+                "Computer Use 常驻引擎已停止",
+                "Computer Use resident worker stopped",
+              ),
+          );
           this.ready = false;
           this.readyReject?.(reason);
           this.readyResolve = null;
@@ -805,11 +907,21 @@ export class ComputerUseManager {
         }
       })();
 
+      // Feed the full worker script over stdin (eliminates Windows 32,767-char CLI limit; reused singletons reply ready immediately)
+      const payloadScript = isWin
+        ? WINDOWS_RESIDENT_PS_SCRIPT
+        : UNIX_RESIDENT_PY_SCRIPT;
+      const bootLine = BOOT_PREFIX + toBase64Utf8(payloadScript) + "\n";
+      await this.writer.write(new TextEncoder().encode(bootLine));
+
       await readyPromise;
     })();
 
     try {
       await this.starting;
+    } catch (err) {
+      await this.stop().catch(() => {});
+      throw err;
     } finally {
       this.starting = null;
     }
@@ -825,7 +937,10 @@ export class ComputerUseManager {
     timeoutMs = 15000,
   ): Promise<any> {
     await this.ensureStarted(rt, sandboxMode, platform);
-    if (!this.writer) throw Error("Computer Use 通道未就绪");
+    if (!this.writer)
+      throw Error(
+        L("Computer Use 通道未就绪", "Computer Use channel not ready"),
+      );
     const id = crypto.randomUUID();
     const line = JSON.stringify({ id, op, ...payload }) + "\n";
 
@@ -836,7 +951,7 @@ export class ComputerUseManager {
           clearTimeout(p.timer);
           this.pending.delete(id);
         }
-        reject(Error("操作已取消"));
+        reject(Error(L("操作已取消", "Operation cancelled")));
       };
       if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -844,7 +959,9 @@ export class ComputerUseManager {
       const timer = window.setTimeout(() => {
         this.pending.delete(id);
         signal?.removeEventListener("abort", onAbort);
-        reject(Error(`Computer Use ${op} 超时`));
+        reject(
+          Error(L(`Computer Use ${op} 超时`, `Computer Use ${op} timed out`)),
+        );
       }, timeoutMs);
 
       this.pending.set(id, {
@@ -878,7 +995,7 @@ export class ComputerUseManager {
     this.proc = null;
     for (const [, entry] of this.pending) {
       clearTimeout(entry.timer);
-      entry.reject(Error("Computer Use 已急停"));
+      entry.reject(Error(L("Computer Use 已急停", "Computer Use stopped")));
     }
     this.pending.clear();
     await w?.close().catch(() => {});

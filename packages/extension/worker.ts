@@ -40,6 +40,11 @@ function native() {
     else
       p?.reject(
         Object.assign(Error(m.error?.code ?? "INTERNAL"), {
+          detail:
+            typeof m.error?.message === "string" &&
+            m.error.message !== m.error?.code
+              ? m.error.message
+              : undefined,
           challenge:
             m.error?.code === "PERMISSION_REQUIRED" ? m.error : undefined,
         }),
@@ -525,11 +530,15 @@ chrome.runtime.onConnect.addListener((port) => {
       reply({ ok: true, result });
     } catch (e) {
       const code = (e as Error).message;
+      const detail = (e as { detail?: string }).detail;
       if (["NOT_CONNECTED", "HOST_MISSING"].includes(code)) {
         health = "error";
         paint();
       }
-      reply({ ok: false, error: { code } });
+      reply({
+        ok: false,
+        error: detail ? { code, message: detail } : { code },
+      });
     } finally {
       requests.delete(m.id);
     }

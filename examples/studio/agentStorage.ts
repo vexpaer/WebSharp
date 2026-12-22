@@ -1,5 +1,6 @@
 import type { Session } from "@positron/sdk";
 import { type AgentPrefs, type Thread, DEFAULT_PREFS } from "./agentTypes";
+import { L } from "./i18n";
 
 const PREFS_KEY = "agent.prefs.v1";
 const INDEX_FILE = "positron-agent-threads.json";
@@ -17,10 +18,8 @@ export function loadPrefs(): AgentPrefs {
   } catch {
     raw = {};
   }
-  // Fall back to legacy individual keys if present
   const legacyTheme = localStorage.getItem("agent.theme");
   const legacyPerm = localStorage.getItem("agent.permission");
-  const legacyMax = Number(localStorage.getItem("agent.maxRounds"));
 
   return {
     ...DEFAULT_PREFS,
@@ -32,8 +31,9 @@ export function loadPrefs(): AgentPrefs {
     ...(legacyPerm === "ask" || legacyPerm === "auto" || legacyPerm === "full"
       ? { permission: legacyPerm }
       : {}),
-    ...(legacyMax > 0 ? { maxRounds: legacyMax } : {}),
     ...raw,
+    // Always default to unlimited steps unless explicitly changed via new schema
+    maxRounds: 0,
   };
 }
 
@@ -41,7 +41,6 @@ export function savePrefs(prefs: AgentPrefs) {
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   localStorage.setItem("agent.theme", prefs.theme);
   localStorage.setItem("agent.permission", prefs.permission);
-  localStorage.setItem("agent.maxRounds", String(prefs.maxRounds));
 }
 
 function joinPath(dir: string, file: string): string {
@@ -62,7 +61,12 @@ export function parseBackupBundle(text: string): Thread[] {
   const parsed = JSON.parse(text);
   const arr = Array.isArray(parsed) ? parsed : parsed?.threads;
   if (!Array.isArray(arr)) {
-    throw Error("备份文件格式无效，缺少 threads 数组");
+    throw Error(
+      L(
+        "备份文件格式无效，缺少 threads 数组",
+        "Invalid backup file: missing threads array",
+      ),
+    );
   }
   const valid = arr.filter(
     (t: any): t is Thread =>
@@ -72,7 +76,12 @@ export function parseBackupBundle(text: string): Thread[] {
       Array.isArray(t.messages),
   );
   if (!valid.length) {
-    throw Error("文件中没有可恢复的对话记录");
+    throw Error(
+      L(
+        "文件中没有可恢复的对话记录",
+        "No recoverable conversation threads found in file",
+      ),
+    );
   }
   return valid;
 }
@@ -96,7 +105,10 @@ export async function writeThreadsToDir(
   dir: string,
   threads: Thread[],
 ): Promise<string> {
-  if (!dir.trim()) throw Error("请先选择有效的本地保存目录");
+  if (!dir.trim())
+    throw Error(
+      L("请先选择有效的本地保存目录", "Please select a valid local folder"),
+    );
   const filePath = joinPath(dir, INDEX_FILE);
   const payload = JSON.stringify(buildBackupBundle(threads), null, 2);
   const w = (
@@ -111,7 +123,8 @@ export async function readThreadsFromDir(
   rt: Session,
   dir: string,
 ): Promise<Thread[]> {
-  if (!dir.trim()) throw Error("请选择有效的本地目录");
+  if (!dir.trim())
+    throw Error(L("请选择有效的本地目录", "Please select a valid local folder"));
   const filePath = joinPath(dir, INDEX_FILE);
   const text = await new Response(await rt.fs.read({ path: filePath })).text();
   return parseBackupBundle(text);

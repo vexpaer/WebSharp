@@ -39,6 +39,7 @@ import {
   editing,
   uid,
 } from "./common";
+import { useLang } from "./i18n";
 import {
   starter,
   slide,
@@ -50,6 +51,7 @@ import {
 } from "./deck";
 import "./ppt.css";
 import { useDeckSave, pptName, type Target } from "./saveDeck";
+
 function block(it: Item): React.CSSProperties {
   return {
     width: it.w,
@@ -111,9 +113,11 @@ function Canvas({
     </div>
   );
 }
+
 function Slides() {
   const h = useProject("studio.ppt.1", starter),
     { run } = useApp(),
+    { t } = useLang(),
     d = h.data;
   const disk = useDeckSave(d);
   async function openDeck(f: File, target?: Target) {
@@ -121,8 +125,14 @@ function Slides() {
     if (
       confirm(
         target
-          ? "打开此演示并替换当前内容？Ctrl+S 会直接写回原件，未支持的动画、图表和版式可能丢失。保留原件请用 Ctrl+Shift+S 另存为。"
-          : "导入常用文本、形状和图片，替换当前演示？",
+          ? t(
+              "打开此演示并替换当前内容？Ctrl+S 会直接写回原件，未支持的动画、图表和版式可能丢失。保留原件请用 Ctrl+Shift+S 另存为。",
+              "Open this presentation and replace current content? Ctrl+S writes back to the original file; unsupported animations or charts may be lost. Use Ctrl+Shift+S to Save As.",
+            )
+          : t(
+              "导入常用文本、形状和图片，替换当前演示？",
+              "Import text, shapes, and images and replace the current presentation?",
+            ),
       ) &&
       disk.bind(deck, target)
     ) {
@@ -199,8 +209,8 @@ function Slides() {
     go(n);
   }
   function reset() {
-    if (confirm("替换当前演示文稿？") && disk.bind()) {
-      h.replace({ title: "未命名演示", slides: [slide()] });
+    if (confirm(t("替换当前演示文稿？", "Replace current presentation?")) && disk.bind()) {
+      h.replace({ title: t("未命名演示", "Untitled Deck"), slides: [slide()] });
       go(0);
     }
   }
@@ -291,14 +301,14 @@ function Slides() {
       <div className="show" onClick={() => go(index + 1)}>
         <Canvas page={page} />
         <div className="line" onClick={(e) => e.stopPropagation()}>
-          <Icon label="上一页" onClick={() => go(index - 1)}>
+          <Icon label={t("上一页", "Previous Slide")} onClick={() => go(index - 1)}>
             <ChevronLeft />
           </Icon>
           {index + 1} / {d.slides.length}
-          <Icon label="下一页" onClick={() => go(index + 1)}>
+          <Icon label={t("下一页", "Next Slide")} onClick={() => go(index + 1)}>
             <ChevronRight />
           </Icon>
-          <Icon label="退出放映" onClick={stop}>
+          <Icon label={t("退出放映", "Exit Slideshow")} onClick={stop}>
             <X />
           </Icon>
         </div>
@@ -322,20 +332,28 @@ function Slides() {
               extra={
                 <>
                   <button onClick={() => void disk.save()}>
-                    保存 <small>Ctrl+S</small>
+                    {t("保存", "Save")} <small>Ctrl+S</small>
                   </button>
                   <button onClick={() => void disk.save(true)}>
-                    另存为… <small>Ctrl+Shift+S</small>
+                    {t("另存为…", "Save As…")} <small>Ctrl+Shift+S</small>
                   </button>
                   <button
                     onClick={() => {
-                      if (!confirm("用示例替换当前演示文稿？") || !disk.bind())
+                      if (
+                        !confirm(
+                          t(
+                            "用示例替换当前演示文稿？",
+                            "Replace current presentation with sample?",
+                          ),
+                        ) ||
+                        !disk.bind()
+                      )
                         return;
                       h.replace(starter());
                       go(0);
                     }}
                   >
-                    载入示例
+                    {t("载入示例", "Load Sample")}
                   </button>
                 </>
               }
@@ -343,14 +361,14 @@ function Slides() {
             <History history={h} />
             <button
               className="pptSave"
-              title={`保存到本地 · Ctrl+S · ${disk.filename ?? pptName(d.title)}`}
+              title={`${t("保存到本地", "Save to disk")} · Ctrl+S · ${disk.filename ?? pptName(d.title)}`}
               onClick={() => void disk.save()}
               data-status={disk.status}
-              aria-label="保存演示文稿"
+              aria-label={t("保存演示文稿", "Save presentation")}
             >
-              {disk.status === "已保存" ? (
+              {disk.statusKey === "saved" ? (
                 <Check />
-              ) : disk.status === "保存失败" ? (
+              ) : disk.statusKey === "error" ? (
                 <AlertCircle />
               ) : (
                 <Save />
@@ -367,17 +385,17 @@ function Slides() {
           }}
         >
           <Play />
-          放映
+          {t("放映", "Present")}
         </button>
         <Export items={{ [pptName(d.title)]: () => exportDeck(d) }} />
       </Header>
       <div className="toolbar">
         <button onClick={() => insert(slide(page.bg))}>
           <Plus />
-          新幻灯片
+          {t("新幻灯片", "New Slide")}
         </button>
         <Icon
-          label="复制幻灯片"
+          label={t("复制幻灯片", "Duplicate Slide")}
           onClick={() =>
             insert({
               ...page,
@@ -389,7 +407,7 @@ function Slides() {
           <Copy />
         </Icon>
         <Icon
-          label="删除幻灯片"
+          label={t("删除幻灯片", "Delete Slide")}
           disabled={d.slides.length === 1}
           onClick={() => {
             h.change({ ...d, slides: d.slides.filter((x) => x !== page) });
@@ -401,35 +419,35 @@ function Slides() {
         <div className="divider" />
         <button
           onClick={() => {
-            const t = shape(
+            const txt = shape(
               "text",
               350,
               300,
               580,
               110,
               "#222222",
-              "双击编辑文字",
+              t("双击编辑文字", "Double-click to edit"),
               48,
               true,
             );
-            add(t);
-            edit(t.id);
+            add(txt);
+            edit(txt.id);
           }}
         >
           <Type />
-          文本
+          {t("文本", "Text")}
         </button>
         <button
           onClick={() => add(shape("rect", 400, 210, 400, 270, "#d68356"))}
         >
           <Square />
-          矩形
+          {t("矩形", "Rectangle")}
         </button>
         <button
           onClick={() => add(shape("ellipse", 486, 210, 300, 300, "#8cbab0"))}
         >
           <Circle />
-          圆形
+          {t("圆形", "Ellipse")}
         </button>
         <button
           onClick={() =>
@@ -451,11 +469,11 @@ function Slides() {
           }
         >
           <ImagePlus />
-          图片
+          {t("图片", "Image")}
         </button>
         <div className="fill" />
         <button aria-pressed={side} onClick={() => panel(!side)}>
-          格式
+          {t("格式", "Format")}
         </button>
       </div>
       <div className="deckWork fill">
@@ -475,7 +493,7 @@ function Slides() {
               }}
               className={i === index ? "chosen" : ""}
               onClick={() => go(i)}
-              aria-label={"幻灯片 " + (i + 1)}
+              aria-label={t("幻灯片 ", "Slide ") + (i + 1)}
             >
               <small>{i + 1}</small>
               <Canvas page={s} />
@@ -483,14 +501,14 @@ function Slides() {
           ))}
           <div className="line">
             <Icon
-              label="上移页面"
+              label={t("上移页面", "Move Slide Up")}
               disabled={!index}
               onClick={() => move(index - 1)}
             >
               <ChevronUp />
             </Icon>
             <Icon
-              label="下移页面"
+              label={t("下移页面", "Move Slide Down")}
               disabled={index === d.slides.length - 1}
               onClick={() => move(index + 1)}
             >
@@ -549,7 +567,7 @@ function Slides() {
           {notes && (
             <textarea
               className="notes"
-              placeholder="添加演讲者备注…"
+              placeholder={t("添加演讲者备注…", "Add speaker notes…")}
               value={page.notes}
               onChange={(e) => update({ notes: e.target.value })}
             />
@@ -558,14 +576,21 @@ function Slides() {
         {side && (
           <aside className="pane right stack inspector">
             <div className="line">
-              <h3>{item ? "对象格式" : "幻灯片格式"}</h3>
+              <h3>
+                {item
+                  ? t("对象格式", "Object Format")
+                  : t("幻灯片格式", "Slide Format")}
+              </h3>
               <div className="fill" />
-              <Icon label="关闭格式" onClick={() => panel(false)}>
+              <Icon
+                label={t("关闭格式", "Close Format")}
+                onClick={() => panel(false)}
+              >
                 <X />
               </Icon>
             </div>
             <label className="line">
-              背景色
+              {t("背景色", "Background")}
               <span className="fill" />
               <input
                 type="color"
@@ -577,7 +602,7 @@ function Slides() {
               <>
                 {item.kind !== "image" && (
                   <label className="line">
-                    颜色
+                    {t("颜色", "Color")}
                     <span className="fill" />
                     <input
                       type="color"
@@ -591,7 +616,7 @@ function Slides() {
                 {item.kind === "text" && (
                   <>
                     <textarea
-                      aria-label="文字内容"
+                      aria-label={t("文字内容", "Text content")}
                       value={item.value}
                       onChange={(e) =>
                         patch(item.id, { value: e.target.value })
@@ -600,7 +625,7 @@ function Slides() {
                     <div className="line">
                       <input
                         type="number"
-                        aria-label="字号"
+                        aria-label={t("字号", "Font size")}
                         min={6}
                         max={300}
                         value={item.size}
@@ -609,14 +634,14 @@ function Slides() {
                         }
                       />
                       <Icon
-                        label="粗体"
+                        label={t("粗体", "Bold")}
                         active={item.bold}
                         onClick={() => patch(item.id, { bold: !item.bold })}
                       >
                         <Bold />
                       </Icon>
                       <Icon
-                        label="斜体"
+                        label={t("斜体", "Italic")}
                         active={item.italic}
                         onClick={() => patch(item.id, { italic: !item.italic })}
                       >
@@ -626,7 +651,13 @@ function Slides() {
                     <div className="line">
                       {[AlignLeft, AlignCenter, AlignRight].map((G, i) => (
                         <Icon
-                          label={["左对齐", "居中", "右对齐"][i]}
+                          label={
+                            [
+                              t("左对齐", "Align Left"),
+                              t("居中", "Align Center"),
+                              t("右对齐", "Align Right"),
+                            ][i]
+                          }
                           key={i}
                           onClick={() =>
                             patch(item.id, {
@@ -643,7 +674,15 @@ function Slides() {
                 <div className="coords">
                   {(["x", "y", "w", "h", "rotate"] as const).map((k, i) => (
                     <label key={k}>
-                      {["水平位置", "垂直位置", "宽度", "高度", "旋转角度"][i]}
+                      {
+                        [
+                          t("水平位置", "X"),
+                          t("垂直位置", "Y"),
+                          t("宽度", "Width"),
+                          t("高度", "Height"),
+                          t("旋转角度", "Rotation"),
+                        ][i]
+                      }
                       <input
                         type="number"
                         value={Math.round(item[k])}
@@ -661,7 +700,7 @@ function Slides() {
                 </div>
                 <div className="line">
                   <Icon
-                    label="置于顶层"
+                    label={t("置于顶层", "Bring to Front")}
                     onClick={() =>
                       update({
                         items: [...page.items.filter((x) => x !== item), item],
@@ -671,7 +710,7 @@ function Slides() {
                     <ArrowUpToLine />
                   </Icon>
                   <Icon
-                    label="置于底层"
+                    label={t("置于底层", "Send to Back")}
                     onClick={() =>
                       update({
                         items: [item, ...page.items.filter((x) => x !== item)],
@@ -680,23 +719,32 @@ function Slides() {
                   >
                     <ArrowDownToLine />
                   </Icon>
-                  <Icon label="复制对象" onClick={duplicate}>
+                  <Icon label={t("复制对象", "Duplicate")} onClick={duplicate}>
                     <Copy />
                   </Icon>
-                  <Icon label="删除对象" onClick={remove}>
+                  <Icon label={t("删除对象", "Delete")} onClick={remove}>
                     <Trash2 />
                   </Icon>
                 </div>
               </>
             ) : (
               <>
-                <h3>版式</h3>
-                {["空白", "标题与正文", "左右分栏"].map((v, i) => (
+                <h3>{t("版式", "Layout")}</h3>
+                {[
+                  t("空白", "Blank"),
+                  t("标题与正文", "Title & Body"),
+                  t("左右分栏", "Two Columns"),
+                ].map((v, i) => (
                   <button
                     className="layoutOption"
                     key={i}
                     onClick={() => {
-                      if (page.items.length && !confirm("替换本页内容？"))
+                      if (
+                        page.items.length &&
+                        !confirm(
+                          t("替换本页内容？", "Replace this slide's content?"),
+                        )
+                      )
                         return;
                       const items = i
                         ? [
@@ -707,7 +755,7 @@ function Slides() {
                               1050,
                               120,
                               "#1e3845",
-                              "演示标题",
+                              t("演示标题", "Slide Title"),
                               66,
                               true,
                             ),
@@ -718,7 +766,7 @@ function Slides() {
                               i === 1 ? 1120 : 500,
                               300,
                               "#294a5c",
-                              "双击编辑内容",
+                              t("双击编辑内容", "Double-click to edit"),
                               34,
                             ),
                           ]
@@ -733,22 +781,31 @@ function Slides() {
                     {v}
                   </button>
                 ))}
-                <small>单击选择对象，拖动调整位置。双击文本即可编辑。</small>
+                <small>
+                  {t(
+                    "单击选择对象，拖动调整位置。双击文本即可编辑。",
+                    "Click to select, drag to move. Double-click text to edit.",
+                  )}
+                </small>
               </>
             )}
           </aside>
         )}
       </div>
       <footer className="foot">
-        第 {index + 1} 页，共 {d.slides.length} 页<span className="fill" />
-        {h.status === "已存于此设备"
-          ? "草稿已自动保存"
-          : h.status === "保存中…"
-            ? "正在保存草稿…"
+        {t(
+          `第 ${index + 1} 页，共 ${d.slides.length} 页`,
+          `Slide ${index + 1} of ${d.slides.length}`,
+        )}
+        <span className="fill" />
+        {h.statusKey === "saved"
+          ? t("草稿已自动保存", "Draft auto-saved")
+          : h.statusKey === "saving"
+            ? t("正在保存草稿…", "Saving draft…")
             : h.status}
         <button onClick={() => note(!notes)}>
           <StickyNote />
-          备注
+          {t("备注", "Notes")}
         </button>
       </footer>
     </div>

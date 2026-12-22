@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { uid } from "./common";
+import { L } from "./i18n";
 import { scene } from "./scenes";
 export type Asset = {
   id: string;
@@ -108,7 +109,7 @@ function tone() {
 const ambient = tone();
 export const waveform = ambient.levels;
 export const empty = (): Film => ({
-  title: "未命名影片",
+  title: L("未命名影片", "Untitled Video"),
   assets: [],
   clips: [],
   music: "",
@@ -118,7 +119,11 @@ export const empty = (): Film => ({
   ratio: "16:9",
 });
 export function sample(): Film {
-  const frames: Asset[] = ["落日", "晨雾", "月升"].map((name, art) => ({
+  const frames: Asset[] = [
+    L("落日", "Sunset"),
+    L("晨雾", "Morning Mist"),
+    L("月升", "Moonrise"),
+  ].map((name, art) => ({
     id: uid(),
     name,
     type: "image",
@@ -127,18 +132,22 @@ export function sample(): Film {
   }));
   const track: Asset = {
     id: uid(),
-    name: "潮汐 · 原创配乐",
+    name: L("潮汐 · 原创配乐", "Tide · Ambient Score"),
     duration: 12,
     type: "audio",
     file: ambient.file,
   };
   return {
     ...empty(),
-    title: "海岸十二秒",
+    title: L("海岸十二秒", "Twelve Seconds at the Coast"),
     assets: [...frames, track],
     music: track.id,
     clips: frames.map((a) => ({ ...clip(a), fade: 0.28 })),
-    captions: ["落日入海", "雾在远山之间", "月光落在水面"].map((text, i) => ({
+    captions: [
+      L("落日入海", "Sunset into the sea"),
+      L("雾在远山之间", "Mist across distant hills"),
+      L("月光落在水面", "Moonlight on the water"),
+    ].map((text, i) => ({
       id: uid(),
       text,
       start: i * 4 + 0.22,
@@ -177,7 +186,8 @@ export async function getMedia(a: Asset): Promise<Media> {
     el.preload = "auto";
     await new Promise<void>((resolve, reject) => {
       el.onloadeddata = () => resolve();
-      el.onerror = () => reject(Error("无法解码 " + a.name));
+      el.onerror = () =>
+        reject(Error(L("无法解码 ", "Could not decode ") + a.name));
       el.src = url;
     });
   }
@@ -198,14 +208,20 @@ export async function asset(file: File) {
       await new Promise<void>((resolve, reject) => {
         el.onseeked = () => resolve();
         el.currentTime = 1e9;
-        setTimeout(() => reject(Error("无法解析素材时长")), 5000);
+        setTimeout(
+          () =>
+            reject(
+              Error(L("无法解析素材时长", "Could not determine media duration")),
+            ),
+          5000,
+        );
       });
       a.duration = el.duration;
     }
   }
   URL.revokeObjectURL(url);
   if (!Number.isFinite(a.duration) || a.duration <= 0)
-    throw Error("素材时长无效");
+    throw Error(L("素材时长无效", "Invalid media duration"));
   return a;
 }
 export function timeline(f: Film) {
@@ -356,7 +372,7 @@ export async function unpack(file: File) {
     !Array.isArray(f.captions) ||
     !["16:9", "9:16", "1:1"].includes(f.ratio)
   )
-    throw Error("工程格式有误");
+    throw Error(L("工程格式有误", "Invalid project file format"));
   for (const a of f.assets)
     if (typeof a.file === "string")
       a.file = new Blob([await zip.file(a.id)!.async("arraybuffer")], {
@@ -370,6 +386,6 @@ export async function unpack(file: File) {
         lengthOf(c) > 0,
     )
   )
-    throw Error("工程时间线无效");
+    throw Error(L("工程时间线无效", "Invalid project timeline"));
   return f;
 }

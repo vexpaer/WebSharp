@@ -23,7 +23,7 @@ let videoDir;
 const click = (p, name) =>
   p.getByRole("button", { name, exact: true }).first().click();
 async function app(name) {
-  const p = await browser.newPage(),
+  const p = await browser.newPage({ locale: "zh-CN" }),
     host = await rt.host();
   const local = process.argv.includes("--local");
   const origin = local

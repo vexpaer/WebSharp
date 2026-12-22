@@ -135,7 +135,8 @@ export function Timeline({
                 onClick={() => select("music")}
               >
                 {track.name}
-                {track.name === "潮汐 · 原创配乐" && (
+                {(track.name === "潮汐 · 原创配乐" ||
+                  track.name === "Tide · Ambient Score") && (
                   <div className="wave">
                     {waveform.map((v, i) => (
                       <i key={i} style={{ height: v * 100 + "%" }} />

@@ -32,6 +32,7 @@ import {
   uid,
   nativeFile,
 } from "./common";
+import { L, useLang } from "./i18n";
 import {
   Player,
   empty,
@@ -51,11 +52,13 @@ import { Timeline, Thumb, Range } from "./timeline";
 import { render } from "./render";
 import { encode } from "./encode";
 import "./video.css";
+
 function Video() {
   const native = useRef<AbortController | null>(null);
   const h = useProject("studio.video.1", sample),
     f = h.data,
-    { run, notice, rt } = useApp();
+    { run, notice, rt } = useApp(),
+    { t: tr } = useLang();
   const [id, select] = useState(""),
     [t, position] = useState(0.85),
     [playing, play] = useState(false),
@@ -64,7 +67,7 @@ function Video() {
     [exporting, record] = useState(false),
     [dialog, options] = useState(false),
     [quality, resolution] = useState(720),
-    [mobile, tab] = useState("画面");
+    [mobile, tab] = useState<"素材" | "画面" | "属性">("画面");
   const canvas = useRef<HTMLCanvasElement>(null),
     player = useRef<Player | null>(null),
     frame = useRef(0),
@@ -130,7 +133,7 @@ function Video() {
     options(false);
     try {
       const path = await render(rt, f, w, hgt, ctrl.signal, position);
-      notice("已保存 " + path);
+      notice(L("已保存 ", "Saved ") + path);
     } finally {
       record(false);
       native.current = null;
@@ -145,7 +148,7 @@ function Video() {
     try {
       const blob = await encode(f, w, hgt, ctrl.signal, position);
       download(blob, f.title + ".mp4");
-      notice("影片已导出");
+      notice(L("影片已导出", "Video exported"));
     } finally {
       native.current = null;
       record(false);
@@ -177,7 +180,13 @@ function Video() {
         "video/webm;codecs=vp9,opus",
         "video/webm",
       ].find((x) => MediaRecorder.isTypeSupported(x));
-      if (!format) throw Error("此浏览器没有可用的录制编码器");
+      if (!format)
+        throw Error(
+          L(
+            "此浏览器没有可用的录制编码器",
+            "No supported recording codec in this browser",
+          ),
+        );
       const stream = canvas.current!.captureStream(30);
       for (const track of p.output!.stream.getAudioTracks())
         stream.addTrack(track);
@@ -193,7 +202,12 @@ function Video() {
         cancel.current = true;
         stop();
         record(false);
-        notice("编码失败，请尝试较低分辨率");
+        notice(
+          L(
+            "编码失败，请尝试较低分辨率",
+            "Encoding failed; try a lower resolution",
+          ),
+        );
       };
       r.onstop = () => {
         stream.getVideoTracks().forEach((x) => x.stop());
@@ -204,7 +218,7 @@ function Video() {
             new Blob(parts, { type: format }),
             f.title + (format.includes("mp4") ? ".mp4" : ".webm"),
           );
-          notice("影片已导出");
+          notice(L("影片已导出", "Video exported"));
         }
       };
       rec.current = r;
@@ -280,7 +294,12 @@ function Video() {
   function split() {
     const i = spans.findIndex((x) => t > x.start + 0.08 && t < x.end - 0.08);
     if (i < 0) {
-      notice("请将播放头移到片段中间");
+      notice(
+        L(
+          "请将播放头移到片段中间",
+          "Move the playhead inside a clip to split",
+        ),
+      );
       return;
     }
     stop();
@@ -296,7 +315,7 @@ function Video() {
     const start = Math.max(0, Math.min(duration - 0.3, t)),
       s = {
         id: uid(),
-        text: "输入字幕",
+        text: L("输入字幕", "Subtitle text"),
         start,
         end: Math.min(start + 3, duration),
         size: 42,
@@ -356,7 +375,14 @@ function Video() {
                 select(film.clips[0]?.id || "");
               }}
               reset={() => {
-                if (confirm("新建空白影片，替换当前工程？")) {
+                if (
+                  confirm(
+                    tr(
+                      "新建空白影片，替换当前工程？",
+                      "Create a blank video and replace the current project?",
+                    ),
+                  )
+                ) {
                   stop();
                   h.change(empty());
                   select("");
@@ -372,7 +398,7 @@ function Video() {
                       )
                     }
                   >
-                    保存工程与素材
+                    {tr("保存工程与素材", "Save Project & Media")}
                   </button>
                   <button
                     onClick={() => {
@@ -382,7 +408,7 @@ function Video() {
                       position(0.85);
                     }}
                   >
-                    载入示例
+                    {tr("载入示例", "Load Sample")}
                   </button>
                 </>
               }
@@ -392,7 +418,7 @@ function Video() {
         }
       >
         <select
-          aria-label="画面比例"
+          aria-label={tr("画面比例", "Aspect Ratio")}
           value={f.ratio}
           onChange={(e) => h.change({ ...f, ratio: e.target.value })}
         >
@@ -409,20 +435,26 @@ function Video() {
           }}
         >
           <Download />
-          导出
+          {tr("导出", "Export")}
         </button>
       </Header>
       <div className="mobileTabs">
-        {["素材", "画面", "属性"].map((m) => (
-          <button key={m} aria-pressed={mobile === m} onClick={() => tab(m)}>
-            {m}
+        {(
+          [
+            ["素材", tr("素材", "Media")],
+            ["画面", tr("画面", "Preview")],
+            ["属性", tr("属性", "Inspector")],
+          ] as const
+        ).map(([k, label]) => (
+          <button key={k} aria-pressed={mobile === k} onClick={() => tab(k)}>
+            {label}
           </button>
         ))}
       </div>
       <div className="filmDesk fill" data-tab={mobile}>
         <aside className="pane library">
           <div className="line">
-            <h3>素材库</h3>
+            <h3>{tr("素材库", "Media Library")}</h3>
             <span className="fill" />
             <small>{f.assets.length}</small>
           </div>
@@ -435,20 +467,20 @@ function Video() {
             }
           >
             <FolderPlus />
-            导入素材
+            {tr("导入素材", "Import Media")}
           </button>
           {rt && (
             <button
               onClick={() => run(async () => files([await nativeFile(rt)]))}
             >
-              从 Web# 导入
+              {tr("从 Web# 导入", "Import via Web#")}
             </button>
           )}
           <div className="assets">
             {f.assets.map((a) => (
               <div key={a.id}>
                 <button
-                  title={"添加到时间线 · " + a.name}
+                  title={tr("添加到时间线 · ", "Add to timeline · ") + a.name}
                   onClick={() => add(a)}
                 >
                   <div>
@@ -459,7 +491,7 @@ function Video() {
                 </button>
                 {!f.clips.some((c) => c.asset === a.id) && f.music !== a.id && (
                   <Icon
-                    label="移除素材"
+                    label={tr("移除素材", "Remove Media")}
                     onClick={() =>
                       h.change({
                         ...f,
@@ -488,18 +520,25 @@ function Video() {
                 if (duration && !exporting) run(() => start());
               }}
             />
-            {!duration && <p>导入或拖入视频、图片开始剪辑</p>}
+            {!duration && (
+              <p>
+                {tr(
+                  "导入或拖入视频、图片开始剪辑",
+                  "Import or drop videos and images to start editing",
+                )}
+              </p>
+            )}
           </div>
           <div className="transport">
             <span className="mono">
               {time(t)} <small>／ {time(duration)}</small>
             </span>
             <div className="line">
-              <Icon label="回到开头" onClick={() => seek(0)}>
+              <Icon label={tr("回到开头", "Jump to Start")} onClick={() => seek(0)}>
                 <SkipBack />
               </Icon>
               <Icon
-                label={playing ? "暂停" : "播放"}
+                label={playing ? tr("暂停", "Pause") : tr("播放", "Play")}
                 disabled={!duration}
                 onClick={() => run(() => start())}
               >
@@ -510,7 +549,7 @@ function Video() {
                 )}
               </Icon>
               <Icon
-                label="下个片段"
+                label={tr("下个片段", "Next Clip")}
                 onClick={() =>
                   seek(spans.find((x) => x.start > t + 0.01)?.start ?? duration)
                 }
@@ -519,7 +558,7 @@ function Video() {
               </Icon>
             </div>
             <Icon
-              label="全屏预览"
+              label={tr("全屏预览", "Fullscreen Preview")}
               onClick={() => void canvas.current?.requestFullscreen()}
             >
               <Maximize />
@@ -529,15 +568,21 @@ function Video() {
         <aside className="pane right stack grading">
           <div className="line">
             <SlidersHorizontal />
-            <h3>{caption ? "字幕" : id === "music" ? "音频" : "片段属性"}</h3>
+            <h3>
+              {caption
+                ? tr("字幕", "Subtitle")
+                : id === "music"
+                  ? tr("音频", "Audio")
+                  : tr("片段属性", "Clip Properties")}
+            </h3>
           </div>
           {c && picked ? (
             <>
               <small>
-                {picked.name} · {lengthOf(c).toFixed(2)} 秒
+                {picked.name} · {lengthOf(c).toFixed(2)} {tr("秒", "s")}
               </small>
               <Range
-                label="入点"
+                label={tr("入点", "In Point")}
                 min={0}
                 max={Math.max(0, c.end - 0.1)}
                 step={0.01}
@@ -549,7 +594,7 @@ function Video() {
                 unit="s"
               />
               <Range
-                label="出点"
+                label={tr("出点", "Out Point")}
                 min={c.start + 0.1}
                 max={picked.duration}
                 step={0.01}
@@ -558,7 +603,7 @@ function Video() {
                 unit="s"
               />
               <Range
-                label="速度"
+                label={tr("速度", "Speed")}
                 value={c.speed}
                 min={0.25}
                 max={4}
@@ -568,7 +613,7 @@ function Video() {
               />
               {picked.type === "video" && (
                 <Range
-                  label="原声音量"
+                  label={tr("原声音量", "Clip Volume")}
                   min={0}
                   max={2}
                   step={0.01}
@@ -577,7 +622,7 @@ function Video() {
                 />
               )}
               <Range
-                label="缩放"
+                label={tr("缩放", "Zoom")}
                 min={0.5}
                 max={3}
                 step={0.01}
@@ -589,13 +634,21 @@ function Video() {
                 aria-pressed={c.fit}
                 onClick={() => patch({ fit: !c.fit })}
               >
-                {c.fit ? "完整画面" : "填满画面"}
+                {c.fit
+                  ? tr("完整画面", "Fit Frame")
+                  : tr("填满画面", "Fill Frame")}
               </button>
               {(["brightness", "contrast", "saturation"] as const).map(
                 (k, i) => (
                   <Range
                     key={k}
-                    label={["亮度", "对比度", "饱和度"][i]}
+                    label={
+                      [
+                        tr("亮度", "Brightness"),
+                        tr("对比度", "Contrast"),
+                        tr("饱和度", "Saturation"),
+                      ][i]
+                    }
                     min={0}
                     max={200}
                     value={c[k]}
@@ -605,7 +658,7 @@ function Video() {
                 ),
               )}
               <Range
-                label="淡入淡出"
+                label={tr("淡入淡出", "Fade In/Out")}
                 min={0}
                 max={2}
                 step={0.01}
@@ -614,18 +667,18 @@ function Video() {
                 unit="s"
               />
               <button onClick={() => patch({ ...clip(picked), id: c.id })}>
-                还原片段
+                {tr("还原片段", "Reset Clip")}
               </button>
             </>
           ) : caption ? (
             <>
               <textarea
-                aria-label="字幕内容"
+                aria-label={tr("字幕内容", "Subtitle text")}
                 value={caption.text}
                 onChange={(e) => sub({ text: e.target.value })}
               />
               <Range
-                label="开始"
+                label={tr("开始", "Start")}
                 min={0}
                 max={caption.end - 0.1}
                 step={0.01}
@@ -633,7 +686,7 @@ function Video() {
                 change={(start) => sub({ start })}
               />
               <Range
-                label="结束"
+                label={tr("结束", "End")}
                 min={caption.start + 0.1}
                 max={Math.max(duration, caption.start + 0.1)}
                 step={0.01}
@@ -641,21 +694,21 @@ function Video() {
                 change={(end) => sub({ end })}
               />
               <Range
-                label="字号"
+                label={tr("字号", "Font Size")}
                 min={16}
                 max={120}
                 value={caption.size}
                 change={(size) => sub({ size })}
               />
               <Range
-                label="垂直位置"
+                label={tr("垂直位置", "Vertical Pos")}
                 min={5}
                 max={95}
                 value={caption.y}
                 change={(y) => sub({ y })}
               />
               <label className="line">
-                颜色
+                {tr("颜色", "Color")}
                 <input
                   type="color"
                   value={caption.color}
@@ -667,7 +720,7 @@ function Video() {
             <>
               <small>{music.name}</small>
               <Range
-                label="配乐音量"
+                label={tr("配乐音量", "Music Volume")}
                 value={f.volume}
                 min={0}
                 max={2}
@@ -675,7 +728,7 @@ function Video() {
                 change={(volume) => h.change({ ...f, volume })}
               />
               <Range
-                label="开始时间"
+                label={tr("开始时间", "Start Time")}
                 value={f.musicStart}
                 min={0}
                 max={duration}
@@ -684,35 +737,52 @@ function Video() {
               />
             </>
           ) : (
-            <small>在时间线选择片段、字幕或音频。</small>
+            <small>
+              {tr(
+                "在时间线选择片段、字幕或音频。",
+                "Select a clip, subtitle, or audio track on the timeline.",
+              )}
+            </small>
           )}
         </aside>
       </div>
       <div className="cutBottom">
         <div className="toolbar">
-          <Icon label="分割 (S)" disabled={!duration} onClick={split}>
+          <Icon
+            label={tr("分割 (S)", "Split (S)")}
+            disabled={!duration}
+            onClick={split}
+          >
             <Scissors />
           </Icon>
-          <Icon label="复制片段" disabled={!c} onClick={duplicate}>
+          <Icon
+            label={tr("复制片段", "Duplicate Clip")}
+            disabled={!c}
+            onClick={duplicate}
+          >
             <Copy />
           </Icon>
-          <Icon label="删除选中项" disabled={!id} onClick={remove}>
+          <Icon
+            label={tr("删除选中项", "Delete Selected")}
+            disabled={!id}
+            onClick={remove}
+          >
             <Trash2 />
           </Icon>
           <div className="divider" />
           <button onClick={addText} disabled={!duration}>
             <Type />
-            添加字幕
+            {tr("添加字幕", "Add Subtitle")}
           </button>
           <Icon
-            label="片段前移"
+            label={tr("片段前移", "Move Clip Left")}
             disabled={index <= 0}
             onClick={() => move(index, index - 1)}
           >
             <ArrowLeft />
           </Icon>
           <Icon
-            label="片段后移"
+            label={tr("片段后移", "Move Clip Right")}
             disabled={index < 0 || index === spans.length - 1}
             onClick={() => move(index, index + 1)}
           >
@@ -722,7 +792,7 @@ function Video() {
           <small>{h.status}</small>
           <input
             type="range"
-            aria-label="时间线缩放"
+            aria-label={tr("时间线缩放", "Timeline zoom")}
             min="1"
             max="8"
             step=".1"
@@ -742,12 +812,12 @@ function Video() {
         />
       </div>
       {dialog && (
-        <Dialog title="导出影片" close={() => options(false)}>
+        <Dialog title={tr("导出影片", "Export Video")} close={() => options(false)}>
           <p>
             {f.title} · {time(duration)} · 30 fps
           </p>
           <label>
-            分辨率
+            {tr("分辨率", "Resolution")}
             <select
               value={quality}
               onChange={(e) => resolution(+e.target.value)}
@@ -757,22 +827,33 @@ function Video() {
             </select>
           </label>
           <p>
-            逐帧导出 MP4。如设备不支持，可选择实时录制，录制时请保持页面在前台。
+            {tr(
+              "逐帧导出 MP4。如设备不支持，可选择实时录制，录制时请保持页面在前台。",
+              "Frame-by-frame MP4 export. If unsupported on this device, use Realtime Record and keep this tab in the foreground.",
+            )}
           </p>
           <button className="primary" onClick={() => run(exportMp4)}>
-            开始导出
+            {tr("开始导出", "Start Export")}
           </button>
-          <button onClick={() => run(() => start(true))}>实时录制</button>
+          <button onClick={() => run(() => start(true))}>
+            {tr("实时录制", "Realtime Record")}
+          </button>
           {rt && (
             <button onClick={() => run(nativeRender)}>
-              用本机 FFmpeg 逐帧导出 MP4…
+              {tr(
+                "用本机 FFmpeg 逐帧导出 MP4…",
+                "Export MP4 via Native FFmpeg…",
+              )}
             </button>
           )}
         </Dialog>
       )}
       {exporting && (
         <div className="record">
-          <h2>正在导出影片　{Math.round((t / duration) * 100)}%</h2>
+          <h2>
+            {tr("正在导出影片　", "Exporting Video ")}
+            {Math.round((t / duration) * 100)}%
+          </h2>
           <progress value={t} max={duration} />
           <button
             onClick={() => {
@@ -783,7 +864,7 @@ function Video() {
               }
             }}
           >
-            取消导出
+            {tr("取消导出", "Cancel Export")}
           </button>
         </div>
       )}

@@ -37,6 +37,7 @@ import {
   choose,
   Dialog,
 } from "./common";
+import { L, useLang } from "./i18n";
 import { codeState, restyle, language } from "./editor";
 import "./code.css";
 
@@ -61,7 +62,7 @@ const picker = window as Window & {
     suggestedName: string;
   }) => Promise<FileSystemFileHandle>;
 };
-const sample = `// Aurora · 用一段时间序列计算移动平均值
+const sampleZh = `// Aurora · 用一段时间序列计算移动平均值
 const readings = [18, 21, 20, 26, 28, 24, 31, 30];
 
 function movingAverage(values, size = 3) {
@@ -82,10 +83,33 @@ function movingAverage(values, size = 3) {
 console.log("原始数据", readings);
 console.log("移动平均", movingAverage(readings));
 `;
+const sampleEn = `// Aurora · Compute a moving average over a time series
+const readings = [18, 21, 20, 26, 28, 24, 31, 30];
+
+function movingAverage(values, size = 3) {
+  const result = [];
+  let sum = 0;
+
+  for (const [index, value] of values.entries()) {
+    sum += value;
+    if (index >= size) sum -= values[index - size];
+    if (index >= size - 1) {
+      result.push(Number((sum / size).toFixed(2)));
+    }
+  }
+
+  return result;
+}
+
+console.log("Raw readings", readings);
+console.log("Moving average", movingAverage(readings));
+`;
 const base = (path: string) => path.split(/[\\/]/).pop() || path;
 const dirty = (d: Doc) => !d.initial || !d.initial.eq(d.state.doc);
+
 function ConsolePane({ cwd }: { cwd: string }) {
   const { rt, run, settings, notice } = useApp(),
+    { t } = useLang(),
     ref = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<"idle" | "starting" | "running">("idle");
   const active = phase !== "idle";
@@ -150,7 +174,12 @@ function ConsolePane({ cwd }: { cwd: string }) {
       } catch (e) {
         if (ctrl.signal.aborted) return;
         if (e instanceof PositronError && e.code === "CANCELLED") {
-          notice("PowerShell 启动已取消。可以重新点击启动。");
+          notice(
+            L(
+              "PowerShell 启动已取消。可以重新点击启动。",
+              "PowerShell launch cancelled. Click again to start.",
+            ),
+          );
           return;
         }
         throw e;
@@ -171,7 +200,10 @@ function ConsolePane({ cwd }: { cwd: string }) {
     <div className="term">
       {phase === "starting" && (
         <span role="status">
-          正在启动 PowerShell… 如有授权提示，请在浏览器工具栏确认。
+          {t(
+            "正在启动 PowerShell… 如有授权提示，请在浏览器工具栏确认。",
+            "Starting PowerShell… Confirm any permission prompt in the browser toolbar.",
+          )}
         </span>
       )}
       <div ref={ref} className="termHost" />
@@ -179,12 +211,15 @@ function ConsolePane({ cwd }: { cwd: string }) {
   ) : (
     <button onClick={() => (rt ? setPhase("starting") : settings())}>
       <TerminalSquare />
-      启动 PowerShell · {cwd || "默认目录"}
+      {t("启动 PowerShell", "Start PowerShell")} ·{" "}
+      {cwd || t("默认目录", "Default folder")}
     </button>
   );
 }
+
 function Code() {
   const { rt, run, notice, settings } = useApp();
+  const { t } = useLang();
   const [dark, theme] = useState(
       localStorage.getItem("code.theme") !== "light",
     ),
@@ -223,7 +258,7 @@ function Code() {
   const docs = useRef<Doc[]>([]),
     active = useRef("");
   if (!active.current) {
-    const d = make("moving-average.js", sample, true);
+    const d = make("moving-average.js", L(sampleZh, sampleEn), true);
     docs.current = [
       d,
       make("series.json", "[18, 21, 20, 26, 28, 24, 31, 30]", true),
@@ -239,7 +274,7 @@ function Code() {
     [palette, show] = useState(false),
     [query, filter] = useState(""),
     [index, point] = useState(0),
-    [bottom, setBottom] = useState(""),
+    [bottom, setBottom] = useState<"" | "terminal" | "output">(""),
     [preview, render] = useState(""),
     [saving, wait] = useState(false);
   const locking = useRef(false);
@@ -279,19 +314,29 @@ function Code() {
     refresh();
   }
   function close(d: Doc) {
-    if (dirty(d) && !confirm("放弃 " + d.name + " 的未保存修改？")) return;
+    if (
+      dirty(d) &&
+      !confirm(
+        L(
+          "放弃 " + d.name + " 的未保存修改？",
+          "Discard unsaved changes in " + d.name + "?",
+        ),
+      )
+    )
+      return;
     const rest = docs.current.filter((x) => x !== d);
     docs.current = rest;
     if (active.current === d.id)
-      activate(rest.at(-1) || make("未命名.txt", "", true));
+      activate(rest.at(-1) || make(L("未命名.txt", "untitled.txt"), "", true));
     else refresh();
   }
   function create() {
-    const name = prompt("文件名", "untitled.ts")?.trim();
+    const name = prompt(L("文件名", "File name"), "untitled.ts")?.trim();
     if (name) activate(make(base(name), ""));
   }
   async function read(name: string, bytes: Uint8Array, source: Partial<Doc>) {
-    if (bytes.includes(0)) throw Error("暂不支持二进制文件");
+    if (bytes.includes(0))
+      throw Error(L("暂不支持二进制文件", "Binary files are not supported"));
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     activate({
       ...make(name, text, true),
@@ -316,7 +361,8 @@ function Code() {
         if (found) continue;
       }
       const file = item instanceof File ? item : await item.getFile();
-      if (file.size > 16 * 1024 * 1024) throw Error("单个文件上限 16 MiB");
+      if (file.size > 16 * 1024 * 1024)
+        throw Error(L("单个文件上限 16 MiB", "Maximum file size is 16 MiB"));
       await read(file.name, new Uint8Array(await file.arrayBuffer()), {
         handle,
         mtime: file.lastModified,
@@ -384,7 +430,7 @@ function Code() {
     if (prev) return activate(prev);
     const stat = await rt.fs.stat({ path });
     if (Number(stat.size) > 16 * 1024 * 1024)
-      throw Error("单个文件上限 16 MiB");
+      throw Error(L("单个文件上限 16 MiB", "Maximum file size is 16 MiB"));
     await read(
       base(path),
       new Uint8Array(
@@ -407,9 +453,15 @@ function Code() {
         ],
         { type: "text/plain;charset=utf-8" },
       );
-      const conflict = "磁盘文件已修改，请另存为";
+      const conflict = L(
+        "磁盘文件已修改，请另存为",
+        "File changed on disk; please use Save As",
+      );
       if (d.path && !as) {
-        if (!rt) throw Error("请连接 Web# 或另存为");
+        if (!rt)
+          throw Error(
+            L("请连接 Web# 或另存为", "Connect Web# or use Save As"),
+          );
         const ref = { path: d.path };
         if ((await rt.fs.stat(ref)).modifiedAt !== d.mtime)
           throw Error(conflict);
@@ -420,7 +472,7 @@ function Code() {
         if (!h) {
           if (!picker.showSaveFilePicker) {
             download(blob, d.name);
-            notice("已请求下载副本");
+            notice(L("已请求下载副本", "Download copy requested"));
             return;
           }
           h = await picker.showSaveFilePicker({ suggestedName: d.name });
@@ -435,7 +487,7 @@ function Code() {
         d.name = h.name;
       }
       d.initial = doc;
-      notice("已保存 " + d.name);
+      notice(L("已保存 ", "Saved ") + d.name);
     } finally {
       locking.current = false;
       wait(false);
@@ -462,35 +514,43 @@ function Code() {
         uid() +
         "-->",
     );
-    setBottom("输出");
+    setBottom("output");
   }
   const canRun = /\.(js|html)$/.test(current.name);
   const commands: [string, () => void, string][] = [
-    ["新建文件", create, "Ctrl N"],
-    ["打开文件", () => run(open), "Ctrl O"],
-    ["打开文件夹", () => run(directory), "Web#"],
-    ["保存", () => run(() => save()), "Ctrl S"],
-    ["另存为", () => run(() => save(true)), "Ctrl ⇧ S"],
-    ["查找和替换", () => openSearchPanel(view.current!), "Ctrl F"],
-    ["转到行", () => gotoLine(view.current!), "Ctrl G"],
-    ["切换终端", () => setBottom(bottom === "终端" ? "" : "终端"), "Ctrl `"],
-    ["切换自动换行", () => setWrap(!wrap), "Alt Z"],
-    ["切换主题", () => theme(!dark), ""],
-    ["放大字体", () => font(Math.min(26, size + 1)), ""],
-    ["缩小字体", () => font(Math.max(11, size - 1)), ""],
+    [t("新建文件", "New File"), create, "Ctrl N"],
+    [t("打开文件", "Open File"), () => run(open), "Ctrl O"],
+    [t("打开文件夹", "Open Folder"), () => run(directory), "Web#"],
+    [t("保存", "Save"), () => run(() => save()), "Ctrl S"],
+    [t("另存为", "Save As"), () => run(() => save(true)), "Ctrl ⇧ S"],
+    [
+      t("查找和替换", "Find and Replace"),
+      () => openSearchPanel(view.current!),
+      "Ctrl F",
+    ],
+    [t("转到行", "Go to Line"), () => gotoLine(view.current!), "Ctrl G"],
+    [
+      t("切换终端", "Toggle Terminal"),
+      () => setBottom(bottom === "terminal" ? "" : "terminal"),
+      "Ctrl `",
+    ],
+    [t("切换自动换行", "Toggle Word Wrap"), () => setWrap(!wrap), "Alt Z"],
+    [t("切换主题", "Toggle Theme"), () => theme(!dark), ""],
+    [t("放大字体", "Zoom In"), () => font(Math.min(26, size + 1)), ""],
+    [t("缩小字体", "Zoom Out"), () => font(Math.max(11, size - 1)), ""],
   ];
   const options: [string, () => void, string][] = [
     ...all.map((d): [string, () => void, string] => [
       d.name,
       () => activate(d),
-      "已打开",
+      t("已打开", "Open"),
     ]),
     ...tree
       .filter((r) => !r.dir)
       .map((r): [string, () => void, string] => [
         r.path.slice(root.length + 1),
         () => run(() => visit(r)),
-        "文件",
+        t("文件", "File"),
       ]),
     ...commands,
   ].filter(([label]) => label.toLowerCase().includes(query.toLowerCase()));
@@ -518,7 +578,7 @@ function Code() {
         b: () => panel(!side),
         g: () => gotoLine(view.current!),
         f: () => openSearchPanel(view.current!),
-        "`": () => setBottom(bottom === "终端" ? "" : "终端"),
+        "`": () => setBottom(bottom === "terminal" ? "" : "terminal"),
       };
       if (action[k]) {
         e.preventDefault();
@@ -537,28 +597,32 @@ function Code() {
       <Header
         leading={
           <>
-            <Icon label="切换侧栏" onClick={() => panel(!side)}>
+            <Icon label={t("切换侧栏", "Toggle Sidebar")} onClick={() => panel(!side)}>
               <PanelLeft />
             </Icon>
             <button className="quick" onClick={quick}>
               <Search />
-              {base(root) || "搜索文件和命令"}
+              {base(root) || t("搜索文件和命令", "Search files & commands")}
               <kbd>Ctrl P</kbd>
             </button>
           </>
         }
       >
-        <Icon label="打开文件" onClick={() => run(open)}>
+        <Icon label={t("打开文件", "Open File")} onClick={() => run(open)}>
           <FileDown />
         </Icon>
-        <Icon label="保存" disabled={saving} onClick={() => run(() => save())}>
+        <Icon
+          label={t("保存", "Save")}
+          disabled={saving}
+          onClick={() => run(() => save())}
+        >
           <Save />
         </Icon>
-        <Icon label="切换主题" onClick={() => theme(!dark)}>
+        <Icon label={t("切换主题", "Toggle Theme")} onClick={() => theme(!dark)}>
           {dark ? <Sun /> : <Moon />}
         </Icon>
         {canRun && (
-          <Icon label="运行预览" onClick={play}>
+          <Icon label={t("运行预览", "Run Preview")} onClick={play}>
             <Play color="#42bf8b" />
           </Icon>
         )}
@@ -567,15 +631,18 @@ function Code() {
         {side && (
           <aside className="explore scroll">
             <div className="line">
-              <b className="fill">资源管理器</b>
-              <Icon label="新建文件" onClick={create}>
+              <b className="fill">{t("资源管理器", "Explorer")}</b>
+              <Icon label={t("新建文件", "New File")} onClick={create}>
                 <FilePlus2 />
               </Icon>
-              <Icon label="打开文件夹" onClick={() => run(directory)}>
+              <Icon
+                label={t("打开文件夹", "Open Folder")}
+                onClick={() => run(directory)}
+              >
                 <FolderOpen />
               </Icon>
             </div>
-            <h3>已打开</h3>
+            <h3>{t("已打开", "Open Editors")}</h3>
             {all.map((d) => (
               <button
                 key={d.id}
@@ -618,18 +685,25 @@ function Code() {
             ) : (
               <div className="openFolder">
                 <FolderOpen />
-                <p>打开本地项目，浏览文件与目录。</p>
-                <button onClick={() => run(directory)}>打开文件夹</button>
+                <p>
+                  {t(
+                    "打开本地项目，浏览文件与目录。",
+                    "Open a local folder to browse files and directories.",
+                  )}
+                </p>
+                <button onClick={() => run(directory)}>
+                  {t("打开文件夹", "Open Folder")}
+                </button>
               </div>
             )}
             <div className="shortcuts">
               <button onClick={quick}>
                 <Command />
-                命令面板
+                {t("命令面板", "Command Palette")}
               </button>
-              <button onClick={() => setBottom("终端")}>
+              <button onClick={() => setBottom("terminal")}>
                 <TerminalSquare />
-                集成终端
+                {t("集成终端", "Terminal")}
               </button>
             </div>
           </aside>
@@ -643,12 +717,15 @@ function Code() {
                   {d.name}
                   {dirty(d) ? " •" : ""}
                 </button>
-                <Icon label={"关闭 " + d.name} onClick={() => close(d)}>
+                <Icon
+                  label={t("关闭 ", "Close ") + d.name}
+                  onClick={() => close(d)}
+                >
                   <X />
                 </Icon>
               </div>
             ))}
-            <Icon label="新增标签" onClick={create}>
+            <Icon label={t("新增标签", "New Tab")} onClick={create}>
               <Plus />
             </Icon>
           </div>
@@ -662,7 +739,7 @@ function Code() {
               : current.name}
             <span className="fill" />
             <Icon
-              label="查找和替换"
+              label={t("查找和替换", "Find and Replace")}
               onClick={() => openSearchPanel(view.current!)}
             >
               <Search />
@@ -673,35 +750,38 @@ function Code() {
             <section className="bottomPanel">
               <div className="line">
                 <button
-                  aria-pressed={bottom === "终端"}
-                  onClick={() => setBottom("终端")}
+                  aria-pressed={bottom === "terminal"}
+                  onClick={() => setBottom("terminal")}
                 >
-                  终端
+                  {t("终端", "Terminal")}
                 </button>
                 <button
-                  aria-pressed={bottom === "输出"}
-                  onClick={() => setBottom("输出")}
+                  aria-pressed={bottom === "output"}
+                  onClick={() => setBottom("output")}
                 >
-                  输出
+                  {t("输出", "Output")}
                 </button>
                 <span className="fill" />
-                <Icon label="关闭面板" onClick={() => setBottom("")}>
+                <Icon
+                  label={t("关闭面板", "Close Panel")}
+                  onClick={() => setBottom("")}
+                >
                   <X />
                 </Icon>
               </div>
               <div
                 style={{
-                  display: bottom === "终端" ? "flex" : "none",
+                  display: bottom === "terminal" ? "flex" : "none",
                   flex: 1,
                   minHeight: 0,
                 }}
               >
                 <ConsolePane cwd={root} />
               </div>
-              {bottom === "输出" && (
+              {bottom === "output" && (
                 <iframe
                   sandbox="allow-scripts"
-                  title="运行结果"
+                  title={t("运行结果", "Run Output")}
                   srcDoc={preview}
                 />
               )}
@@ -710,36 +790,42 @@ function Code() {
         </main>
       </div>
       <footer className="line">
-        <button onClick={() => setBottom(bottom ? "" : "终端")}>
+        <button onClick={() => setBottom(bottom ? "" : "terminal")}>
           <SquareTerminal />
-          面板
+          {t("面板", "Panel")}
         </button>
         {saving
-          ? "保存中…"
+          ? t("保存中…", "Saving…")
           : dirty(current)
-            ? "未保存"
+            ? t("未保存", "Unsaved")
             : current.path || current.handle
-              ? "已保存"
-              : "就绪"}
+              ? t("已保存", "Saved")
+              : t("就绪", "Ready")}
         <span className="fill" />
         <button onClick={() => gotoLine(view.current!)}>
-          行 {line.number}，列 {pos - line.from + 1}
+          {t(
+            `行 ${line.number}，列 ${pos - line.from + 1}`,
+            `Ln ${line.number}, Col ${pos - line.from + 1}`,
+          )}
         </button>
         <span>{current.crlf ? "CRLF" : "LF"} · UTF-8</span>
         <button
           onClick={() => setWrap(!wrap)}
           aria-pressed={wrap}
-          title="自动换行"
+          title={t("自动换行", "Word Wrap")}
         >
           <WrapText />
         </button>
         {syntax}
       </footer>
       {palette && (
-        <Dialog title="文件与命令" close={() => show(false)}>
+        <Dialog
+          title={t("文件与命令", "Files & Commands")}
+          close={() => show(false)}
+        >
           <input
             autoFocus
-            placeholder="输入文件名或命令…"
+            placeholder={t("输入文件名或命令…", "Type a file name or command…")}
             value={query}
             onChange={(e) => {
               filter(e.target.value);
@@ -767,7 +853,8 @@ function Code() {
             }}
           />
           <div className="choices scroll">
-            {!options.length && "没有匹配的文件或命令"}
+            {!options.length &&
+              t("没有匹配的文件或命令", "No matching files or commands")}
             {options.map(([name, act, key], i) => (
               <button
                 key={i}

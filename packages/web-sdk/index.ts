@@ -359,7 +359,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
       let unsub = () => {};
-      const done = (code?: string, value?: T) => {
+      const done = (code?: string, value?: T, message?: string) => {
         clearTimeout(timer);
         unsub();
         call.signal?.removeEventListener("abort", abort);
@@ -369,7 +369,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
               code,
               code === "NOT_CONNECTED"
                 ? "Positron is unavailable. Check the extension and site access."
-                : code,
+                : message || code,
               id,
             ),
           );
@@ -417,7 +417,13 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
             );
           }
           if (m.bridge === "positron.response")
-            done(m.ok ? undefined : (m.error?.code ?? "INTERNAL"), m.result);
+            done(
+              m.ok ? undefined : (m.error?.code ?? "INTERNAL"),
+              m.result,
+              typeof m.error?.message === "string"
+                ? m.error.message
+                : undefined,
+            );
         }
       });
       if (call.signal?.aborted) return abort();

@@ -8,6 +8,7 @@
  */
 import type { Proc, Session } from "@positron/sdk";
 import type { Msg, ReasoningEffort, Tool } from "./agentTypes";
+import { L } from "./i18n";
 
 export const OPENAI_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const OPENAI_OAUTH_AUTHORIZE_URL =
@@ -135,21 +136,30 @@ export function parseOAuthCallbackInput(
   expectedState?: string,
 ): { code: string; state?: string } {
   const trimmed = raw.trim();
-  if (!trimmed) throw Error("请粘贴回调链接或授权码");
+  if (!trimmed)
+    throw Error(L("请粘贴回调链接或授权码", "Paste the callback URL or code"));
   if (/^https?:\/\//i.test(trimmed)) {
     const u = new URL(trimmed);
     const err = u.searchParams.get("error");
     if (err) {
       throw Error(
-        "OpenAI 授权被拒绝: " +
+        L("OpenAI 授权被拒绝: ", "OpenAI authorization denied: ") +
           (u.searchParams.get("error_description") || err),
       );
     }
     const code = u.searchParams.get("code")?.trim();
     const state = u.searchParams.get("state")?.trim() || undefined;
-    if (!code) throw Error("回调链接中缺少 code 参数");
+    if (!code)
+      throw Error(
+        L("回调链接中缺少 code 参数", "Missing code parameter in callback URL"),
+      );
     if (expectedState && state && state !== expectedState) {
-      throw Error("OAuth state 校验不匹配，请重新发起登录");
+      throw Error(
+        L(
+          "OAuth state 校验不匹配，请重新发起登录",
+          "OAuth state mismatch; please restart login",
+        ),
+      );
     }
     return { code, state };
   }
@@ -214,7 +224,10 @@ async function postTokenForm(
     throw Error(
       data?.error_description ||
         data?.error ||
-        `OpenAI Token 换取失败（HTTP ${res.status}）`,
+        L(
+          `OpenAI Token 换取失败（HTTP ${res.status}）`,
+          `OpenAI token exchange failed (HTTP ${res.status})`,
+        ),
     );
   }
   return data;
@@ -237,7 +250,10 @@ export async function exchangeGptOAuthCode(
   const accessToken = String(data.access_token || "");
   const refreshToken = String(data.refresh_token || "");
   const idToken = data.id_token ? String(data.id_token) : undefined;
-  if (!accessToken) throw Error("OpenAI 未返回 access_token");
+  if (!accessToken)
+    throw Error(
+      L("OpenAI 未返回 access_token", "OpenAI did not return access_token"),
+    );
   const expiresIn = Number(data.expires_in || 3600);
   const profile = extractGptProfile(accessToken, idToken);
   const session: GptAuthSession = {
@@ -411,17 +427,33 @@ export async function waitForLocalOAuthCallback(
         const payload = JSON.parse(line.slice(CALLBACK_PREFIX.length));
         if (payload.listening) continue;
         if (payload.error === "listener_unavailable")
-          throw Error("系统不允许监听本机端口 1455，或该端口已被占用");
-        if (payload.error) throw Error("OpenAI 授权失败: " + payload.error);
+          throw Error(
+            L(
+              "系统不允许监听本机端口 1455，或该端口已被占用",
+              "Cannot listen on localhost:1455 (blocked or already in use)",
+            ),
+          );
+        if (payload.error)
+          throw Error(
+            L("OpenAI 授权失败: ", "OpenAI authorization failed: ") +
+              payload.error,
+          );
         if (payload.code) {
           if (payload.state && payload.state !== expectedState) {
-            throw Error("OAuth state 校验不匹配");
+            throw Error(
+              L("OAuth state 校验不匹配", "OAuth state mismatch"),
+            );
           }
           return { code: String(payload.code), state: payload.state };
         }
       }
     }
-    throw Error("本地回调监听已结束，请粘贴浏览器地址栏的回调链接完成登录");
+    throw Error(
+      L(
+        "本地回调监听已结束，请粘贴浏览器地址栏的回调链接完成登录",
+        "Local callback listener ended; paste the redirect URL from your browser to complete sign-in",
+      ),
+    );
   } finally {
     signal.removeEventListener("abort", stop);
     stop();
@@ -520,6 +552,13 @@ export function buildCodexResponsesPayload(
   return payload;
 }
 
+export interface UsageReport {
+  totalTokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedTokens?: number;
+}
+
 /** Streams a ChatGPT / Codex Responses API turn over Web# native `rt.network.fetch`. */
 export async function streamGptCodexCompletion(
   auth: GptAuthSession,
@@ -529,7 +568,7 @@ export async function streamGptCodexCompletion(
   signal: AbortSignal,
   paint: (body: string, reasoning: string) => void,
   rt?: Session,
-  usage?: (n: number) => void,
+  usage?: (u: UsageReport) => void,
   reasoningEffort?: ReasoningEffort,
 ): Promise<{ msg: Msg; updatedAuth: GptAuthSession }> {
   const fresh = await ensureFreshGptAuth(auth, rt, signal);
@@ -568,7 +607,10 @@ export async function streamGptCodexCompletion(
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
     throw Error(
-      `GPT 服务返回 HTTP ${response.status}${errText ? ": " + errText.slice(0, 200) : "，请检查登录状态或重新登录 GPT 账号"}`,
+      L(
+        `GPT 服务返回 HTTP ${response.status}${errText ? ": " + errText.slice(0, 200) : "，请检查登录状态或重新登录 GPT 账号"}`,
+        `GPT service returned HTTP ${response.status}${errText ? ": " + errText.slice(0, 200) : "; please check login or sign in again"}`,
+      ),
     );
   }
 
@@ -579,7 +621,8 @@ export async function streamGptCodexCompletion(
   const callsByItem = new Map<string, Tool>();
 
   const reader = response.body?.getReader();
-  if (!reader) throw Error("GPT 响应流不可读");
+  if (!reader)
+    throw Error(L("GPT 响应流不可读", "GPT response stream is not readable"));
   const decoder = new TextDecoder();
   let buf = "";
 
@@ -635,13 +678,26 @@ export async function streamGptCodexCompletion(
         },
       });
     } else if (type === "response.completed") {
-      const total = data.response?.usage?.total_tokens;
-      if (typeof total === "number") usage?.(total);
+      const u = data.response?.usage;
+      if (u && (typeof u.total_tokens === "number" || typeof u.input_tokens === "number")) {
+        const inputTokens = typeof u.input_tokens === "number" ? u.input_tokens : undefined;
+        const outputTokens = typeof u.output_tokens === "number" ? u.output_tokens : undefined;
+        const cachedTokens = typeof u.input_tokens_details?.cached_tokens === "number"
+          ? u.input_tokens_details.cached_tokens
+          : undefined;
+        const totalTokens =
+          typeof u.total_tokens === "number"
+            ? u.total_tokens
+            : (inputTokens ?? 0) + (outputTokens ?? 0);
+        if (totalTokens > 0) {
+          usage?.({ totalTokens, inputTokens, outputTokens, cachedTokens });
+        }
+      }
     } else if (type === "error" || type === "response.failed") {
       throw Error(
         data?.error?.message ||
           data?.response?.error?.message ||
-          "GPT 推理请求失败",
+          L("GPT 推理请求失败", "GPT completion request failed"),
       );
     }
   };
@@ -659,7 +715,7 @@ export async function streamGptCodexCompletion(
       try {
         processEvent(JSON.parse(body));
       } catch (e) {
-        if (e instanceof Error && /GPT|失败/.test(e.message)) throw e;
+        if (e instanceof Error && /GPT|失败|failed/i.test(e.message)) throw e;
       }
     }
     if (done) break;

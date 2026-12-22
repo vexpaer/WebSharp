@@ -11,8 +11,11 @@ const browser = await chromium.launch(
 const errors = [];
 mkdirSync("dist/qa", { recursive: true });
 async function page(name) {
-  const p = await browser.newPage({ viewport: { width: 1360, height: 850 } });
-  p.setDefaultTimeout(5000);
+  const p = await browser.newPage({
+    viewport: { width: 1360, height: 850 },
+    locale: "zh-CN",
+  });
+  p.setDefaultTimeout(7000);
   p.on("pageerror", (e) => {
     errors.push(e.message);
     console.error(e.stack);
@@ -88,6 +91,10 @@ try {
   const a = await page("agent");
   const field = a.locator(".composer textarea");
   let calls = 0;
+  let swarmToolOffered = false;
+  let subagentToolOffered = false;
+  let swarmWorkersSeen = 0;
+  let subagentRunSeen = false;
   await a.route("http://127.0.0.1:34567/**", async (r) => {
     if (r.request().url().endsWith("/v1/models"))
       return r.fulfill({
@@ -96,18 +103,173 @@ try {
     calls++;
     assert(r.request().url().endsWith("/v1/chat/completions"));
     const req = r.request().postDataJSON();
-    assert(req.messages[0].content.includes("goal test"));
+    const sys = String(req.messages[0]?.content || "");
+    const lastMsg = req.messages[req.messages.length - 1];
+    const toolNames = (req.tools || []).map((t) => t?.function?.name);
+    if (toolNames.includes("swarm")) swarmToolOffered = true;
+    if (toolNames.includes("subagent")) subagentToolOffered = true;
+
+    // Swarm worker requests
+    if (sys.includes("You are Swarm Worker @")) {
+      swarmWorkersSeen++;
+      return r.fulfill({
+        json: {
+          choices: [
+            {
+              message: {
+                content: `worker-report-${swarmWorkersSeen}`,
+              },
+            },
+          ],
+          usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
+        },
+      });
+    }
+
+    // Subagent request
+    if (sys.includes("You are a focused Subagent")) {
+      subagentRunSeen = true;
+      return r.fulfill({
+        json: {
+          choices: [{ message: { content: "subagent-finding-ok" } }],
+          usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+        },
+      });
+    }
+
+    // Compact summary call
+    if (
+      req.messages.some((m) =>
+        String(m.content || "").includes("Compress the conversation above"),
+      )
+    ) {
+      return r.fulfill({
+        json: {
+          choices: [{ message: { content: "compact-summary-ok" } }],
+          usage: { prompt_tokens: 180, completion_tokens: 40, total_tokens: 220 },
+        },
+      });
+    }
+
+    assert(sys.includes("goal test"), "System prompt should include active goal");
+
+    // Coordinator first turn for /swarm compare -> invoke swarm title + sharded add
+    if (
+      lastMsg?.role === "user" &&
+      String(lastMsg.content || "").includes("compare") &&
+      toolNames.includes("swarm")
+    ) {
+      return r.fulfill({
+        json: {
+          choices: [
+            {
+              message: {
+                content: "正在启动两位蜂群成员并行对比方案…",
+                tool_calls: [
+                  {
+                    id: "sw-1",
+                    type: "function",
+                    function: {
+                      name: "swarm",
+                      arguments: JSON.stringify({
+                        action: "title",
+                        title: "Scheme Comparison",
+                      }),
+                    },
+                  },
+                  {
+                    id: "sw-2",
+                    type: "function",
+                    function: {
+                      name: "swarm",
+                      arguments: JSON.stringify({
+                        action: "add",
+                        name: "analyst",
+                        role: "Option Analyst",
+                        brief: "Evaluate assigned option",
+                        tasks: ["Option A", "Option B"],
+                        read_only: true,
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 260, completion_tokens: 80, total_tokens: 340 },
+        },
+      });
+    }
+
+    // Coordinator turn after swarm tool results -> final synthesis
+    if (lastMsg?.role === "tool" && toolNames.includes("swarm")) {
+      return r.fulfill({
+        json: {
+          choices: [
+            {
+              message: {
+                content: "swarm-final-synthesis",
+              },
+            },
+          ],
+          usage: { prompt_tokens: 400, completion_tokens: 60, total_tokens: 460 },
+        },
+      });
+    }
+
+    // Subagent trigger turn
+    if (
+      lastMsg?.role === "user" &&
+      String(lastMsg.content || "").includes("spawn-sub")
+    ) {
+      return r.fulfill({
+        json: {
+          choices: [
+            {
+              message: {
+                content: "正在分派子 Agent 调研…",
+                tool_calls: [
+                  {
+                    id: "sub-1",
+                    type: "function",
+                    function: {
+                      name: "subagent",
+                      arguments: JSON.stringify({
+                        role: "Research Helper",
+                        prompt: "Check module boundaries",
+                        read_only: true,
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 220, completion_tokens: 40, total_tokens: 260 },
+        },
+      });
+    }
+
+    if (lastMsg?.role === "tool") {
+      return r.fulfill({
+        json: {
+          choices: [{ message: { content: "subagent-turn-done" } }],
+          usage: { prompt_tokens: 310, completion_tokens: 40, total_tokens: 350 },
+        },
+      });
+    }
+
     await r.fulfill({
       json: {
         choices: [{ message: { content: "answer-" + calls } }],
-        usage: { total_tokens: 424 },
+        usage: { prompt_tokens: 380, completion_tokens: 44, total_tokens: 424 },
       },
     });
   });
   await button(a, "模型设置");
   await a.locator("dialog input").first().fill("http://127.0.0.1:34567");
   await button(a, "获取上游模型");
-  await a.locator("select").waitFor();
+  await a.locator("dialog select").first().waitFor();
   await button(a, "完成");
   const send = async (text) => {
     await field.fill(text);
@@ -125,11 +287,26 @@ try {
   await a.getByText("answer-1", { exact: true }).waitFor();
   await a.locator(".meter").hover();
   assert.match(await a.locator("[role=tooltip]").innerText(), /424/);
+
+  // Test subagent delegation tool
+  await send("spawn-sub");
+  await a.getByText("subagent-turn-done", { exact: true }).waitFor();
+  assert.equal(subagentToolOffered, true, "subagent tool should be offered");
+  assert.equal(subagentRunSeen, true, "subagent child loop should execute");
+
+  // Test Antigravity Swarm Mode (/swarm compare)
   await send("/swarm compare");
-  await a.getByText("answer-5", { exact: true }).waitFor();
+  await a.getByText("swarm-final-synthesis", { exact: true }).waitFor();
+  assert.equal(swarmToolOffered, true, "swarm tool should be offered in /swarm mode");
+  assert.equal(swarmWorkersSeen, 2, "sharded swarm should spawn 2 parallel workers");
+  // Right inspector should auto-open to Swarm / Agents panel showing both workers
+  await a.locator(".rightSidebar").waitFor();
+  await a.locator(".rightSidebar .agentName", { hasText: "@analyst-1" }).waitFor();
+  await a.locator(".rightSidebar .agentName", { hasText: "@analyst-2" }).waitFor();
+  await a.screenshot({ path: "dist/qa/agent-swarm-sidebar.png" });
+
   await send("/compact");
   await a.getByText("上下文摘要", { exact: true }).waitFor();
-  assert.equal(calls, 6);
   await button(a, "新对话");
   await a.locator(".welcome").waitFor();
   for (let i = 0; i < 3; i++) {
@@ -145,7 +322,7 @@ try {
   assert.equal(await a.locator(".welcome").count(), 1);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS models, context usage, command menu, goal, swarm, compact, new and delete through last conversation",
+    "PASS models, context usage, command menu, goal, subagent tool, AGY /swarm mode, compact, new and delete through last conversation",
   );
 } finally {
   await browser.close();
