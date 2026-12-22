@@ -24,6 +24,79 @@ extern "system" {
 pub type Input = Arc<Mutex<Box<dyn Write + Send>>>;
 pub type Frames = Arc<Mutex<mpsc::Receiver<Vec<u8>>>>;
 
+#[cfg(windows)]
+fn sandbox_powershell() -> Result<PathBuf> {
+    use std::env::var_os;
+    let root = PathBuf::from(var_os("SystemRoot").ok_or(anyhow::anyhow!("TOOL_MISSING"))?);
+    let system = root.join("System32");
+    let directories: Vec<_> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(var_os)
+        .map(PathBuf::from)
+        .chain([system.clone()])
+        .collect();
+    let targets: Vec<_> = directories
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+    let system_install = |path: &std::path::Path, roots: &[PathBuf]| {
+        roots.iter().any(|dir| path.starts_with(dir))
+            && !path
+                .iter()
+                .any(|s| s.to_string_lossy().eq_ignore_ascii_case("WindowsApps"))
+            && path
+                .file_name()
+                .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("pwsh.exe"))
+    };
+    // Check both the PATH entry and the final target, including links.
+    if let Ok(mut candidates) = which::which_all("pwsh.exe") {
+        if let Some(path) = candidates.find(|p| {
+            system_install(p, &directories)
+                && p.canonicalize()
+                    .is_ok_and(|real| system_install(&real, &targets))
+        }) {
+            return Ok(path);
+        }
+    }
+    let legacy = system.join(r"WindowsPowerShell\v1.0\powershell.exe");
+    ensure!(legacy.is_file(), "TOOL_MISSING");
+    Ok(legacy)
+}
+
+#[cfg(windows)]
+fn powershell_pipeline(command: &str, env: &mut Vec<(String, Option<String>)>) -> String {
+    let mut script = String::new();
+    // AppContainer retargets these three variables *after* CreateProcessW.
+    // Carry explicit overrides as data, never as command-line literals.
+    for name in ["TEMP", "TMP", "LOCALAPPDATA"] {
+        let Some((_, value)) = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        else {
+            continue;
+        };
+        let saved = format!("WEBSHARP_{}_{}", name, uuid::Uuid::new_v4().simple());
+        env.push((saved.clone(), value.clone()));
+        script.push_str(&format!("$env:{name}=$env:{saved};$env:{saved}=$null;\n"));
+    }
+    // PowerShell can fail to initialize its drive when it cannot enumerate
+    // a parent of the working directory. Root a session-only drive directly
+    // at the already accessible cwd, without granting access to its parents.
+    script.push_str(
+        "if ($PWD.ProviderPath -ne [Environment]::CurrentDirectory) {\n\
+         New-PSDrive -Name WebSharp -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) -ErrorAction Stop | Out-Null\n\
+         Set-Location -LiteralPath 'WebSharp:\\' -ErrorAction Stop\n\
+         }\n",
+    );
+    // A pending formatting table (e.g. Get-Location) can be lost at 'exit'.
+    // Finish each object before the producer continues, without consuming stdin.
+    script.push_str(&format!(
+        "& {{\n{command}\nif (!$?) {{ exit 1 }}\n}} | ForEach-Object {{ $_ | Out-Default }}"
+    ));
+    script
+}
+
 enum Child {
     Process(std::process::Child),
     #[cfg(windows)]
@@ -392,6 +465,7 @@ impl Job {
         };
         let service = io_mode == "framed";
         let terminal = io_mode == "pty";
+        let use_os_sandbox = !terminal && sandbox_spec.is_some_and(|spec| spec.mode.is_sandboxed());
 
         let singleton_key = if p["singletonKey"].is_null() {
             None
@@ -434,13 +508,7 @@ impl Job {
         } else if use_shell {
             let sh = s(p, "shell")?;
             let exe = match sh {
-                "powershell" => {
-                    if which::which("pwsh").is_ok() {
-                        "pwsh"
-                    } else {
-                        "powershell"
-                    }
-                }
+                "powershell" => "powershell",
                 "cmd" => "cmd",
                 "bash" => "bash",
                 "wsl" => "wsl",
@@ -457,13 +525,28 @@ impl Job {
                     "bash" | "zsh" => vec!["-lc"],
                     "sh" => vec!["-c"],
                     "wsl" => vec!["--", "sh", "-lc"],
+                    #[cfg(windows)]
+                    "powershell" if use_os_sandbox => vec![
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-OutputFormat",
+                        "Text",
+                        "-Command",
+                    ],
                     _ => vec!["-NoProfile", "-Command"],
                 } {
                     args.push(a.into())
                 }
-                args.push(s(p, "command")?.into())
+                args.push(s(p, "command")?.into());
             }
-            which::which(exe).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?
+            match exe {
+                #[cfg(windows)]
+                "powershell" if use_os_sandbox => sandbox_powershell()?,
+                "powershell" => which::which("pwsh")
+                    .or_else(|_| which::which("powershell"))
+                    .map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?,
+                _ => which::which(exe).map_err(|_| anyhow::anyhow!("TOOL_MISSING"))?,
+            }
         } else {
             if !p["args"].is_null() {
                 for a in p["args"]
@@ -504,12 +587,21 @@ impl Job {
                 }
             }
         }
+        #[cfg(windows)]
+        if use_os_sandbox
+            && use_shell
+            && p["shell"] == "powershell"
+            && io_mode == "pipes"
+            && resolved_exe.is_none()
+        {
+            let command = args.last_mut().ok_or(anyhow::anyhow!("INVALID_ARGUMENT"))?;
+            *command = powershell_pipeline(command, &mut env_overrides);
+        }
         let inherit_env = p["inheritEnv"] != false;
         let effective_cwd: Option<PathBuf> = resolved_cwd
             .map(PathBuf::from)
             .or_else(|| p["cwd"].as_str().map(PathBuf::from));
 
-        let use_os_sandbox = !terminal && sandbox_spec.is_some_and(|spec| spec.mode.is_sandboxed());
         let actual_sandbox_mode = if use_os_sandbox {
             "sandbox"
         } else {

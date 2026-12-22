@@ -350,8 +350,7 @@ try {
         await rt.process.shell({
           shell: "powershell",
           lifetime: "persistent",
-          command:
-            "[Threading.Thread]::Sleep(4000); [Console]::WriteLine('persisted')",
+          command: "Start-Sleep -Seconds 4; Write-Output persisted",
         })
       ).id,
   );

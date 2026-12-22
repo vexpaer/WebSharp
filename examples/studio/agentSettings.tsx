@@ -264,7 +264,7 @@ export function AgentSettingsDialog({
                         </div>
                         <small>
                           {connected
-                            ? "已通过 Web# 启动本机回调监听（http://localhost:1455/auth/callback），浏览器登录完成后将自动回填；若端口被占用，也可直接粘贴浏览器跳转后的回调链接："
+                            ? "Web# 会尝试监听 http://localhost:1455/auth/callback。若沙箱限制监听或端口被占用，请在登录后粘贴浏览器跳转的回调链接。"
                             : "未连接 Web# 时请将登录完成后的浏览器回调链接（http://localhost:1455/auth/callback?code=...）粘贴到下方："}
                         </small>
                         <input

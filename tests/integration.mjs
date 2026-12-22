@@ -104,13 +104,12 @@ try {
       "INVALID_ARGUMENT",
     );
   const args = {
-    // Exercise raw pipe output independent of PowerShell's host formatting
-    // and user profile initialization in a Windows AppContainer.
-    executable: process.execPath,
+    executable: "powershell.exe",
     lifetime: "persistent",
     args: [
-      "-e",
-      "setTimeout(() => { process.stdout.write('12345'); process.exitCode = 7 }, 700)",
+      "-NoProfile",
+      "-Command",
+      "Start-Sleep -Milliseconds 700; Write-Output 12345; exit 7",
     ],
   };
   const key = { operationKey: uuid() };
@@ -138,11 +137,111 @@ try {
   }
   assert.equal((await call("job.get", { id: job.id })).exitCode, 7);
   assert.equal(
-    readFileSync(join(rt.root, "spool", job.id + ".stdout.0"), "utf8"),
+    readFileSync(join(rt.root, "spool", job.id + ".stdout.0"), "utf8").trim(),
     "12345",
   );
   console.log(
     "PASS grant scope, profile, operationKey, host exit, reconnect, stdout, nonzero exit",
+  );
+  const oauthSource = readFileSync("examples/studio/agentGptAuth.ts", "utf8");
+  const callback = oauthSource.match(
+    /const WIN_CALLBACK_PS = String\.raw`([\s\S]+?)`;/,
+  )[1];
+  const listening = callback.match(
+    /Write-Output '__WEBSHARP_OAUTH__:\{"listening":true\}'/,
+  )[0];
+  const runScript = async (command, env = {}) => {
+    const proc = await call("proc.start", {
+      shell: "powershell",
+      io: "pipes",
+      command,
+      env,
+      timeoutMs: 15000,
+    });
+    assert.equal(proc.sandboxMode, "sandbox");
+    assert.doesNotMatch(proc.executable, /\\(?:Users|WindowsApps)\\/i);
+    const logs = async (channel) =>
+      (await admin.call("admin.logs", { id: proc.id, channel })).result?.text ||
+      "";
+    let sent = false;
+    for (let n = 0; n < 180; n++) {
+      const status = await call("job.get", { id: proc.id });
+      const text = await logs("stdout");
+      if (status.state === "exited")
+        return { text, exit: status.exitCode, stderr: await logs("stderr") };
+      if (
+        command === callback &&
+        !sent &&
+        text.includes('__WEBSHARP_OAUTH__:{"listening":true}')
+      ) {
+        sent = true;
+        const response = await fetch(
+          "http://localhost:1455/auth/callback?code=fixture&state=local-test",
+          { redirect: "error", signal: AbortSignal.timeout(4000) },
+        );
+        assert.equal(response.status, 200);
+        await response.text();
+      }
+      await sleep(100);
+    }
+    assert.fail("PowerShell did not exit: " + (await logs("stderr")));
+  };
+  const formatted = await runScript(
+    [
+      "$ErrorActionPreference='Stop'",
+      "if(-not [Console]::IsInputRedirected -or $null -ne [Console]::In.ReadLine()){throw 'expected EOF'}",
+      "foreach($d in @($env:TEMP,$env:TMP,$env:USERPROFILE,$env:HOME,$env:LOCALAPPDATA,$env:APPDATA,[IO.Path]::GetDirectoryName($env:PSModuleAnalysisCachePath))){[IO.File]::WriteAllText([IO.Path]::Combine($d,'probe.txt'),'ok'); Write-Output $d}",
+      "Start-Sleep -Milliseconds 50",
+      "if((Get-Location).ProviderPath.TrimEnd('\\') -ne [Environment]::CurrentDirectory.TrimEnd('\\')){throw 'invalid working directory'}",
+      "Get-Location",
+      listening,
+      "exit 7",
+    ].join("; "),
+  );
+  assert.equal(formatted.exit, 7, formatted.stderr);
+  const paths = formatted.text.split(/\r?\n/).slice(0, 7);
+  assert.equal(paths.length, 7);
+  for (const path of paths)
+    assert.match(path, /\\apps\\[a-f0-9]{32}\\(cache|data)($|\\)/i);
+  assert.match(formatted.text, /Path\s+-+\s+(?:WebSharp|[a-z]):\\/i);
+  assert.match(formatted.text, /__WEBSHARP_OAUTH__:\{"listening":true\}/);
+  const failed = await runScript("Write-Error 'cmdlet-failed'");
+  assert.equal(failed.exit, 1);
+  assert.match(failed.stderr, /cmdlet-failed/);
+  const overrides = await runScript(
+    "Write-Output $env:HOME; Write-Output $env:TEMP; Write-Output $env:PSModuleAnalysisCachePath; if($env:TMP){throw 'TMP not removed'}",
+    {
+      home: "custom-home",
+      Temp: "custom-temp",
+      psmoduleanalysiscachepath: "custom-cache",
+      TMP: null,
+    },
+  );
+  assert.equal(overrides.exit, 0, overrides.stderr);
+  assert.deepEqual(overrides.text.trim().split(/\r?\n/), [
+    "custom-home",
+    "custom-temp",
+    "custom-cache",
+  ]);
+  const auth = await runScript(callback);
+  assert.equal(auth.exit, 0, auth.stderr);
+  const events = auth.text
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => {
+      assert(line.startsWith("__WEBSHARP_OAUTH__:"));
+      return JSON.parse(line.split("__WEBSHARP_OAUTH__:")[1]);
+    });
+  if (events[0].listening) {
+    assert.equal(events[1].code, "fixture");
+    assert.equal(events[1].state, "local-test");
+  } else
+    assert.deepEqual(events, [
+      { listening: false, error: "listener_unavailable" },
+    ]);
+  console.log(
+    "PASS AppContainer cmdlets, EOF, profile writes, overrides, OAuth marker and callback",
+    events[0],
   );
   const term = await call("terminal.open", {
     shell: "cmd",

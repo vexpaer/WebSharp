@@ -282,9 +282,7 @@ try {
     "PASS automatic session, management isolation, version check and no implicit grant",
   );
   const command = async () => {
-    await app
-      .locator("textarea")
-      .fill("/run [Console]::WriteLine('LocalHtmlTest')");
+    await app.locator("textarea").fill("/run Write-Output LocalHtmlTest");
     await app.getByRole("button", { name: "发送", exact: true }).click();
   };
   const once = prompt("Only this time", /PowerShell/);

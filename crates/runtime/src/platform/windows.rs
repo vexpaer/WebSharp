@@ -10,12 +10,13 @@ use anyhow::{bail, ensure, Result};
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    fs::File,
+    fs::{self, File},
     os::windows::{
         ffi::OsStrExt,
+        fs::MetadataExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     },
-    path::Path,
+    path::{Path, PathBuf},
     ptr,
 };
 use windows_sys::Win32::{
@@ -26,7 +27,9 @@ use windows_sys::Win32::{
         CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR,
         PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
     },
-    Storage::FileSystem::{FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ},
+    Storage::FileSystem::{
+        FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+    },
     System::{
         Pipes::CreatePipe,
         Threading::{
@@ -34,8 +37,8 @@ use windows_sys::Win32::{
             InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
             UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED,
             CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
-            PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES,
-            STARTUPINFOEXW,
+            PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
         },
     },
 };
@@ -284,30 +287,74 @@ fn create_pipe(parent_writes: bool) -> Result<(OwnedHandle, OwnedHandle)> {
     Ok((read_owned, write_owned))
 }
 
-fn build_env_block(req: &SpawnRequest) -> Vec<u16> {
-    let mut map: BTreeMap<String, String> = if req.inherit_env {
-        std::env::vars().collect()
-    } else {
-        BTreeMap::new()
-    };
+// Do not follow a junction planted inside writable app storage while
+// preparing the next process's profile as the supervisor.
+fn profile_dir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    match fs::create_dir(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        result => result?,
+    }
+    let meta = fs::symlink_metadata(&path)?;
+    ensure!(
+        meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "DENIED"
+    );
+    Ok(path)
+}
+
+fn build_env_block(spec: &SandboxSpec, req: &SpawnRequest) -> Result<Vec<u16>> {
+    let home = profile_dir(&spec.app_dir, "home")?;
+    let roaming = profile_dir(&home, "AppData")?;
+    let local = profile_dir(&spec.cache_dir, "LocalAppData")?;
+    // Windows rewrites LOCALAPPDATA and TEMP for lowbox tokens at startup.
+    // Prepare the redirected paths as well as the ordinary Win32 defaults.
+    let packages = profile_dir(&local, "Packages")?;
+    let package = profile_dir(&packages, &spec.container_name())?;
+    let ac = profile_dir(&package, "AC")?;
+    let temp = profile_dir(&ac, "Temp")?;
+    let analysis = spec.cache_dir.join("ModuleAnalysisCache");
+    let mut map = BTreeMap::new();
+    if req.inherit_env {
+        for (k, v) in std::env::vars_os() {
+            map.insert(k.to_string_lossy().to_uppercase(), (k, v));
+        }
+    }
+    for (k, v) in [
+        ("TEMP", &temp),
+        ("TMP", &temp),
+        ("TMPDIR", &temp),
+        ("USERPROFILE", &home),
+        ("HOME", &home),
+        ("DOTNET_CLI_HOME", &home),
+        ("LOCALAPPDATA", &local),
+        ("APPDATA", &roaming),
+        ("PSModuleAnalysisCachePath", &analysis),
+    ] {
+        map.insert(k.to_uppercase(), (k.into(), v.as_os_str().to_owned()));
+    }
     for (k, v) in &req.env_overrides {
         match v {
             Some(val) => {
-                map.insert(k.clone(), val.clone());
+                map.insert(k.to_uppercase(), (k.into(), val.into()));
             }
             None => {
-                map.remove(k);
+                map.remove(&k.to_uppercase());
             }
         }
     }
     let mut block: Vec<u16> = Vec::new();
-    for (k, v) in map {
-        let pair = format!("{k}={v}");
-        block.extend(pair.encode_utf16());
+    for (k, v) in map.into_values() {
+        block.extend(k.encode_wide());
+        block.push(b'=' as u16);
+        block.extend(v.encode_wide());
+        block.push(0);
+    }
+    if block.is_empty() {
         block.push(0);
     }
     block.push(0);
-    block
+    Ok(block)
 }
 
 pub struct WindowsSandbox;
@@ -355,7 +402,7 @@ impl PlatformSandbox for WindowsSandbox {
             Reserved: 0,
         };
 
-        let mut attr_list = AttrListGuard::new(1)?;
+        let mut attr_list = AttrListGuard::new(2)?;
         let ok = unsafe {
             UpdateProcThreadAttribute(
                 attr_list.as_ptr(),
@@ -371,27 +418,42 @@ impl PlatformSandbox for WindowsSandbox {
 
         let (stdout_parent, stdout_child) = create_pipe(false)?;
         let (stderr_parent, stderr_child) = create_pipe(false)?;
-        let (stdin_parent, stdin_child) = if req.stdin_piped {
-            let (r, w) = create_pipe(true)?;
-            (Some(w), Some(r))
-        } else {
-            (None, None)
-        };
+        // STARTF_USESTDHANDLES requires three valid handles even without a
+        // console. Closing the writer gives non-interactive readers EOF.
+        let (stdin_child, writer) = create_pipe(true)?;
+        let stdin_parent = req.stdin_piped.then_some(writer);
+        let handles = [
+            stdin_child.as_raw_handle(),
+            stdout_child.as_raw_handle(),
+            stderr_child.as_raw_handle(),
+        ];
+        ensure!(
+            unsafe {
+                UpdateProcThreadAttribute(
+                    attr_list.as_ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handles.as_ptr().cast(),
+                    std::mem::size_of_val(&handles),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            } != 0,
+            "SANDBOX_UNAVAILABLE"
+        );
 
         let mut si = STARTUPINFOEXW::default();
         si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.StartupInfo.hStdOutput = stdout_child.as_raw_handle();
         si.StartupInfo.hStdError = stderr_child.as_raw_handle();
-        si.StartupInfo.hStdInput = stdin_child
-            .as_ref()
-            .map_or(ptr::null_mut(), AsRawHandle::as_raw_handle);
+        si.StartupInfo.hStdInput = stdin_child.as_raw_handle();
         si.lpAttributeList = attr_list.as_ptr();
 
         let mut cmdline = wide_null(build_windows_cmdline(&req.executable, &req.args));
         let app_name = wide_null(&req.executable);
         let cwd_wide = req.cwd.as_ref().map(wide_null);
-        let env_block = build_env_block(req);
+        let env_block = build_env_block(spec, req)?;
         let flags = EXTENDED_STARTUPINFO_PRESENT
             | CREATE_SUSPENDED
             | CREATE_UNICODE_ENVIRONMENT

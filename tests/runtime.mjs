@@ -1,7 +1,6 @@
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import {
-  existsSync,
   readFileSync,
   mkdtempSync,
   mkdirSync,
@@ -9,8 +8,8 @@ import {
   writeFileSync,
   rmSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 export const contract = JSON.parse(
   readFileSync(new URL("../contracts/request.schema.json", import.meta.url)),
@@ -37,27 +36,8 @@ export async function runtime(extension = "a".repeat(32)) {
     origins: ["chrome-extension://" + extension + "/"],
   };
   writeFileSync(join(root, "config/install.json"), JSON.stringify(config));
-  // AppContainer cannot load per-user shells (including WindowsApps aliases).
-  // Use system tools for the isolated supervisor, leaving the caller's PATH intact.
-  const env = { ...process.env };
-  if (process.platform === "win32") {
-    const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
-    const user = (homedir() + sep).toLowerCase();
-    if (pathKey)
-      env[pathKey] = env[pathKey]
-        .split(delimiter)
-        .filter(
-          (dir) =>
-            !(
-              resolve(dir).toLowerCase().startsWith(user) &&
-              existsSync(join(dir, "pwsh.exe"))
-            ),
-        )
-        .join(delimiter);
-  }
   const launch = () =>
     spawn(bin("supervisor"), [], {
-      env,
       windowsHide: true,
       stdio: "inherit",
     });

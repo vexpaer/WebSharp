@@ -1096,12 +1096,12 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero ap
   }
 });
 
-test("Web# 0.3.0: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
+test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
   const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.0");
+  assert.equal(pkg.version, "0.3.1");
 
   const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
-  assert.match(cargoToml, /^version\s*=\s*"0\.3\.0"/m);
+  assert.match(cargoToml, /^version\s*=\s*"0\.3\.1"/m);
 
   for (const mfPath of [
     "packages/extension/manifest.json",
@@ -1111,7 +1111,7 @@ test("Web# 0.3.0: branding, version alignment, bilingual Windows installer, resi
   ]) {
     const mf = JSON.parse(readFileSync(mfPath, "utf8"));
     assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.3.0", `${mfPath} version must be 0.3.0`);
+    assert.equal(mf.version, "0.3.1", `${mfPath} version must be 0.3.1`);
   }
 
   // Windows installer: OS-language auto-switch, Open Extensions Page button, C# 5.0 syntax

@@ -1,8 +1,9 @@
 # Web#（原 Positron）项目交接文档（Handoff）
 
-**最后更新：2026-12-22 · 基线提交：`b890954`（`main`）**  
+**Web# 0.3.1 · 修复基线 `bc1585d`**
+
 **已有常规文档**：[README.md](../README.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[SPEC.md](../SPEC.md)、[DESIGN.md](../DESIGN.md)、[docs/API.md](API.md)、[docs/permissions.md](permissions.md)、[docs/studio.md](studio.md)。  
-**本文档定位**：专门记录**上述文档没有展开、但在设计与开发对话中已经拍板或踩过坑的关键上下文**——包括架构取舍、不可破的兼容红线、Computer Use / GPT OAuth 设计细节、Windows 安装器硬约束、CI/测试排障经验、当前精确状态以及 `0.3.1` 必修遗留项。
+**本文档定位**：专门记录**上述文档没有展开、但在设计与开发对话中已经拍板或踩过坑的关键上下文**——包括架构取舍、不可破的兼容红线、Computer Use / GPT OAuth 设计细节、Windows 安装器硬约束、CI/测试排障经验、0.3.1 修复范围与验收方法。
 
 ---
 
@@ -75,7 +76,7 @@
   1. **自动回调（连接 Web# 时）**：经 `rt.proc.start` 启动一次性本机 `localhost:1455` 监听进程，收到回调后向 stdout 输出 `__WEBSHARP_OAUTH__:<json>` 并自动退出。
   2. **手动兜底（全环境可用）**：用户可直接把浏览器跳转后的 `http://localhost:1455/auth/callback?...` 地址粘贴进设置页输入框完成换取 Token。
 - **推理接口**：在 `agent.tsx` 的 `runCompletion()` 统一路由；GPT 账号模式通过 Web# `rt.network.fetch`（零 CORS）直连 `https://chatgpt.com/backend-api/codex/responses` 解析 Responses SSE 流。
-- **当前关联风险**：`agentGptAuth.ts` 的 Windows 监听脚本在 290/306 行使用 `Write-Output '__WEBSHARP_OAUTH__:...'`，受第 7 节所述「Windows AppContainer PowerShell 输出问题」影响，修复运行时后务必验证默认沙箱下的自动回调路径。
+- Windows 直接在运行时选中的 PowerShell 中执行监听脚本。AppContainer 可能拒绝绑定 localhost，此时脚本用 `Write-Output` 输出带 `listener_unavailable` 的状态行，用户可手动粘贴回调地址。
 
 ---
 
@@ -117,35 +118,18 @@
 
 ---
 
-## 7. 当前精确状态与 `0.3.1` 必修遗留项
+## 7. Web# 0.3.1 修复与发布验收
 
-### 7.1 当前代码与发布状态（截至 `b890954`）
-- **主分支 `main`**：`b890954` 上 `Windows` 和 `Cross-Platform Conformance` 两个 CI 工作流全部绿灯。
-- **GitHub Release `v0.3.0`**：9 个资产均已存在，但存在两点不规范：
-  - 远端 tag `v0.3.0` 仍停在旧提交 `65de011`（落后 `main` 3 个提交：`aca8093`、`c67d580`、`b890954`）；
-  - `Release Assets` 工作流在 `v0.3.0` 上没有成功跑完过（`51032336329` 为 `cancelled`），Windows 6 个产物为本地手动上传。
-  - **结论**：不再折腾重打 `v0.3.0`，直接在修完下方两个源码问题后发 **`v0.3.1`**，走完整 tag → `Release Assets` 全自动三端构建上传。
+### 7.1 Windows AppContainer
 
-### 7.2 两个必须从源码根治的 Windows AppContainer 运行时 Bug（`0.3.1` 目标）
+- [jobs.rs](../crates/runtime/src/bin/supervisor/jobs.rs) 在沙箱中遍历 PATH，检查 PowerShell 7 的系统安装路径，排除 WindowsApps，找不到时使用系统 Windows PowerShell 5.1。测试保留原始 PATH。如果 PowerShell 未能进入进程工作目录，运行时会把该目录映射为仅在本次会话中存在的 `WebSharp:\` 驱动器，避免向上级目录授予权限。
+- [windows.rs](../crates/runtime/src/platform/windows.rs) 在已授权给该应用 SID 的数据和缓存目录下准备配置、模块缓存和临时目录。Windows 启动时会重写部分环境变量，PowerShell 管道启动脚本会恢复调用方显式指定的 TEMP、TMP、LOCALAPPDATA。
+- 子进程只继承三个标准句柄。关闭输入时读到 EOF。PowerShell 格式化表格可能在显式 exit 前来不及刷新，管道模式逐个完成对象格式化。日志按需创建，测试直接检查实际内容。
+- [integration.mjs](../tests/integration.mjs) 覆盖标准 cmdlet、退出码、目录写入、环境覆写和 OAuth 状态。监听成功时用本地模拟回调，拒绝监听时检查错误消息。浏览器和本地 HTML 用例也使用真实 cmdlet。
 
-在 `aca8093`～`b890954` 中，为了先跑通 Windows CI，改动仅落在 `tests/*`（绕开了失败用例），**尚未修复 Rust 运行时源码**：
+### 7.2 发布流程
 
-1. **Bug 1 · 沙箱模式下无条件选用用户目录下的 `pwsh.exe` 导致启动失败**
-   - **位置**：[crates/runtime/src/bin/supervisor/jobs.rs](../crates/runtime/src/bin/supervisor/jobs.rs#L437-L442)
-   - **现象**：`shell: "powershell"` 无条件调用 `which::which("pwsh")`。当用户通过 Microsoft Store（`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`）或用户级目录安装 PowerShell 7 时，AppContainer 进程无权读取/执行 `%USERPROFILE%` 下的可执行映像，导致 `PROCESS_FAILED`。
-   - **之前临时绕过**：仅在 [tests/runtime.mjs](../tests/runtime.mjs) 启动测试 supervisor 时从 `PATH` 过滤掉了含 `pwsh.exe` 的用户目录；正式版 `supervisor.exe` 仍受影响。
-   - **根治方向**：在 `jobs.rs`（配合 `platform/windows.rs`）解析 `shell == "powershell"` 且 `use_os_sandbox` 为真时，遍历 `which::which_all("pwsh")` 选择 AppContainer 可访问的系统路径 `pwsh.exe`（或排除 `%USERPROFILE%` / `WindowsApps` 不可执行路径），找不到则自动回退到系统 `powershell.exe`（`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`）。同时移除 `tests/runtime.mjs` 里的临时 `PATH` 过滤 hack，由运行时自身兜底。
-
-2. **Bug 2 · Windows AppContainer 下标准 PowerShell cmdlet（`Write-Output` / `Start-Sleep` / `Get-Location` 等）管道输出缺失或异常**
-   - **位置**：[crates/runtime/src/platform/windows.rs](../crates/runtime/src/platform/windows.rs#L287-L311)（`build_env_block` / `spawn_sandboxed`）与 `crates/runtime/src/bin/supervisor/output.rs`
-   - **现象**：
-     - `WindowsSandbox::spawn_sandboxed` 将宿主的 `USERPROFILE`、`LOCALAPPDATA`、`APPDATA`、`TEMP`、`TMP` 原样继承进了 AppContainer，容器内进程对宿主用户目录无读写权限，导致 PowerShell 宿主初始化、模块加载与默认输出管道（`Write-Output`、`Start-Sleep`、`Get-Location` 等）失败或输出为空；
-     - 另一方面，`output::drain` 在子进程无任何字节输出时不创建 `spool/<id>.stdout.0`，容易暴露 ENOENT。
-   - **业务影响**：正式版 `agent.html` 中 [agentGptAuth.ts](../examples/studio/agentGptAuth.ts#L290-L306)（GPT OAuth 自动回调）、[agentTools.ts](../examples/studio/agentTools.ts#L621-L625)（`grep_search`）和 [agent.tsx](../examples/studio/agent.tsx#L2314)（首页推荐 `/run Get-Location`）都直接依赖标准 PowerShell cmdlet，绝非仅测试问题。
-   - **之前临时绕过**：`aca8093` 将 `tests/integration.mjs` 改为 `node -e`，将 `tests/browser.mjs` 和 `tests/local-html.mjs` 中的 `Write-Output` / `Start-Sleep` 改为 `[Console]::WriteLine` / `[Threading.Thread]::Sleep`。
-   - **根治方向**：
-     - 在 `WindowsSandbox::spawn_sandboxed` 中为 AppContainer 准备可写隔离目录（位于 `spec.cache_dir` 或 `spec.app_dir` 下，如 `temp/`、`home/`、`appdata/`、`localappdata/`），在 `build_env_block` 里将 `TEMP`/`TMP`/`USERPROFILE`/`HOME`/`LOCALAPPDATA`/`APPDATA`/`PSModuleAnalysisCachePath` 等重定向到这些已授予 AppContainer 读写 ACL 的目录（除非调用方显式通过 `env_overrides` 覆写），并排查/修复 PowerShell 5.1 / `pwsh` 在 AppContainer 无控制台管道下的 stdout 管道输出问题（含验证 stdin/console/formatter 行为）；
-     - 将 `tests/integration.mjs`、`tests/browser.mjs`、`tests/local-html.mjs` 恢复为真实测试标准 PowerShell cmdlet（`Write-Output`、`Start-Sleep` 等），确保回归被真验证而非绕过。
+保留旧标签 `v0.3.0`（`65de011`）及其已补齐的资产。0.3.1 先验证 main 同一提交上的 Windows 和 Cross-Platform Conformance，再推送附注标签 `v0.3.1`。用 `--notes-file` 创建中文 Release，由 Release Assets 构建并上传 Windows 六项、Linux 两项和 macOS 一项。以 [Actions](https://github.com/vexpaer/positron/actions) 和 [Release](https://github.com/vexpaer/positron/releases/tag/v0.3.1) 的实际结果为准。
 
 ---
 

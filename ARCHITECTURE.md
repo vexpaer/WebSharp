@@ -1,8 +1,11 @@
 # Web#（原 Positron）— Platform Architecture
 
-**版本：0.3.0（Protocol v2）· 2026-12-22**  
+**版本：0.3.1（Protocol v2）· 2026-12-22**
+
 **演进基线：`4f3252a`（Protocol v2 · 分类权限 · 零轮询事件流 · `network.fetch`）**  
 **配套文档：[PRD.md](PRD.md) · [DESIGN.md](DESIGN.md) · [SPEC.md](SPEC.md) · [docs/API.md](docs/API.md) · [docs/permissions.md](docs/permissions.md)**
+
+Windows AppContainer 子进程只继承标准输入、输出和错误句柄。未请求输入时，管道返回 EOF。PowerShell 文本管道逐个完成对象格式化，避免显式退出时丢失缓冲的表格。
 
 > 目标：用极少几个高度正交的原语，构建像 **Git** 和 **Node.js** 一样稳定、克制、优雅的 Web App 本地底座——今天写的网页，十年后无需修改即可直接运行。
 

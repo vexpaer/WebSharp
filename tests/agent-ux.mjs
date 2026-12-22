@@ -339,7 +339,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS Agent v2 + Web# 0.3.0 UX: Worked-for turn folding, merged reads, thinking without copy, Copy+Fork without regenerate, wider layout, 2-column settings with GPT OAuth, Computer Use, storage migration, and all 8 favicons",
+    "PASS Agent v2 + Web# 0.3.1 UX: Worked-for turn folding, merged reads, thinking without copy, Copy+Fork without regenerate, wider layout, 2-column settings with GPT OAuth, Computer Use, storage migration, and all 8 favicons",
   );
 } finally {
   await browser.close();

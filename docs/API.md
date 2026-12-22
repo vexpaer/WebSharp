@@ -1,6 +1,8 @@
-# Web# 0.3.0 接口与限制
+# Web# 0.3.1 接口与限制
 
 > **品牌说明**：原 Positron 平台已正式更名为 **Web#**。为保持冻结协议 v2 十年向后兼容，底层通信信封（`positron.*`）、本机主机名（`dev.positron.runtime`）与 `@positron/sdk` 包名保持永久兼容不变。
+
+Windows 沙箱中使用 `shell: "powershell"`、`io: "pipes"` 时，运行时优先选择系统安装的 PowerShell 7，回退到 Windows PowerShell 5.1。命令以非交互文本模式运行，显式 `exit` 的退出码保留在作业状态中。若 `Get-Location` 显示会话驱动器 `WebSharp:\`，可用 `(Get-Location).ProviderPath` 获取对应的本机目录。
 
 开发版统一使用[操作表](../contracts/request.schema.json)声明的控制协议版本 2（对外遵循 Additive-Only 演进，仅追加字段与操作）。版本不符时返回 `VERSION_MISMATCH`。
 

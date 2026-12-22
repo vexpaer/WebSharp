@@ -284,9 +284,14 @@ export async function ensureFreshGptAuth(
 
 const WIN_CALLBACK_PS = String.raw`
 $ErrorActionPreference='Stop'
-$l = [System.Net.HttpListener]::new()
-$l.Prefixes.Add('http://localhost:1455/')
-$l.Start()
+try {
+  $l = [System.Net.HttpListener]::new()
+  $l.Prefixes.Add('http://localhost:1455/')
+  $l.Start()
+} catch {
+  Write-Output '__WEBSHARP_OAUTH__:{"listening":false,"error":"listener_unavailable"}'
+  return
+}
 Write-Output '__WEBSHARP_OAUTH__:{"listening":true}'
 try {
   while ($true) {
@@ -371,19 +376,11 @@ export async function waitForLocalOAuthCallback(
     (!platform && /win/i.test(navigator.platform || navigator.userAgent));
   let proc: Proc;
   if (isWin) {
-    const bytes = new Uint8Array(WIN_CALLBACK_PS.length * 2);
-    for (let i = 0; i < WIN_CALLBACK_PS.length; i++) {
-      const c = WIN_CALLBACK_PS.charCodeAt(i);
-      bytes[i * 2] = c & 0xff;
-      bytes[i * 2 + 1] = (c >> 8) & 0xff;
-    }
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
+    // The selected shell is already PowerShell. A nested powershell.exe
+    // can fail to resolve its working directory inside AppContainer.
     proc = await rt.proc.start({
       shell: "powershell",
-      command: `powershell -NoProfile -NonInteractive -EncodedCommand ${btoa(bin)}`,
+      command: WIN_CALLBACK_PS,
       io: "pipes",
       lifetime: "session",
       timeoutMs: 180_000,
@@ -413,6 +410,8 @@ export async function waitForLocalOAuthCallback(
         if (!line.startsWith(CALLBACK_PREFIX)) continue;
         const payload = JSON.parse(line.slice(CALLBACK_PREFIX.length));
         if (payload.listening) continue;
+        if (payload.error === "listener_unavailable")
+          throw Error("系统不允许监听本机端口 1455，或该端口已被占用");
         if (payload.error) throw Error("OpenAI 授权失败: " + payload.error);
         if (payload.code) {
           if (payload.state && payload.state !== expectedState) {
