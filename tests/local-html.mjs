@@ -690,8 +690,9 @@ try {
       /private-body|private-key/,
     );
     const changePath = prompt("Only this time", /Get data from this address/);
-    assert.equal(await fetchLocal("/redirect"), "IO_ERROR");
-    await changePath;
+    // The v2 network policy explicitly rejects redirects by default.
+    const [redirect] = await Promise.all([fetchLocal("/redirect"), changePath]);
+    assert.equal(redirect, "DENIED");
     const stream = prompt("Only this time", /Get data from this address/);
     assert.equal(
       await https.evaluate(async (url) => {
