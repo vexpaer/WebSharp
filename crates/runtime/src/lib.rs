@@ -6,6 +6,18 @@ use std::{
     path::PathBuf,
 };
 pub const MAX: usize = 256 * 1024;
+pub static REQUEST_SCHEMA: std::sync::LazyLock<V> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/request.schema.json"
+    )))
+    .expect("invalid request schema")
+});
+pub fn protocol_version() -> u64 {
+    REQUEST_SCHEMA["properties"]["v"]["const"]
+        .as_u64()
+        .expect("invalid protocol version")
+}
 pub fn home() -> PathBuf {
     std::env::current_exe()
         .unwrap()

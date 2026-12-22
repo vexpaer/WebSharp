@@ -1,4 +1,4 @@
-import { runtime, uuid } from "./runtime.mjs";
+import { contract, runtime, uuid } from "./runtime.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
@@ -13,25 +13,32 @@ const ok = (r) => {
 try {
   const admin = await rt.host(),
     h = await rt.host();
+  const specs = contract.op.oneOf;
+  assert.equal(h.hello.result.protocol, contract.v.const);
+  assert.equal(
+    (await h.call("session.open", {}, { ...a, v: contract.v.const - 1 })).error
+      .code,
+    "VERSION_MISMATCH",
+  );
   async function checkUnprivileged(host, ctx) {
     const sessionId = ok(await host.call("session.open", {}, ctx));
     assert.equal(
       ok(await host.call("session.info", {}, { sessionId })).mode,
       "basic",
     );
-    for (const op of [
-      "fs.select",
-      "fs.list",
-      "process.shell",
-      "terminal.open",
-      "environment.inspect",
-    ]) {
+    for (const spec of specs) {
+      if (spec["x-permission"] === "session") continue;
+      const op = spec.const;
       const params =
-        op === "fs.select" ? { kind: "directory", access: "readwrite" } : {};
+        op === "fs.select"
+          ? { kind: "directory", access: "readwrite" }
+          : op === "network.open"
+            ? { url: "https://example.org/", method: "GET" }
+            : {};
       const { error } = await host.call(op, params, { sessionId });
-      assert.equal(error.code, "PERMISSION_REQUIRED");
-      assert.equal(error.canRemember, op !== "process.shell");
-      if (op === "fs.select") assert.equal(error.category, "files");
+      assert.equal(error.code, "PERMISSION_REQUIRED", op);
+      assert.equal(error.category, spec["x-permission"], op);
+      assert.equal(error.canRemember, !!spec["x-remember"], op);
     }
     for (const params of [
       { kind: "file", access: "create" },
@@ -47,6 +54,12 @@ try {
   }
   await checkUnprivileged(h, a);
   assert.deepEqual(ok(await admin.call("admin.status")).grants, []);
+  for (const mode of ["unknown", "limited"]) {
+    assert.equal(
+      (await admin.call("grant.approve", { mode }, a)).error.code,
+      "INVALID_ARGUMENT",
+    );
+  }
   const peer = await rt.host();
   const first = ok(await h.call("session.open", {}, a));
   const second = ok(await peer.call("session.open", {}, { ...a, doc: uuid() }));
@@ -68,13 +81,28 @@ try {
   console.log(
     "PASS first decision shared by open tabs, revocation closes both",
   );
-  ok(await admin.call("grant.approve", { mode: "full", remember: true }, a));
+  ok(await admin.call("grant.approve", { mode: "full" }, a));
   await checkUnprivileged(h, b);
   const other = await rt.host({ profile: uuid(), token: uuid() });
   await checkUnprivileged(other, a);
   let sessionId = ok(await h.call("session.open", {}, a));
   let call = async (op, p = {}, meta = {}) =>
     ok(await h.call(op, p, { sessionId, ...meta }));
+  const capabilities = (await call("session.info")).capabilities;
+  assert.deepEqual(capabilities, specs.map((x) => x.const).sort());
+  assert.equal(
+    (await h.call("unknown", {}, { sessionId })).error.code,
+    "NOT_SUPPORTED",
+  );
+  for (const [op, params] of [
+    ["job.stop", { id: uuid(), graceMs: 500 }],
+    ["service.launch", { protocol: "stdio-framed-v1", startupTimeoutMs: 1000 }],
+    ["fs.stat", { ref: { resourceId: uuid(), path: rt.root } }],
+  ])
+    assert.equal(
+      (await h.call(op, params, { sessionId })).error.code,
+      "INVALID_ARGUMENT",
+    );
   const args = {
     executable: "powershell.exe",
     lifetime: "persistent",
@@ -177,10 +205,10 @@ try {
       revision: monitor.error.revision,
     }),
   );
-  ok(await request("fs.watch.next", { id: watch }));
+  assert.ok(watch.ticket);
   await config("monitor", "deny");
   assert.equal(
-    (await request("fs.watch.next", { id: watch })).error.code,
+    (await request("fs.watch.subscribe", subscribe)).error.code,
     "DENIED",
   );
   assert.equal(
@@ -188,10 +216,6 @@ try {
     "PERMISSION_REQUIRED",
   );
   await config("monitor", "ask");
-  assert.equal(
-    (await request("fs.watch.next", { id: watch })).error.code,
-    "NOT_FOUND",
-  );
   assert.equal(
     (await request("fs.watch.subscribe", subscribe)).error.code,
     "PERMISSION_REQUIRED",

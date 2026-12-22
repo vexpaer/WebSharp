@@ -311,7 +311,7 @@ function groupThreadsByTime(threads: Thread[]) {
 
 function Agent() {
   const project = useProject("studio.agent.1", initial),
-    { rt, mode, run, notice, settings } = useApp();
+    { rt, run, notice, settings } = useApp();
   const [id, select] = useState(localStorage.getItem("agent.thread") || ""),
     [side, toggle] = useState(false),
     [editing, config] = useState(false),
@@ -396,7 +396,7 @@ function Agent() {
 
   // Load workspace root file names for @ mentions
   useEffect(() => {
-    if (!rt || mode === "limited" || !cwd) {
+    if (!rt || !cwd) {
       setWsFiles([]);
       return;
     }
@@ -414,7 +414,7 @@ function Agent() {
     return () => {
       alive = false;
     };
-  }, [rt, mode, cwd]);
+  }, [rt, cwd]);
 
   // Restore per-thread workspace when switching threads
   useEffect(() => {
@@ -477,7 +477,7 @@ function Agent() {
     pct +
     "%";
 
-  const route = native && mode !== "limited" ? rt : undefined;
+  const route = native ? rt : undefined;
 
   const timeline = useMemo(
     () => buildTimeline(thread.messages, liveSteps),
@@ -671,7 +671,7 @@ function Agent() {
   }
 
   async function handleRevert(diff: DiffInfo) {
-    if (!rt || mode === "limited") {
+    if (!rt) {
       settings();
       return;
     }
@@ -833,7 +833,7 @@ function Agent() {
       config(true);
       return;
     }
-    if (direct && (!rt || mode === "limited")) {
+    if (direct && !rt) {
       settings();
       return;
     }
@@ -944,9 +944,7 @@ function Agent() {
       }
 
       const toolsActive =
-        !!rt &&
-        mode !== "limited" &&
-        (allow || permission === "auto" || permission === "full");
+        !!rt && (allow || permission === "auto" || permission === "full");
 
       for (let round = 0; round < maxRounds; round++) {
         tokens = 0;
@@ -1030,7 +1028,7 @@ function Agent() {
           });
 
           let ok = false;
-          if (!!rt && mode !== "limited") {
+          if (rt) {
             if (direct) {
               ok = true;
             } else if (toolsActive) {
@@ -1731,7 +1729,7 @@ function Agent() {
                   title={cwd || "选择工作目录"}
                   onClick={() =>
                     run(async () => {
-                      if (!rt || mode === "limited") return settings();
+                      if (!rt) return settings();
                       const picked =
                         (
                           await rt.fs.select({
@@ -1757,7 +1755,6 @@ function Agent() {
                   value={permission}
                   onChange={updatePermission}
                   connected={!!rt}
-                  nativeMode={mode}
                 />
 
                 <span className="fill" />
@@ -1895,7 +1892,7 @@ function Agent() {
               })
             }
             onRevert={handleRevert}
-            canRevert={!!rt && mode !== "limited"}
+            canRevert={!!rt}
           />
         )}
       </div>

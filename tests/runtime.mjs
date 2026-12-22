@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import {
+  readFileSync,
   mkdtempSync,
   mkdirSync,
   copyFileSync,
@@ -10,6 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+export const contract = JSON.parse(
+  readFileSync(new URL("../contracts/request.schema.json", import.meta.url)),
+).properties;
 export const uuid = () => crypto.randomUUID();
 export async function runtime(extension = "a".repeat(32)) {
   const root = mkdtempSync(join(tmpdir(), "positron-test-"));
@@ -29,7 +33,7 @@ export async function runtime(extension = "a".repeat(32)) {
   const config = {
     pipe: "\\\\.\\pipe\\positron-test-" + uuid(),
     secret: uuid(),
-    origin: "chrome-extension://" + extension + "/",
+    origins: ["chrome-extension://" + extension + "/"],
   };
   writeFileSync(join(root, "config/install.json"), JSON.stringify(config));
   const launch = () =>
@@ -40,15 +44,15 @@ export async function runtime(extension = "a".repeat(32)) {
   let server = launch();
   const hosts = new Set();
   const close = async () => {
-    await Promise.all(
-      [...hosts, server].map(async (child) => {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        const exited = once(child, "exit");
-        child.kill();
-        await exited;
-      }),
-    );
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    const terminate = async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    };
+    await Promise.all([...hosts].map(terminate));
+    await terminate(server);
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   };
   async function ready() {
     for (let i = 0; i < 50; i++) {
@@ -79,7 +83,7 @@ export async function runtime(extension = "a".repeat(32)) {
   const profile = uuid(),
     token = uuid();
   async function host(credentials = { profile, token }) {
-    const child = spawn(bin("positron-host"), [config.origin], {
+    const child = spawn(bin("positron-host"), [config.origins[0]], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "inherit"],
     });
@@ -102,7 +106,7 @@ export async function runtime(extension = "a".repeat(32)) {
       new Promise((resolve, reject) => {
         const b = Buffer.from(
           JSON.stringify({
-            v: 1,
+            v: contract.v.const,
             type: "request",
             op,
             params,
@@ -117,7 +121,7 @@ export async function runtime(extension = "a".repeat(32)) {
       });
     const hello = await call("hello", {}, credentials);
     if (!hello.ok) throw Error(JSON.stringify(hello));
-    return { call, close: () => child.stdin.end() };
+    return { hello, call, close: () => child.stdin.end() };
   }
   return { root, bin, host, close, config, restart };
 }

@@ -11,7 +11,6 @@ export interface Ticket {
   url: string;
   ticket: string;
   sessionId: string;
-  offset?: string;
 }
 function packet(
   kind: number,
@@ -70,14 +69,17 @@ async function open(t: Ticket, signal?: AbortSignal) {
       b[5] ||
       v.getUint16(6, true) ||
       v.getUint32(20, true) ||
-      v.getBigUint64(8, true) !== pos ||
+      (b[4] !== 5 && v.getBigUint64(8, true) !== pos) ||
       v.getUint32(16, true) !== b.length - 24 ||
       b.length > 1048600
     ) {
       socket.close();
       throw new PositronError("INVALID_ARGUMENT");
     }
-    if (b[4] === 5) throw new PositronError("IO_ERROR");
+    if (b[4] === 5)
+      throw new PositronError(
+        JSON.parse(new TextDecoder().decode(b.subarray(24))).code,
+      );
     return b;
   }
   async function expect(kind: number) {
@@ -162,7 +164,11 @@ export async function writable(t: Ticket, signal?: AbortSignal) {
       try {
         await c.expect(3);
       } catch (e) {
-        if (e instanceof PositronError && e.code === "IO_ERROR") throw e;
+        if (
+          e instanceof PositronError &&
+          ["IO_ERROR", "REVOKED"].includes(e.code)
+        )
+          throw e;
         throw new PositronError("COMMIT_UNKNOWN");
       }
     },

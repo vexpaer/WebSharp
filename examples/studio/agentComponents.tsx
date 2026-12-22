@@ -618,13 +618,11 @@ export function PermissionControl({
   onChange,
   disabled,
   connected,
-  nativeMode,
 }: {
   value: PermissionMode;
   onChange: (m: PermissionMode) => void;
   disabled?: boolean;
   connected?: boolean;
-  nativeMode?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -698,11 +696,6 @@ export function PermissionControl({
           {!connected && (
             <div className="permFootNote">
               未连接 Positron 本机服务，工具将在连接后启用。
-            </div>
-          )}
-          {connected && nativeMode === "limited" && (
-            <div className="permFootNote warn">
-              当前扩展权限为受限模式，请在扩展管理中心开启权限。
             </div>
           )}
         </div>

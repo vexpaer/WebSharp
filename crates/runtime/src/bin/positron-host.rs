@@ -8,10 +8,9 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
         return false;
     };
     if first.starts_with("chrome-extension://") {
-        return c["origin"].as_str() == Some(first)
-            || c["origins"]
-                .as_array()
-                .is_some_and(|list| list.iter().any(|v| v == first));
+        return c["origins"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|v| v == first));
     }
     c["firefox"] == true
         && Path::new(first) == manifest

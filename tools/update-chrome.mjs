@@ -42,6 +42,7 @@ export async function updateChrome() {
     "update",
     [
       "packages/extension/*",
+      "contracts/*.json",
       "packages/ui/*",
       "installer/*.*",
       "tools/UpdateChrome.cs",
@@ -57,10 +58,8 @@ export async function updateChrome() {
 }
 
 async function packageUpdate() {
-  execFileSync(process.execPath, ["installer/firefox-build.mjs"], {
-    windowsHide: true,
-    stdio: ["ignore", "ignore", "inherit"],
-  });
+  const { buildExtensions } = await import("../installer/extensions.mjs");
+  await buildExtensions();
   const zip = new JSZip();
   for (const name of [
     "positron",

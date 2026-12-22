@@ -1,15 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { connect } from "../packages/web-sdk/dist/index.js";
+import { autoConnect, connect } from "../packages/web-sdk/dist/index.js";
 test("SSR imports and rejects discovery outside a supported browser document", async () => {
   await assert.rejects(connect(), (e) => e.code === "NOT_CONNECTED");
 });
+test("SDK package exposes connection lifecycle and its declarations", () => {
+  assert.equal(typeof autoConnect, "function");
+  const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json"));
+  const entry = readFileSync(
+    "packages/web-sdk/" + pkg.exports["."].types,
+    "utf8",
+  );
+  assert.match(entry, /function autoConnect\(/);
+});
 test("public protocol has no management methods", () => {
-  const methods = JSON.parse(readFileSync("contracts/request.schema.json"))
-    .properties.op.enum;
-  const worker = readFileSync("dist/extension/worker.js", "utf8");
-  assert.ok(worker.includes(methods.join(" ")));
+  const specs = JSON.parse(readFileSync("contracts/request.schema.json"))
+    .properties.op.oneOf;
+  const methods = specs.map((spec) => spec.const);
+  assert.equal(methods.length, new Set(methods).size);
+  for (const spec of specs) {
+    assert.ok(
+      [
+        "session",
+        "files",
+        "monitor",
+        "programs",
+        "terminal",
+        "tasks",
+        "system",
+        "network",
+      ].includes(spec["x-permission"]),
+      spec.const,
+    );
+  }
   assert.ok(
     methods.every((o) => !o.startsWith("admin.") && !o.startsWith("grant.")),
   );

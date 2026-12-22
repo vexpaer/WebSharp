@@ -1,5 +1,4 @@
-import {autoConnect} from "./autoConnect";
-import { connect, type Session, type Job } from "@positron/sdk";
+import { autoConnect, connect, type Session, type Job } from "@positron/sdk";
 import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";

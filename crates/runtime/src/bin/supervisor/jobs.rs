@@ -31,78 +31,11 @@ pub struct Job {
     child: Option<Child>,
     pub input: Option<Input>,
     pub frames: Option<Frames>,
+    pub log: output::Log,
     master: Option<Box<dyn MasterPty + Send>>,
     readers: Vec<thread::JoinHandle<()>>,
     cancelled: bool,
     deadline: Option<Instant>,
-}
-pub fn path(key: &str, ch: &str) -> PathBuf {
-    home().join("spool").join(format!("{key}.{ch}"))
-}
-const SEG: u64 = 16 * 1024 * 1024;
-fn drain(mut r: impl Read + Send + 'static, key: &str, ch: &str) -> thread::JoinHandle<()> {
-    let file = path(key, ch);
-    thread::spawn(move || {
-        let mut buf = [0; 65536];
-        let mut offset = 0;
-        let mut out = None;
-        while let Ok(n) = r.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            let mut part = &buf[..n];
-            while !part.is_empty() {
-                if offset % SEG == 0 {
-                    let i = offset / SEG;
-                    out = File::create(file.with_added_extension(i.to_string())).ok();
-                    if i >= 2 {
-                        let _ = fs::remove_file(file.with_added_extension((i - 2).to_string()));
-                    }
-                }
-                let size = part.len().min((SEG - offset % SEG) as usize);
-                if let Some(f) = &mut out {
-                    if f.write_all(&part[..size]).is_err() {
-                        out = None
-                    }
-                }
-                offset += size as u64;
-                part = &part[size..];
-            }
-        }
-    })
-}
-pub fn log(key: &str, ch: &str, from: u64) -> Result<(File, u64, u64)> {
-    ensure!(
-        matches!(ch, "stdout" | "stderr" | "pty"),
-        "INVALID_ARGUMENT"
-    );
-    let base = path(key, ch);
-    let mut i = from / SEG;
-    let file = match File::open(base.with_added_extension(i.to_string())) {
-        Ok(f) => f,
-        Err(_) => {
-            let mut found = None;
-            for entry in fs::read_dir(home().join("spool"))?.flatten() {
-                let p = entry.path();
-                if p.with_extension("") == base {
-                    if let Some(n) = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .and_then(|e| e.parse::<u64>().ok())
-                    {
-                        if n >= i {
-                            found = Some(found.map_or(n, |prev: u64| prev.min(n)))
-                        }
-                    }
-                }
-            }
-            i = found.ok_or(anyhow::anyhow!("NOT_FOUND"))?;
-            File::open(base.with_added_extension(i.to_string()))?
-        }
-    };
-    let start = from.max(i * SEG);
-    let len = file.metadata()?.len().saturating_sub(start % SEG);
-    Ok((file, start, len))
 }
 fn size(p: &V) -> Result<PtySize> {
     let dim = |k: &str| {
@@ -137,6 +70,7 @@ pub fn restore(st: &mut State) -> Result<()> {
                 handle: None,
                 input: None,
                 frames: None,
+                log: output::Log::Finished([0; 3]),
                 master: None,
                 readers: vec![],
                 cancelled: false,
@@ -144,62 +78,107 @@ pub fn restore(st: &mut State) -> Result<()> {
             },
         );
     }
-    Ok(())
+    output::restore(&mut st.jobs)
+}
+impl State {
+    pub fn wake_monitor(&self) {
+        if let Some(monitor) = &self.monitor {
+            monitor.unpark();
+        }
+    }
 }
 pub fn monitor(st: Shared) {
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(50));
-        let mut state = st.lock().unwrap();
-        let state = &mut *state;
-        state.tickets.retain(|_, t| t.expires > Instant::now());
-        state.cursors.retain(|_, c| c.expires > Instant::now());
-        for job in state.jobs.values_mut().filter(|j| j.child.is_some()) {
-            if job.deadline.is_some_and(|t| t <= Instant::now()) {
-                let _ = job.stop(true);
-                job.deadline = None
-            }
-            let result = match job.child.as_mut().unwrap() {
-                Child::Process(c) => c.try_wait().map(|s| s.map(|e| e.code().unwrap_or(-1))),
-                Child::Terminal(c) => c.try_wait().map(|s| s.map(|e| e.exit_code() as i32)),
+    thread::spawn(move || {
+        st.lock().unwrap().monitor = Some(thread::current());
+        loop {
+            let (busy, next) = {
+                let mut state = st.lock().unwrap();
+                let state = &mut *state;
+                state.running.retain(|key| {
+                    state
+                        .jobs
+                        .get_mut(key)
+                        .is_some_and(|job| job.poll(&state.db))
+                });
+                let now = Instant::now();
+                state.tickets.retain(|_, t| t.expires > now);
+                state.cursors.retain(|_, c| c.expires > now);
+                let next = state
+                    .tickets
+                    .values()
+                    .map(|t| t.expires)
+                    .chain(state.cursors.values().map(|c| c.expires))
+                    .min();
+                let busy = !state.running.is_empty();
+                (busy, next)
             };
-            match result {
-                Ok(None) => continue,
-                Ok(Some(code)) => {
-                    if let Some(handle) = &job.handle {
-                        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
-                            unsafe { std::mem::zeroed() };
-                        let result = unsafe {
-                            QueryInformationJobObject(
-                                handle.as_raw_handle(),
-                                JobObjectBasicAccountingInformation,
-                                (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)
-                                    .cast(),
-                                std::mem::size_of_val(&accounting) as u32,
-                                std::ptr::null_mut(),
-                            )
-                        };
-                        if result != 0 && accounting.ActiveProcesses > 0 {
-                            continue;
-                        }
-                    }
-                    job.master = None;
-                    job.input = None;
-                    if !job.readers.iter().all(|r| r.is_finished()) {
-                        continue;
-                    }
-                    job.info["exitCode"] = code.into();
-                    job.info["state"] = if job.cancelled { "cancelled" } else { "exited" }.into();
-                    job.info["endedAt"] = now().into();
-                }
-                Err(_) => job.info["state"] = "unknown".into(),
+            if busy {
+                thread::park_timeout(Duration::from_millis(50));
+            } else if let Some(deadline) = next {
+                thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+            } else {
+                thread::park();
             }
-            job.child = None;
-            job.handle = None;
-            let _ = job.save(&state.db);
         }
     });
 }
 impl Job {
+    // Only jobs in the active set are polled. Wait for the process tree and
+    // the output readers before publishing the final state.
+    fn poll(&mut self, db: &Connection) -> bool {
+        if self.deadline.is_some_and(|t| t <= Instant::now()) {
+            let _ = self.stop(true);
+            self.deadline = None
+        }
+        let result = match self.child.as_mut().unwrap() {
+            Child::Process(c) => c.try_wait().map(|s| s.map(|e| e.code().unwrap_or(-1))),
+            Child::Terminal(c) => c.try_wait().map(|s| s.map(|e| e.exit_code() as i32)),
+        };
+        match result {
+            Ok(None) => return true,
+            Ok(Some(code)) => {
+                if let Some(handle) = &self.handle {
+                    let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                        unsafe { std::mem::zeroed() };
+                    let result = unsafe {
+                        QueryInformationJobObject(
+                            handle.as_raw_handle(),
+                            JobObjectBasicAccountingInformation,
+                            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                            std::mem::size_of_val(&accounting) as u32,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if result != 0 && accounting.ActiveProcesses > 0 {
+                        return true;
+                    }
+                }
+                self.master = None;
+                self.input = None;
+                // A service without a consumer can block in send() when its
+                // queue fills. An open channel keeps its own receiver alive.
+                self.frames = None;
+                if !self.readers.iter().all(|r| r.is_finished()) {
+                    return true;
+                }
+                self.info["exitCode"] = code.into();
+                self.info["state"] = if self.cancelled {
+                    "cancelled"
+                } else {
+                    "exited"
+                }
+                .into();
+                self.info["endedAt"] = now().into();
+            }
+            Err(_) => self.info["state"] = "unknown".into(),
+        }
+        self.child = None;
+        self.handle = None;
+        self.readers.clear();
+        self.log.finish(&mut self.info);
+        let _ = self.save(db);
+        false
+    }
     fn save(&self, db: &Connection) -> Result<()> {
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES(?,?,?)",
@@ -309,6 +288,7 @@ impl Job {
         ensure!(!h.is_null(), "RESOURCE_EXHAUSTED");
         let handle = unsafe { OwnedHandle::from_raw_handle(h) };
         let mut readers = vec![];
+        let updates = Arc::new(output::Updates::default());
         let mut master = None;
         let mut frames = None;
         let mut command = Command::new(&exe);
@@ -343,7 +323,12 @@ impl Job {
                 let _ = c.kill();
                 bail!("PROCESS_FAILED")
             }
-            readers.push(drain(pair.master.try_clone_reader()?, &key, "pty"));
+            readers.push(output::drain(
+                pair.master.try_clone_reader()?,
+                &key,
+                2,
+                updates.clone(),
+            ));
             let writer = pair.master.take_writer()?;
             master = Some(pair.master);
             let pid = c.process_id();
@@ -375,7 +360,12 @@ impl Job {
                 bail!("PROCESS_FAILED")
             }
             let mut out = c.stdout.take().unwrap();
-            readers.push(drain(c.stderr.take().unwrap(), &key, "stderr"));
+            readers.push(output::drain(
+                c.stderr.take().unwrap(),
+                &key,
+                1,
+                updates.clone(),
+            ));
             if service {
                 let (tx, rx) = mpsc::sync_channel(4);
                 frames = Some(Arc::new(Mutex::new(rx)));
@@ -393,7 +383,7 @@ impl Job {
                     }
                 }));
             } else {
-                readers.push(drain(out, &key, "stdout"))
+                readers.push(output::drain(out, &key, 0, updates.clone()))
             }
             let pid = c.id();
             let input = c.stdin.take().map(|x| Box::new(x) as Box<dyn Write + Send>);
@@ -416,6 +406,7 @@ impl Job {
             child: Some(child),
             input: input.map(|i| Arc::new(Mutex::new(i))),
             frames,
+            log: output::Log::Running(updates),
             master,
             readers,
             cancelled: false,
@@ -427,7 +418,9 @@ impl Job {
             job.stop(true)?;
             bail!("IO_ERROR")
         }
+        st.running.insert(key.clone());
         st.jobs.insert(key, job);
+        st.wake_monitor();
         Ok(info)
     }
 }

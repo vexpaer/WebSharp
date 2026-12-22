@@ -2,16 +2,31 @@
 //! The extension presents decisions. Only the supervisor interprets their scope.
 use super::*;
 
-pub fn category(op: &str) -> &'static str {
-    match op {
-        "terminal.open" | "process.shell" => "terminal",
-        "fs.watch.subscribe" | "fs.watch.next" => "monitor",
-        "network.open" => "network",
-        "process.spawn" | "service.launch" => "programs",
-        _ if op.starts_with("fs.") => "files",
-        _ if op.starts_with("environment.") || op.starts_with("system.") => "system",
-        _ => "tasks",
-    }
+static OPERATIONS: std::sync::LazyLock<std::collections::BTreeMap<&'static str, &'static V>> =
+    std::sync::LazyLock::new(|| {
+        positron::REQUEST_SCHEMA["properties"]["op"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|op| (op["const"].as_str().unwrap(), op))
+            .collect()
+    });
+
+pub fn capabilities() -> impl Iterator<Item = &'static str> {
+    OPERATIONS.keys().copied()
+}
+
+pub fn category(op: &str) -> Result<&'static str> {
+    OPERATIONS
+        .get(op)
+        .and_then(|spec| spec["x-permission"].as_str())
+        .ok_or(anyhow::anyhow!("NOT_SUPPORTED"))
+}
+
+pub fn can_remember(op: &str) -> bool {
+    OPERATIONS
+        .get(op)
+        .is_some_and(|spec| flag(spec, "x-remember"))
 }
 
 // The process and its lifetime are approved together in a single panel.
@@ -39,6 +54,10 @@ impl Scope {
         prior: false,
         background: false,
     };
+    pub const MONITOR: Self = Self {
+        group: "monitor",
+        ..Self::FILES
+    };
     pub const NETWORK: Self = Self {
         group: "network",
         ..Self::FILES
@@ -59,40 +78,12 @@ impl Scope {
     }
     pub fn affected(self, group: &str) -> bool {
         self.group == group
+            || (self.group == "monitor" && group == "files")
             || (self.prior && group == "tasks")
             || (self.background && group == "background")
     }
-    pub fn revision(self, session: &V) -> V {
-        let rev = &session["epochs"];
-        json!([
-            rev[self.group],
-            self.prior.then(|| &rev["tasks"]),
-            self.background.then(|| &rev["background"])
-        ])
-    }
 }
 
-// Only these capabilities may offer persistent approval. New operations
-// start with a single-use decision until their scope has been reviewed.
-pub fn can_remember(op: &str) -> bool {
-    matches!(
-        op,
-        "network.open"
-            | "fs.select"
-            | "fs.list"
-            | "fs.stat"
-            | "fs.read.open"
-            | "fs.write.open"
-            | "fs.mkdir"
-            | "fs.watch.subscribe"
-            | "terminal.open"
-            | "environment.inspect"
-            | "environment.resolve"
-            | "system.snapshot"
-            | "job.list"
-            | "service.list"
-    )
-}
 // Presentation and pagination never change the resource or its authority.
 fn rule_key(op: &str, p: &V) -> String {
     use sha2::{Digest, Sha256};
@@ -138,15 +129,116 @@ fn remembered_access(grant: &V, op: &str, p: &V) -> Result<bool> {
     Ok(allowed)
 }
 
+fn new_grant(origin: &str, mode: &str) -> V {
+    json!({"origin":origin,"mode":mode,"createdAt":now()})
+}
+
 impl State {
+    pub fn close(&mut self, conn: &str) {
+        self.selections.remove(conn);
+        self.revoke_streams(conn, |_| true);
+        self.cursors.retain(|_, x| x.owner != conn);
+        if let Some(v) = self.sessions.remove(conn) {
+            for key in &self.running {
+                if let Some(j) = self
+                    .jobs
+                    .get_mut(key)
+                    .filter(|j| j.owner == v["sessionId"] && j.info["lifetime"] == "session")
+                {
+                    let _ = j.stop(true);
+                }
+            }
+        }
+    }
+    fn disconnect_app(&mut self, app: &str) {
+        let keys: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(_, v)| v["app"] == app)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in keys {
+            self.close(&k)
+        }
+    }
+    fn revoke(&mut self, app: &str, stop: bool) -> Result<()> {
+        self.db.execute("DELETE FROM grants WHERE app=?", [app])?;
+        self.grants.remove(app);
+        self.disconnect_app(app);
+        if stop {
+            for job in self
+                .jobs
+                .values_mut()
+                .filter(|j| j.app == app && j.info["endedAt"].is_null())
+            {
+                job.stop(true)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn manage_site(&mut self, conn: &str, prefix: &str, q: &V) -> Result<V> {
+        let op = s(q, "op")?;
+        let p = &q["params"];
+        let origin = s(q, "origin")?;
+        let url = url::Url::parse(origin)?;
+        ensure!(
+            match url.scheme() {
+                "file" => origin == url.as_str() && windows::local_document(&url),
+                "https" => url.origin().ascii_serialization() == origin,
+                _ => false,
+            },
+            "DENIED"
+        );
+        let app = format!("{prefix}{origin}");
+        if op == "grant.policy" {
+            return self.set_policy(&app, origin, p);
+        }
+        if op == "grant.release" {
+            return self.release_item(&app, p);
+        }
+        if op == "grant.revoke" {
+            self.revoke(&app, flag(p, "stop"))?;
+            return Ok(V::Null);
+        }
+        if op == "grant.approve" {
+            let mode = s(p, "mode")?;
+            ensure!(
+                matches!(mode, "basic" | "full" | "blocked")
+                    && p.as_object().is_some_and(|fields| fields.len() == 1),
+                "INVALID_ARGUMENT"
+            );
+            let mut grant = new_grant(origin, mode);
+            if mode != "blocked" {
+                if let Some(saved) = self.grants.get(&app) {
+                    grant["rules"] = saved["rules"].clone();
+                    grant["policies"] = saved["policies"].clone();
+                }
+            }
+            self.save_grant(&app, grant.clone())?;
+            self.disconnect_app(&app);
+            return Ok(grant);
+        }
+        ensure!(op == "session.open", "NOT_SUPPORTED");
+        let doc = s(q, "doc")?;
+        ensure!(!doc.is_empty(), "DENIED");
+        ensure!(!self.sessions.contains_key(conn), "CONFLICT");
+        let mode = match self.grants.get(&app) {
+            Some(g) => s(g, "mode")?,
+            None => "basic",
+        };
+        ensure!(matches!(mode, "basic" | "full"), "DENIED");
+        let session = json!({"app":app,"origin":origin,"mode":mode,"doc":doc,
+                "sessionId":id(),"revision":id()});
+        self.sessions.insert(conn.into(), session.clone());
+        Ok(session["sessionId"].clone())
+    }
     fn basic_grant(&self, app: &str, origin: &str) -> Result<V> {
         if let Some(g) = self.grants.get(app) {
-            ensure!(g["mode"] == "basic" && flag(g, "remember"), "DENIED");
+            ensure!(g["mode"] == "basic", "DENIED");
             return Ok(g.clone());
         }
-        Ok(
-            json!({"origin":origin,"mode":"basic","remember":true,"generation":id(),"createdAt":now()}),
-        )
+        Ok(new_grant(origin, "basic"))
     }
 
     fn save_grant(&mut self, app: &str, grant: V) -> Result<()> {
@@ -154,9 +246,6 @@ impl State {
             "INSERT OR REPLACE INTO grants(app,data) VALUES(?,?)",
             params![app, grant.to_string()],
         )?;
-        for session in self.sessions.values_mut().filter(|s| s["app"] == app) {
-            session["generation"] = grant["generation"].clone();
-        }
         self.grants.insert(app.to_owned(), grant);
         Ok(())
     }
@@ -165,16 +254,10 @@ impl State {
     // document and unrelated capabilities keep working without a reload.
     fn invalidate(&mut self, conn: &str, group: &str) {
         let session = self.sessions.get_mut(conn).unwrap();
-        let revision = V::String(id());
-        session["revision"] = revision.clone();
-        session["epochs"][group] = revision;
-        self.tickets
-            .retain(|_, t| t.conn != conn || !t.scope.affected(group));
+        session["revision"] = id().into();
+        self.revoke_streams(conn, |scope| scope.affected(group));
         if group == "files" {
             self.cursors.retain(|_, c| c.owner != conn);
-        }
-        if matches!(group, "files" | "monitor") {
-            self.watches.retain(|_, w| w.owner != conn);
         }
     }
 
@@ -280,20 +363,17 @@ impl State {
             .ok_or(anyhow::anyhow!("SESSION_EXPIRED"))?;
         ensure!(session["sessionId"] == q["sessionId"], "SESSION_EXPIRED");
         let op = s(q, "op")?;
-        if session["mode"] != "basic"
-            || matches!(op, "session.info" | "session.close" | "subscription.close")
-        {
+        let group = category(op)?;
+        if session["mode"] == "full" || group == "session" {
             return Ok(Vec::new());
         }
         let app = s(session, "app")?;
         let grant = self.grants.get(app).unwrap_or(&V::Null);
-        ensure!(grant["generation"] == session["generation"], "REVOKED");
         if !q["decision"].is_null() {
             ensure!(q["revision"] == session["revision"], "REVOKED");
         }
         let p = &q["params"];
         let policies = &grant["policies"];
-        let group = category(op);
         if group == "tasks" && !matches!(op, "job.list" | "service.list" | "job.forget") {
             if let Some(j) = p["id"]
                 .as_str()
@@ -317,9 +397,6 @@ impl State {
         }
         if background(op, p) {
             ensure!(policies["background"] != "deny", "DENIED");
-        }
-        if op == "fs.watch.next" {
-            return Ok(Vec::new());
         }
         let remembered = remembered_access(grant, op, p)?;
         if group == "files" && op != "fs.select" {
@@ -360,7 +437,8 @@ impl State {
         let mut next = self.basic_grant(&app, s(session, "origin")?)?;
         let op = s(q, "op")?;
         let p = &q["params"];
-        let mut rule = json!({"op":op,"category":category(op),"decision":q["decision"],"at":now()});
+        let mut rule =
+            json!({"op":op,"category":category(op)?,"decision":q["decision"],"at":now()});
         if background(op, p) {
             rule["background"] = true.into();
         }

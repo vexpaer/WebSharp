@@ -1,26 +1,32 @@
 # 0.2.0 接口与限制
 
+开发版统一使用[操作表](../contracts/request.schema.json)声明的控制协议版本 2。版本不符时返回 `VERSION_MISMATCH`，扩展、运行时和 SDK 需要一起构建。
+
+每个会话最多同时持有 64 个数据通道。尚未使用的票据也计入上限，双向服务通道占两个名额。超出上限返回 `RESOURCE_EXHAUSTED`，不会只分配双向通道中的一端。
+
 需要持续传输原生进程标准输入时，使用 `const writer = (await job.openStdin(signal)).getWriter()`。依次等待 `writer.write(bytes)`、`writer.close()` 和 `job.closeStdin()`。前者关闭当前数据通道，最后一步才向子进程发送 EOF。该通道应由一个写入者独占。
+
+自动连接可调用 `autoConnect((session, mode) => { /* 更新页面 */ })`。会话失效时回调收到 `undefined` 和空字符串，返回函数用于取消订阅。请求 ID 用于关联响应，跨连接重复启动只按显式 `operationKey` 去重。
 
 完整类型见 [types.ts](../packages/web-sdk/types.ts)。以下为当前实现边界。
 
-- connect 支持顶层 HTTPS 和 Windows 本地 HTML。file: 的授权键为不含查询和片段的文件 URL，授权可持久化，调用时检查浏览器当前文档 ID。数据通道为本地会话单独检查一次性票据、会话 ID 和有效期，浏览器发出的 null 或 file:// 不作为授权标识。NOT_CONNECTED 表示检查扩展、站点权限和服务状态，AUTH_REQUIRED 表示需要授权，SESSION_EXPIRED 后显式重新连接。断线不重放写入。COMMIT_UNKNOWN 后先核对任务或目标文件。发现与握手默认 5 秒，一般调用 10 秒。默认超时在出现授权窗口时延长，明确指定的 timeoutMs 保持不变。
-- session.info 返回 basic、full 或旧版 limited。没有现有许可时自动建立 basic 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、fs.remove 和 fs.move 等不接受始终允许。
+- connect 支持顶层 HTTPS 和 Windows 本地 HTML。file: 的授权键为不含查询和片段的文件 URL，授权可持久化，调用时检查浏览器当前文档 ID。数据通道为本地会话单独检查一次性票据、会话 ID 和有效期，浏览器发出的 null 或 file:// 不作为授权标识。NOT_CONNECTED 表示检查扩展、站点权限和服务状态，SESSION_EXPIRED 后显式重新连接。断线不重放写入。COMMIT_UNKNOWN 后先核对任务或目标文件。发现与握手默认 5 秒，一般调用 10 秒。默认超时在出现授权窗口时延长，明确指定的 timeoutMs 保持不变。
+- `session.info()` 返回 origin、mode 和 capabilities。mode 为 basic 或 full。capabilities 列出运行时实现的公开操作，列入清单不代表已获许可。没有现有许可时自动建立 basic 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、fs.remove 和 fs.move 等不接受始终允许。
 - 扩展管理页可通过 grant.policy 设置单个来源和类别的权限。普通网页和 SDK 不暴露此接口。deny 阻止访问，ask 恢复按需询问，设置会清除该类别已记住的决定。files 另有 selected，仅允许选择器及已选项目内的受限操作。system 的 metrics 仅自动放行 system.snapshot，tasks 的 list 仅自动放行本站的任务与服务清单。terminal 和 programs 不支持整类自动放行。完全访问或已阻止的网站要先切回 basic。
 - 管理页使用 grant.release 移除一个选择。移除会使该页正在传输的文件流、目录游标和监视失效，其他选中项可重新发起访问。关闭文件类会移除本站所有页面的选择。修改权限会作废该来源未决的授权提示，扩展重试时回传运行时签发的 revision，旧决定得到 REVOKED。关闭程序或终端访问会中断其数据通道，需在「进程」里单独停止已运行的任务。
 - fs.select 和 terminal.open 要求前台顶层页面近期的用户操作。请在按钮事件中直接调用，避免先等待其他授权。USER_GESTURE_REQUIRED 或 INACTIVE_TAB 表示需要用户重新发起。basic 下每个会话最多保留 64 个选中项，刷新、断开或在管理中心结束此页访问时释放，同源的其他标签页不继承。
 - basic 下，fs.select 只接受 FileSelection 的 kind 和 access。首次请求先通过浏览器工具栏申请权限，获准后调用本机选择器。拒绝返回 DENIED，关闭面板或取消选择返回 CANCELLED。即使网站处于 selected 策略下，首次也需确认。
 - 始终允许在选取成功后保存访问方式，不持久化所选路径。相同或更窄的请求仍会打开选择器。directory 覆盖 file，readwrite 覆盖 read 和 create。read 与 create 互不覆盖。拒绝阻止相同及包含该能力的更大请求。直接路径的独立规则不继承选择器许可。重置或更改文件策略会清除本站所有文件决定和当前选择。
 - 在 basic 下，文件或目录的 read 覆盖 stat、read 和目录的 list，目录包含子目录。readwrite 增加 replace 和目录内的 create。导出专用的目录 create 仅可在目标目录直接新建文件。上述范围不包含删除、移动、追加、监视、运行程序或终端。超出选中范围的请求仍需独立判权。仅支持本地盘符下的非根路径，目录复用时校验目录标识，排除重解析点、向上遍历和多硬链接文件。单文件范围绑定父目录和文件名，原地替换后可继续编辑。
-- fs.watch.subscribe 使用 monitor 权限。按路径和递归选项记住，读取已有订阅和关闭订阅无需重新询问。files 设为 deny 或 selected 时拒绝监控。重置文件或监控权限会关闭订阅。
+- fs.watch.subscribe 使用 monitor 权限。按路径和递归选项记住，`fs.watch()` 使用一条数据流等待系统通知，最多排队 512 条，溢出返回 reset，收到后应重读目录。用 AbortSignal 中断等待，结束迭代即释放监听。files 设为 deny 或 selected 时拒绝监控。重置文件或监控权限会关闭订阅。
 - terminal 管理 terminal.open 和 process.shell，programs 管理 process.spawn 和 service.launch。spawn 使用结构化 argv，shell 直接执行调用者给出的命令。PowerShell 优先 pwsh。无对应工具时报 TOOL_MISSING。Windows 和 WSL 进程不保证能一并终止。普通进程先挂起，再加入 Job Object 并恢复。ConPTY 由 portable-pty 创建后加入，存在时间窗口。
 - 启动进程、终端和服务时，省略 lifetime 默认使用 `session`，断开即停止受管任务。需要在关页后继续时显式传 `lifetime: "persistent"`，服务在 process 内传。basic 模式同时检查启动类别和 background，一次确认。关闭 background 时若还有受管后台任务，grant.policy 返回 CONFLICT，管理页确认后带 stop: true 重试。重新开启后，原来的后台许可不再有效。
-- 启动类操作可用第二参数 {operationKey} 在相同来源与 profile 下避免重复启动。SQLite 保存键、参数摘要及回执。请不要将密钥放入键。日志可能包含应用输出的敏感数据。普通输出各通道保留两个 16 MiB 分段。job.output 从十进制字节偏移开始，若首个 offset 较请求值大，历史已滚动。job.wait 返回真实退出状态。stop 默认关闭 stdin 或向终端发送 Ctrl+C，可能停留在 stopping，明确传 force 才终止受控进程树。session 生命周期例外，断开自动终止。
+- 启动类操作可用第二参数 {operationKey} 在相同来源与 profile 下避免重复启动。SQLite 保存键、参数摘要及回执。请不要将密钥放入键。日志可能包含应用输出的敏感数据。普通输出各通道保留两个 16 MiB 分段。job.output 从十进制字节偏移开始，若首个 offset 较请求值大，历史已滚动。`job.output({follow:true})` 用同一条流跟随各个输出通道，每个通道独立计算偏移。`job.wait()` 等待进程树退出和输出排空，返回最终状态。两者都使用一次性数据票据，等待支持 AbortSignal。stop 默认关闭 stdin 或向终端发送 Ctrl+C，可能停留在 stopping，明确传 force 才终止受控进程树。session 生命周期例外，断开自动终止。
 - jobs.get、jobs.list 恢复同一来源任务。forget 只清理结束任务和日志。Supervisor 重启后未确认完成的任务标为 unknown，不复用 PID 控制现有进程。
-- basic 和 Full 的 fs.select 返回本机路径。Limited 的 fs.select({kind:'file',access:'read'}) 返回单文件引用，fs.read 只接受该引用，禁止任意路径、写入、环境探测与执行。目录游标只使用一次，绑定连接和目录，120 秒过期，CONFLICT 时重新列举。watch 返回 Windows 事件及溢出 reset。
+- `fs.select()` 返回 `{path: string}`，读取时传入相同结构。目录游标只使用一次，绑定连接和目录，120 秒过期，CONFLICT 时重新列举。
 - fs.read 返回 ReadableStream，fs.write 返回 WritableStream。create 不覆盖，replace 经同目录临时文件提交，append 可部分生效。必须等待 writer.close()。WebSocket 认证一次有效，30 秒内使用。DATA_CHANNEL_BLOCKED 时检查 CSP 和浏览器的本地网络访问权限。每帧 1 MiB，当前窗口一帧。暂不支持文件身份校验续传。
-- services.launch 支持 stdio-framed-v1。示例先读取 ready 帧，然后每次写入一条小于或等于 1 MiB 的消息。响应超过 1 MiB 时分片。一个服务只应使用一个通道消费者。ready 超时由应用处理。registered-loopback-v1 返回 NOT_SUPPORTED。
-- environment.inspect、resolve 返回实际路径与可用性，工具版本可能为空。system.snapshot 和 watch 使用 CPU、内存、可用的 NVML 数据。无驱动时 GPU 为 unknown。当前缺少进程级 GPU/内存归因、完整状态事件订阅和 WSL 路径转换。
+- services.launch 支持 stdio-framed-v1。示例先读取 ready 帧，然后每次写入一条小于或等于 1 MiB 的消息。响应超过 1 MiB 时分片。同一服务同时只允许一个通道消费者，重复打开返回 `BUSY`。ready 超时由应用处理。服务和终端输入可以长时间静默。握手、未使用票据和数据确认仍有各自的超时。
+- environment.inspect、resolve 返回实际路径与可用性，不探测工具版本。system.snapshot 和 watch 使用 CPU、内存、可用的 NVML 数据。无驱动时 GPU 为 unknown。当前缺少进程级 GPU/内存归因、完整状态事件订阅和 WSL 路径转换。
 - 安装目录仅当前用户访问。浏览器管理入口由扩展校验，网页方法见 [请求协议](../contracts/request.schema.json)。不防同一用户下已取得执行权限的程序。请勿将生产凭据、训练日志或个人文件放进仓库。
 
 ## 通过本机发起网络请求

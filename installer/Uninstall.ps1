@@ -18,7 +18,7 @@ $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if ((Get-ItemPropertyValue -LiteralPath $run -Name 'Positron Supervisor' -ErrorAction SilentlyContinue) -eq ('"'+$root+'\bin\supervisor.exe"')) {
  Remove-ItemProperty -LiteralPath $run -Name 'Positron Supervisor' -Confirm:$false
 }
-$manifests=foreach ($name in 'host','edge','chromium','dev.positron.runtime') { "$root\config\$name.json" }
+$manifests=foreach ($name in 'edge','chromium','dev.positron.runtime') { "$root\config\$name.json" }
 foreach ($vendor in 'Google\Chrome','Microsoft\Edge','Mozilla') {
  $reg="HKCU:\Software\$vendor\NativeMessagingHosts\dev.positron.runtime"
  if ((Test-Path -LiteralPath $reg) -and ((Get-Item -LiteralPath $reg).GetValue('') -in $manifests)) {
@@ -43,7 +43,7 @@ if (Test-Path -LiteralPath $extensions) {
  }
  if (!(Get-ChildItem -LiteralPath $extensions -Force)) { [IO.Directory]::Delete($extensions) }
 }
-foreach ($file in 'bin\positron.exe','bin\positron-host.exe','bin\supervisor.exe','bin\positron-backend.exe','config\install.json','config\host.json','state\db.sqlite','state\db.sqlite-wal','state\db.sqlite-shm','state\lock','Start.ps1','Uninstall.ps1') {
+foreach ($file in 'bin\positron.exe','bin\positron-host.exe','bin\supervisor.exe','bin\positron-backend.exe','config\install.json','state\positron.sqlite','state\positron.sqlite-wal','state\positron.sqlite-shm','state\lock','Start.ps1','Uninstall.ps1') {
  $path=Join-Path $root $file
  if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
 }

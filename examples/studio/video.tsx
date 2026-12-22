@@ -55,7 +55,7 @@ function Video() {
   const native = useRef<AbortController | null>(null);
   const h = useProject("studio.video.1", sample),
     f = h.data,
-    { run, notice, rt, mode } = useApp();
+    { run, notice, rt } = useApp();
   const [id, select] = useState(""),
     [t, position] = useState(0.85),
     [playing, play] = useState(false),
@@ -437,7 +437,7 @@ function Video() {
             <FolderPlus />
             导入素材
           </button>
-          {rt && mode !== "limited" && (
+          {rt && (
             <button
               onClick={() => run(async () => files([await nativeFile(rt)]))}
             >
@@ -763,7 +763,7 @@ function Video() {
             开始导出
           </button>
           <button onClick={() => run(() => start(true))}>实时录制</button>
-          {rt && mode !== "limited" && (
+          {rt && (
             <button onClick={() => run(nativeRender)}>
               用本机 FFmpeg 逐帧导出 MP4…
             </button>

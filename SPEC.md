@@ -1,5 +1,7 @@
 # Positron — Technical Specification
 
+> 本文记录 2026 年 12 月 20 日的设计。当前开发版以[操作表](contracts/request.schema.json)、[SDK 类型](packages/web-sdk/types.ts)、[接口说明](docs/API.md)和[权限规则](docs/permissions.md)为准。下文旧授权模式、资源句柄及服务选项已停用。
+
 **版本 1.0 · 2026-12-20**  
 **对应需求：[PRD v1.2](PRD.md) · [DESIGN v1.0](DESIGN.md)**  
 **交付范围：Chrome Extension + Windows Native Runtime + Web SDK + 真实示例与验收工具**

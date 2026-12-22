@@ -1,3 +1,11 @@
+import {
+  current,
+  openConsent,
+  protectStorage,
+  senderFrame,
+  type Frame,
+} from "./browser";
+import { operations, protocolVersion } from "./protocol";
 import { siteKey } from "./site";
 type Args = Record<string, unknown>;
 type Challenge = {
@@ -7,12 +15,8 @@ type Challenge = {
   revision: string;
 };
 const uuid = () => crypto.randomUUID();
-const firefox = chrome.runtime.getURL("").startsWith("moz-extension:");
 const credentials = (async () => {
-  if (!firefox)
-    await chrome.storage.local.setAccessLevel({
-      accessLevel: "TRUSTED_CONTEXTS",
-    });
+  await protectStorage();
   let { profile, token } = await chrome.storage.local.get(["profile", "token"]);
   if (!profile || !token) {
     profile = uuid();
@@ -60,13 +64,20 @@ function native() {
       if (pending.has(id)) return reject(Error("CONFLICT"));
       if (pending.size >= 64) return reject(Error("BUSY"));
       pending.set(id, { resolve, reject });
-      port.postMessage({ v: 1, type: "request", id, op, params, ...meta });
+      port.postMessage({
+        v: protocolVersion,
+        type: "request",
+        id,
+        op,
+        params,
+        ...meta,
+      });
     });
   }
   const ready = credentials
-    .then((c) => send("hello", { major: 1, minor: 0 }, c))
+    .then((c) => send("hello", {}, c))
     .then((r) => {
-      if (r.major !== 1) throw Error("VERSION_MISMATCH");
+      if (r.protocol !== protocolVersion) throw Error("VERSION_MISMATCH");
     });
   void ready.catch(() => {});
   return {
@@ -83,45 +94,6 @@ function native() {
     },
   };
 }
-const methods = new Set(
-  "session.open session.info session.close process.spawn process.shell terminal.open terminal.resize job.get job.list job.stop job.forget job.output.open job.input.open job.closeStdin fs.select fs.read.open fs.write.open fs.list fs.stat fs.mkdir fs.move fs.remove fs.watch.subscribe fs.watch.next subscription.close service.launch service.list service.get service.channel.open service.stop environment.inspect environment.resolve system.snapshot network.open".split(
-    " ",
-  ),
-);
-async function current(tabId: number) {
-  // Firefox lacks Chromium's documentLifecycle. Probe the top frame's
-  // isolated world on each request, including after the consent prompt.
-  if (firefox) {
-    const [probe] = await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] },
-      func: () => {
-        if (self !== top) return null;
-        const scope = globalThis as typeof globalThis & {
-          positronDoc?: string;
-        };
-        return {
-          href: location.href,
-          doc: (scope.positronDoc ??= crypto.randomUUID()),
-        };
-      },
-    });
-    if (!probe?.result || probe.frameId !== 0) throw Error("DENIED");
-    const origin = siteKey(probe.result.href);
-    if (!origin) throw Error("DENIED");
-    return { origin, doc: probe.result.doc, tabId };
-  }
-  const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
-  if (
-    !frame ||
-    frame.documentLifecycle !== "active" ||
-    !siteKey(frame.url) ||
-    !frame.documentId
-  )
-    throw Error("DENIED");
-  return { origin: siteKey(frame.url), doc: frame.documentId, tabId };
-}
-
-type Frame = { origin: string; tabId: number; doc: string };
 type Prompt = {
   key: string;
   frame: Frame;
@@ -163,6 +135,10 @@ function paint() {
   });
   void chrome.action.setTitle({ title: "Positron · " + label });
 }
+function statusChanged() {
+  // Usually no settings page is open. Send only an invalidation, never site data.
+  void chrome.runtime.sendMessage({ op: "statusChanged" }).catch(() => {});
+}
 function touch() {
   health = "healthy";
   lastUse = Date.now();
@@ -170,12 +146,19 @@ function touch() {
   clearTimeout(timer);
   timer = setTimeout(() => void checkHealth(), 3000);
 }
+let management: ReturnType<typeof native> | undefined;
+let release: ReturnType<typeof setTimeout> | undefined;
+let managing = 0;
 async function admin(op: string, params?: unknown, meta?: Args) {
-  const h = native();
+  clearTimeout(release);
+  if (!management || management.dead) management = native();
+  const h = management;
+  managing++;
   try {
     const result = await h.call(op, params, meta);
     health = "healthy";
     if (op === "admin.ping") jobsActive = !!result.active;
+    if (op.startsWith("grant.") || op === "admin.stop") statusChanged();
     return result;
   } catch (e) {
     if (
@@ -186,7 +169,12 @@ async function admin(op: string, params?: unknown, meta?: Args) {
       health = "error";
     throw e;
   } finally {
-    h.end();
+    if (--managing === 0) {
+      release = setTimeout(() => {
+        management?.end();
+        management = undefined;
+      }, 3000);
+    }
     paint();
   }
 }
@@ -207,14 +195,7 @@ function startup() {
   void checkHealth();
 }
 chrome.runtime.onStartup.addListener(startup);
-chrome.runtime.onInstalled.addListener(async () => {
-  // Retire per-site injections from 0.1. They are now static, top-frame only.
-  const ids = (await chrome.scripting.getRegisteredContentScripts())
-    .map((x) => x.id)
-    .filter((id) => id.startsWith("site-"));
-  if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
-  startup();
-});
+chrome.runtime.onInstalled.addListener(startup);
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "health") void checkHealth();
 });
@@ -281,9 +262,7 @@ async function promptUser(
     await chrome.action.setPopup({ tabId, popup: "trust.html#" + key });
     if (prompts.has(key)) {
       try {
-        await chrome.action.openPopup(
-          firefox ? undefined : { windowId: tab.windowId },
-        );
+        await openConsent(tab.windowId);
       } catch {
         // Some browsers require a click on the toolbar action.
         if (prompts.has(key))
@@ -331,26 +310,9 @@ function connectPanel(port: chrome.runtime.Port) {
 }
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "positron.decision") return connectPanel(port);
-  const sender = port.sender,
-    tab = sender?.tab,
-    doc = firefox
-      ? /^positron\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
-      : sender?.documentId,
-    origin = siteKey(sender?.url);
-  if (
-    (!firefox && port.name !== "positron.web") ||
-    sender?.id !== chrome.runtime.id ||
-    !tab?.id ||
-    tab.incognito ||
-    sender.frameId !== 0 ||
-    !doc ||
-    !origin ||
-    (!firefox && !origin.startsWith("file:") && sender.origin !== origin)
-  ) {
-    port.disconnect();
-    return;
-  }
-  const frame = { origin, doc, tabId: tab.id };
+  const frame = senderFrame(port);
+  if (!frame) return port.disconnect();
+  const { origin, doc } = frame;
   let host: ReturnType<typeof native> | undefined,
     sessionId = "",
     closed = false,
@@ -358,8 +320,9 @@ chrome.runtime.onConnect.addListener((port) => {
   const requests = new Map<string, AbortController>();
   function reset(refresh: boolean) {
     for (const ctl of requests.values()) ctl.abort();
-    cancelFor(frame.doc);
+    cancelFor(doc);
     host?.end();
+    if (sessionId) statusChanged();
     host = undefined;
     sessionId = "";
     opening = undefined;
@@ -387,7 +350,9 @@ chrome.runtime.onConnect.addListener((port) => {
       }
     }
     host ??= native();
-    return host.call("session.open", {}, frame);
+    const id = await host.call("session.open", {}, frame);
+    statusChanged();
+    return id;
   }
   port.onMessage.addListener(async (m) => {
     if (typeof m?.id !== "string" || m.id.length > 128) return;
@@ -410,7 +375,9 @@ chrome.runtime.onConnect.addListener((port) => {
       if (closed || ctl.signal.aborted) throw Error("SESSION_EXPIRED");
     };
     try {
-      if (!methods.has(m.op) || m.v !== 1) throw Error("DENIED");
+      const spec = operations.get(m.op);
+      if (m.v !== protocolVersion) throw Error("VERSION_MISMATCH");
+      if (!spec) throw Error("DENIED");
       await valid();
       if (m.op === "session.open") {
         opening ??= open()
@@ -434,7 +401,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       if (!host || !sessionId || sessionId !== m.sessionId)
         throw Error("SESSION_EXPIRED");
-      if (m.op === "fs.select" || m.op === "terminal.open") {
+      if (spec["x-gesture"]) {
         const active = await chrome.tabs.get(frame.tabId);
         if (
           !active.active ||
@@ -460,7 +427,7 @@ chrome.runtime.onConnect.addListener((port) => {
           { once: true },
         );
       }
-      const extra = !m.op.startsWith("session.");
+      const extra = spec["x-permission"] !== "session";
       let result;
       const invoke = async (decision?: string, revision?: string) => {
         if (extra) {
@@ -477,6 +444,7 @@ chrome.runtime.onConnect.addListener((port) => {
           return value;
         } finally {
           if (extra) inFlight--;
+          if (decision || spec["x-updates-status"]) statusChanged();
         }
       };
       try {
@@ -528,7 +496,7 @@ async function ui(m: any) {
   }
   if (["revoke", "mode", "policy", "release"].includes(m.op)) {
     if (!m.origin || siteKey(m.origin) !== m.origin) throw Error("DENIED");
-    const frame = { origin: m.origin, doc: uuid() };
+    const frame = { origin: m.origin };
     if (m.op === "policy" || m.op === "release") {
       if (m.op === "policy")
         await admin(
@@ -543,7 +511,7 @@ async function ui(m: any) {
     }
     if (m.op === "mode") {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
-      await admin("grant.approve", { mode: m.mode, remember: true }, frame);
+      await admin("grant.approve", { mode: m.mode }, frame);
     } else await admin("grant.revoke", { stop: !!m.stop }, frame);
     for (const peer of peers.values())
       if (peer.origin === m.origin)

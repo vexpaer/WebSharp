@@ -88,6 +88,7 @@ function App() {
       lost((e as Error).message);
     }
   }
+  const live = tab === "Processes" || !!status?.jobs.some(running);
   useEffect(() => {
     chrome.storage.local.get(["theme", "lang"]).then((x) => {
       appearance(x.theme ?? "normal");
@@ -99,6 +100,8 @@ function App() {
           site(siteKey(a.url));
         }
       });
+  }, []);
+  useEffect(() => {
     let pending = false;
     const poll = async () => {
       if (!document.hidden && !pending) {
@@ -107,14 +110,21 @@ function App() {
         pending = false;
       }
     };
+    const changed = (message: { op: string }) => {
+      if (message.op === "statusChanged" && !document.hidden) void refresh();
+    };
+    chrome.runtime.onMessage.addListener(changed);
     poll();
-    const i = setInterval(poll, 1500);
+    const i = live ? setInterval(poll, 1500) : undefined;
+    window.addEventListener("focus", poll);
     document.addEventListener("visibilitychange", poll);
     return () => {
+      chrome.runtime.onMessage.removeListener(changed);
       clearInterval(i);
+      window.removeEventListener("focus", poll);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, []);
+  }, [tab, live]);
   useEffect(() => {
     document.documentElement.style.colorScheme =
       theme === "normal" ? "light dark" : theme;

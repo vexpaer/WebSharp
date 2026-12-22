@@ -1,11 +1,12 @@
+import schema from "../../contracts/request.schema.json";
 import type {
   Session,
   JobInfo,
   Terminal,
   CallOptions,
+  LaunchOptions,
   Service,
   ServiceInfo,
-  OutputEvent,
   SystemSnapshot,
 } from "./types";
 import {
@@ -22,19 +23,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
   if (
     typeof window === "undefined" ||
     self !== top ||
-    !(
-      location.protocol === "https:" ||
-      (location.protocol === "file:" &&
-        !location.host &&
-        /^\/[a-z]:\/.+\.html?$/i.test(location.pathname))
-    )
+    !["https:", "file:"].includes(location.protocol)
   )
     throw new PositronError("NOT_CONNECTED");
   let sessionId = "";
   function rpc<T>(
     op: string,
     params: unknown = {},
-    call: CallOptions = {},
+    call: LaunchOptions = {},
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID(),
@@ -48,7 +44,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           reject(
             new PositronError(
               code,
-              ["NOT_CONNECTED", "AUTH_REQUIRED"].includes(code)
+              code === "NOT_CONNECTED"
                 ? "Positron is unavailable. Check the extension and site access."
                 : code,
               id,
@@ -103,7 +99,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
       window.postMessage(
         {
           bridge: "positron.request",
-          v: 1,
+          v: schema.properties.v.const,
           type: "request",
           id,
           op,
@@ -116,70 +112,63 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     });
   }
   sessionId = await rpc<string>("session.open", {}, options);
-  function job(id: string, tty = false): Terminal {
+  async function* packets(ticket: Ticket, signal?: AbortSignal) {
+    const reader = (await readable(ticket, signal)).getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        yield value;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+  function job(id: string): Terminal {
     return {
       id,
       info: () => rpc("job.get", { id }),
-      async wait(o = {}) {
-        const start = Date.now();
-        while (true) {
-          if (o.signal?.aborted) throw new PositronError("CANCELLED");
-          if (o.timeoutMs !== undefined && Date.now() - start >= o.timeoutMs)
+      async wait({ signal, timeoutMs } = {}) {
+        const deadline =
+          timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+        const combined =
+          deadline && signal
+            ? AbortSignal.any([signal, deadline])
+            : (deadline ?? signal);
+        try {
+          const ticket = await rpc<Ticket>(
+            "job.wait",
+            { id },
+            { signal: combined },
+          );
+          for await (const data of packets(ticket, combined))
+            return JSON.parse(new TextDecoder().decode(data)) as JobInfo;
+          throw new PositronError("STREAM_CLOSED");
+        } catch (error) {
+          if (deadline?.aborted && !signal?.aborted)
             throw new PositronError("TIMEOUT");
-          const j = await this.info();
-          if (!["starting", "queued", "running", "stopping"].includes(j.state))
-            return j;
-          await sleep(100);
+          throw error;
         }
       },
-      async *output(o = {}) {
-        const channels: OutputEvent["channel"][] = o.channel
-          ? [o.channel]
-          : tty
-            ? ["pty"]
-            : ["stdout", "stderr"];
-        const offsets = {
-          stdout: o.from ?? "0",
-          stderr: o.from ?? "0",
-          pty: o.from ?? "0",
-        };
-        let finished = false;
-        while (!o.signal?.aborted) {
-          let data = false;
-          for (const channel of channels) {
-            let t: Ticket;
-            try {
-              t = await rpc(
-                "job.output.open",
-                { id, channel, from: offsets[channel] },
-                { signal: o.signal },
-              );
-            } catch (e) {
-              if (e instanceof PositronError && e.code === "NOT_FOUND")
-                continue;
-              throw e;
-            }
-            const reader = (await readable(t, o.signal)).getReader();
-            let offset = t.offset!;
-            try {
-              for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                data = true;
-                yield { channel, offset, bytes: value };
-                offset = String(BigInt(offset) + BigInt(value.length));
-                offsets[channel] = offset;
-              }
-            } finally {
-              await reader.cancel().catch(() => {});
-            }
-          }
-          if (data) continue;
-          if (!o.follow || finished) break;
-          finished = !["running", "starting", "stopping", "queued"].includes(
-            (await this.info()).state,
-          );
-          if (!finished) await sleep(100);
+      async *output({ signal, channel, from, follow } = {}) {
+        const ticket = await rpc<Ticket>(
+          "job.output.open",
+          { id, channel, from, follow },
+          { signal },
+        );
+        const channels = ["stdout", "stderr", "pty"] as const;
+        for await (const data of packets(ticket, signal)) {
+          if (data.byteLength <= 9 || data[0] >= channels.length)
+            throw new PositronError("INVALID_ARGUMENT");
+          const offset = new DataView(
+            data.buffer,
+            data.byteOffset,
+          ).getBigUint64(1, true);
+          yield {
+            channel: channels[data[0]],
+            offset: String(offset),
+            bytes: data.subarray(9),
+          };
         }
       },
       async openStdin(signal) {
@@ -211,10 +200,16 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           { id },
           o,
         );
-        return {
-          readable: await readable(t.read, o?.signal),
-          writable: await writable(t.write, o?.signal),
-        };
+        const input = await readable(t.read, o?.signal);
+        try {
+          return {
+            readable: input,
+            writable: await writable(t.write, o?.signal),
+          };
+        } catch (error) {
+          await input.cancel().catch(() => {});
+          throw error;
+        }
       },
     };
   }
@@ -252,16 +247,10 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         job((await rpc<JobInfo>("process.shell", p, o)).id),
     },
     terminal: {
-      open: async (p, o) =>
-        job((await rpc<JobInfo>("terminal.open", p, o)).id, true),
+      open: async (p, o) => job((await rpc<JobInfo>("terminal.open", p, o)).id),
     },
     jobs: {
-      get: async (id) =>
-        job(
-          id,
-          (await rpc<JobInfo & { terminal: boolean }>("job.get", { id }))
-            .terminal,
-        ),
+      get: async (id) => job((await rpc<JobInfo>("job.get", { id })).id),
       list: (p) => rpc("job.list", p),
       forget: (id) => rpc("job.forget", { id }),
     },
@@ -292,16 +281,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         );
       },
       async *watch(ref, { recursive, signal } = {}) {
-        const id = await rpc("fs.watch.subscribe", { ref, recursive });
-        try {
-          while (!signal?.aborted) {
-            const e = await rpc("fs.watch.next", { id });
-            if (e) yield e;
-            else await sleep(200);
-          }
-        } finally {
-          await rpc("subscription.close", { id });
-        }
+        const ticket = await rpc<Ticket>(
+          "fs.watch.subscribe",
+          { ref, recursive },
+          { signal },
+        );
+        const decoder = new TextDecoder();
+        for await (const data of packets(ticket, signal))
+          yield JSON.parse(decoder.decode(data));
       },
     },
     environment: {
@@ -317,5 +304,61 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         }
       },
     },
+  };
+}
+
+// A hidden tab should never open an authorization window over another tab.
+export function autoConnect(
+  update: (s: Session | undefined, level: "basic" | "full" | "") => void,
+) {
+  let generation = 0,
+    pending = false,
+    waiting = true;
+  const attempt = async () => {
+    if (document.hidden || !waiting || pending) return;
+    const id = generation;
+    pending = true;
+    try {
+      const session = await connect();
+      const { mode } = await session.info();
+      if (id === generation) {
+        waiting = false;
+        update(session, mode);
+      }
+    } catch (e) {
+      if (id === generation)
+        waiting = [
+          "INACTIVE_TAB",
+          "BUSY",
+          "HOST_MISSING",
+          "NOT_CONNECTED",
+        ].includes((e as { code?: string }).code ?? "");
+    } finally {
+      if (id === generation) pending = false;
+    }
+  };
+  const reset = (refresh: boolean) => {
+    generation++;
+    pending = false;
+    waiting = refresh;
+    update(undefined, "");
+    if (refresh) void attempt();
+  };
+  const state = (e: MessageEvent) => {
+    if (e.source === window && e.data?.bridge === "positron.state")
+      reset(e.data.refresh === true);
+  };
+  const restore = (e: PageTransitionEvent) => {
+    if (e.persisted) reset(true);
+  };
+  window.addEventListener("message", state);
+  window.addEventListener("pageshow", restore);
+  document.addEventListener("visibilitychange", attempt);
+  void attempt();
+  return () => {
+    generation++;
+    document.removeEventListener("visibilitychange", attempt);
+    window.removeEventListener("message", state);
+    window.removeEventListener("pageshow", restore);
   };
 }

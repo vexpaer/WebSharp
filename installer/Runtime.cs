@@ -101,8 +101,7 @@ internal sealed class Runtime {
         if(!sandbox) using(var existing=Registry.CurrentUser.OpenSubKey(key)) {
             if(existing != null) {
                 var value = existing.GetValue("") as string;
-                if(!String.Equals(value,file,StringComparison.OrdinalIgnoreCase) &&
-                   !String.Equals(value,Config("host"),StringComparison.OrdinalIgnoreCase))
+                if(!String.Equals(value,file,StringComparison.OrdinalIgnoreCase))
                     throw new IOException("已有其他程序登记此主机，请先检查 "+key);
             }
         }
@@ -149,7 +148,7 @@ internal sealed class Runtime {
                 var prefix="extension/";
                 foreach(var entry in zip.Entries.Where(x=>x.FullName.StartsWith(prefix) && x.Name!="")) {
                     var bytes=Bytes(entry);
-                    if(entry.Name=="manifest.json" && browser!="Firefox") {
+                    if(entry.Name=="manifest.json") {
                         var manifest=json.Deserialize<Map>(Encoding.UTF8.GetString(bytes));
                         manifest["key"]=keys[browser];
                         ids[browser]="chrome-extension://"+Id(keys[browser])+"/";
@@ -169,12 +168,6 @@ internal sealed class Runtime {
             if(path==Config(Name)) host["allowed_extensions"]=new[]{Gecko};
             else {
                 var origins=ids.Where(x=>(x.Key=="Edge")==(path==Config("edge"))).Select(x=>x.Value).ToList();
-                if(!sandbox && config.ContainsKey("origin")) {
-                    var reg=Registrations.First(x=>x.Value==path).Key;
-                    using(var old=Registry.CurrentUser.OpenSubKey(reg))
-                        if(old!=null && ((string)old.GetValue("")==Config("host") || (string)old.GetValue("")==path))
-                            origins.Add((string)config["origin"]);
-                }
                 host["allowed_origins"]=origins;
             }
             SaveJson(path,host);

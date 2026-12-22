@@ -22,6 +22,8 @@ class Check {
             rt.Install(new[]{"Edge"});
             Require(rt.Registrations.Count==1);
             var json=new JavaScriptSerializer();
+            var schema=json.Deserialize<dynamic>(File.ReadAllText("contracts/request.schema.json"));
+            var hello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"]});
             var path=Path.Combine(root,"config","install.json");
             var secret=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path))["secret"];
             rt.Install(new[]{"Opera","Chrome","Firefox"});
@@ -47,7 +49,7 @@ class Check {
                 foreach(var arg in args) {
                     var info=new ProcessStartInfo((string)host["path"],arg){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
                     using(var p=Process.Start(info)) {
-                        var msg=System.Text.Encoding.UTF8.GetBytes("{\"op\":\"hello\",\"id\":\"setup\",\"v\":1}");
+                        var msg=System.Text.Encoding.UTF8.GetBytes(hello);
                         var writer=new BinaryWriter(p.StandardInput.BaseStream);
                         writer.Write(msg.Length);writer.Write(msg);writer.Flush();
                         p.StandardInput.Close();

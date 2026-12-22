@@ -198,6 +198,7 @@ function description({ op, params, background }: Intent, t: Translate) {
   const task: Record<string, string> = {
     "job.list": t("View tasks?", "允许查看任务列表吗？"),
     "service.list": t("View services?", "允许查看服务列表吗？"),
+    "job.wait": t("Wait for this task to finish?", "允许等待任务结束并查看结果吗？"),
     "job.output.open": t("Read task output?", "允许读取任务输出吗？"),
     "job.stop": t("Stop a task?", "允许结束任务吗？"),
     "service.stop": t("Stop a service?", "允许停止服务吗？"),
@@ -285,7 +286,7 @@ export function Consent() {
     >
       <div className="request">
         <div className="symbol">
-          <Icon size={26} strokeWidth={1.7} />
+          <Icon size={22} strokeWidth={1.7} />
         </div>
         <div>
           <b dir="ltr">{displaySite(origin).replace(/^https:\/\//, "")}</b>

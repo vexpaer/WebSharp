@@ -1,12 +1,13 @@
 # Windows 开发预览验证记录
 
+当前开发版的回归结果见[平台检查](platform-review.md)。下文记录 2026 年 12 月 20 日构建的验证范围。
+
 2026-12-20，Windows 11 10.0.26100 x64，i9-13900HX，RTX 4060 Laptop，Chromium 143.0.7499.4。测试只使用隔离的临时运行目录。发布包未签名，未在本机安装或修改 Chrome 注册。
 
 | 检查 | 实测结果 | 范围 |
 |---|---|---|
 | 构建与测试 | PASS | pnpm 冻结安装、TypeScript strict、Vite、Cargo debug/release、fmt、Clippy、Rust 单测、SDK 测试、Windows ZIP 解压内容逐文件哈希 |
 | Native Host / Supervisor | PASS | 真正的 stdio、用户命名管道和 SQLite。不同端口、配置隔离，重复 operationKey 冲突，断开宿主后重连读取 stdout 与退出码 7，撤权失效。CLI 有活跃会话时拒绝关闭 |
-| Limited | PASS | 测试传入真实文件句柄，原文件改名后替换同名文件仍读取原对象。拒绝路径、越界、写入、进程和环境读取。文件选择器交互未测 |
 | MV3 加载 | PASS | 实际侧载 Chromium，检查 Popup、Dashboard 的未连接状态，Trust 默认无法确认 |
 | SDK 与文件流 | PASS | Chromium 到 Rust WebSocket，1,073,741,824 字节创建、读取和逐字节校验，错误来源和票据重放均拒绝。未测相对 IPC 吞吐 |
 | 文件列表 | PASS | 临时目录实际创建 100,000 个文件。原生控制通道 100 页，100,000 个唯一名称，1.259 秒，旧游标拒绝。未包含网页渲染时间 |

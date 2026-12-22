@@ -8,7 +8,7 @@ import {
   type ComponentType,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { connect, type Session } from "@positron/sdk";
+import { autoConnect, connect, type Session } from "@positron/sdk";
 import { get, set } from "idb-keyval";
 import {
   Sparkles,
@@ -26,7 +26,6 @@ import {
   Download,
 } from "lucide-react";
 import "./studio.css";
-import { autoConnect } from "../autoConnect";
 export const apps = {
   code: ["代码", Code2, "#5283d5"],
   agent: ["Agent", Sparkles, "#272729"],
@@ -40,7 +39,6 @@ export function errorText(e: unknown) {
   if (!(e instanceof Error)) return String(e);
   if ("code" in e) {
     switch (e.code) {
-      case "AUTH_REQUIRED":
       case "NOT_CONNECTED":
       case "HOST_MISSING":
         return "无法连接本机服务。请重新运行「快速启动」，或检查 Positron 扩展是否已启用。";
@@ -525,7 +523,7 @@ export function Export({
 }: {
   items: Record<string, () => Promise<Blob>>;
 }) {
-  const { rt, run, mode, notice } = useApp();
+  const { rt, run, notice } = useApp();
   return (
     <Menu
       label={
@@ -544,7 +542,6 @@ export function Export({
         </button>
       ))}
       {rt &&
-        mode !== "limited" &&
         Object.entries(items).map(([name, build]) => (
           <button
             key={name}

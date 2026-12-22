@@ -39,7 +39,7 @@ export type Target =
   | { path: string; modified?: string };
 type Open = (file: File, target: Target) => Promise<void>;
 export function useDeckSave(deck: Deck) {
-  const { notice, rt, mode } = useApp();
+  const { notice, rt } = useApp();
   const target = useRef<Target | null>(null),
     busy = useRef(false);
   const [saved, mark] = useState<Deck | null>(null);
@@ -69,8 +69,7 @@ export function useDeckSave(deck: Deck) {
       const destination = as ? null : previous;
       const conflict = "磁盘文件已变更，请用 Ctrl+Shift+S 另存副本";
       if (destination && "path" in destination) {
-        if (!rt || mode === "limited")
-          throw Error("请重新连接 Positron，或另存副本");
+        if (!rt) throw Error("请重新连接 Positron，或另存副本");
         const ref = { path: destination.path };
         const blob = await exportDeck(deck);
         if ((await rt.fs.stat(ref)).modifiedAt !== destination.modified)
@@ -161,23 +160,22 @@ export function useDeckSave(deck: Deck) {
       ("path" in target.current
         ? target.current.path
         : target.current.handle.name),
-    pickNative:
-      rt && mode !== "limited"
-        ? async (open: Open) => {
-            const { path } = await rt.fs.select({
-              kind: "file",
-              access: "readwrite",
-            });
-            if (!path || !/\.pptx$/i.test(path))
-              throw Error("请选择 PPTX 演示文稿");
-            const { modifiedAt } = await rt.fs.stat({ path });
-            const blob = await new Response(await rt.fs.read({ path })).blob();
-            await open(new File([blob], path.split("\\").pop()!), {
-              path,
-              modified: modifiedAt,
-            });
-          }
-        : undefined,
+    pickNative: rt
+      ? async (open: Open) => {
+          const { path } = await rt.fs.select({
+            kind: "file",
+            access: "readwrite",
+          });
+          if (!path || !/\.pptx$/i.test(path))
+            throw Error("请选择 PPTX 演示文稿");
+          const { modifiedAt } = await rt.fs.stat({ path });
+          const blob = await new Response(await rt.fs.read({ path })).blob();
+          await open(new File([blob], path.split("\\").pop()!), {
+            path,
+            modified: modifiedAt,
+          });
+        }
+      : undefined,
     pick: picker.showOpenFilePicker
       ? async (open: Open) => {
           try {

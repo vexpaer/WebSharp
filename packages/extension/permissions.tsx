@@ -23,7 +23,7 @@ import type { FileSelection, JobInfo, SystemSnapshot } from "../web-sdk/types";
 type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
 type Grant = {
   origin: string;
-  mode: "basic" | "blocked" | "full" | "limited";
+  mode: "basic" | "blocked" | "full";
   rules?: Record<
     string,
     {
@@ -60,14 +60,13 @@ type Controls = {
   viewJobs: () => void;
 };
 export const running = (j: JobInfo) =>
-  ["running", "starting", "stopping"].includes(j.state);
+  ["running", "stopping"].includes(j.state);
 const siteLabel = (origin: string) =>
   displaySite(origin).replace(/^https:\/\//, "");
 
 function siteMode(mode: Grant["mode"], t: Translate) {
   if (mode === "full") return t("Full access", "完全访问");
   if (mode === "blocked") return t("Blocked", "已阻止");
-  if (mode === "limited") return t("Read only", "只读");
   return t("By permission", "按权限管理");
 }
 const hint = (t: Translate) =>
@@ -402,11 +401,6 @@ function SitePermissions(
             disabled={busy}
             onChange={(e) => setMode(e.target.value)}
           >
-            {mode === "limited" && (
-              <option value="limited" disabled>
-                {siteMode(mode, t)}
-              </option>
-            )}
             {(["basic", "blocked", "full"] as const).map((m) => (
               <option key={m} value={m}>
                 {siteMode(m, t)}

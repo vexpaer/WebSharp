@@ -9,7 +9,7 @@
     "test:studio": "node tests/studio.mjs && node tests/ppt-save.mjs && node tests/code-agent.mjs && node tests/agent-ux.mjs",
     "test:studio:native": "node tests/studio-native.mjs",
     "build:web": "tsc && node build.mjs",
-    "test:e2e": "node tests/integration.mjs && node tests/extension.mjs && node tests/browser.mjs && node tests/local-html.mjs",
+    "test:e2e": "node tests/integration.mjs && node tests/management.mjs && node tests/extension.mjs && node tests/browser.mjs && node tests/local-html.mjs",
     "package:windows": "pwsh -File installer/package.ps1",
     "benchmark:editors": "node benchmarks/editors.mjs",
     "benchmark": "node benchmarks/run.mjs"

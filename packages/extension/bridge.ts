@@ -1,13 +1,12 @@
+import { bridgeName } from "./browser";
+import { operations } from "./protocol";
 import { siteKey } from "./site";
 const scope = globalThis as typeof globalThis & {
   positronInjected?: boolean;
-  positronDoc?: string;
 };
 if (self === top && siteKey(location.href) && !scope.positronInjected) {
   scope.positronInjected = true;
-  const name = chrome.runtime.getURL("").startsWith("moz-extension:")
-    ? "positron.web:" + (scope.positronDoc ??= crypto.randomUUID())
-    : "positron.web";
+  const name = bridgeName();
   let port: chrome.runtime.Port | undefined;
   const local = location.protocol === "file:";
   const reply = (data: unknown) =>
@@ -46,7 +45,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
       return;
     }
     if (
-      (op === "fs.select" || op === "terminal.open") &&
+      operations.get(op)?.["x-gesture"] &&
       (!navigator.userActivation.isActive ||
         document.hidden ||
         !document.hasFocus() ||

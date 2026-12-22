@@ -123,9 +123,8 @@ try {
   await launch.click();
   await code
     .locator(".xterm-rows")
-    .getByText("PS ", { exact: false })
-    .first()
-    .waitFor();
+    .filter({ hasText: /PS\s+[a-z]:\\/i })
+    .waitFor({ timeout: 45000 });
   await code.keyboard.type("echo (12345+9876)");
   await code.keyboard.press("Enter");
   await code

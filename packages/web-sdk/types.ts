@@ -1,12 +1,8 @@
 export type JobState =
-  | "queued"
-  | "starting"
   | "running"
   | "stopping"
   | "exited"
-  | "failed"
   | "cancelled"
-  | "detached"
   | "unknown";
 /** Jobs end with the session unless persistent execution is explicitly requested. */
 export type Lifetime = "persistent" | "session";
@@ -15,6 +11,8 @@ export type Env = Record<string, string | null>; // null deletes inherited key
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+}
+export interface LaunchOptions extends CallOptions {
   operationKey?: string;
 }
 export interface SpawnOptions {
@@ -64,7 +62,7 @@ export interface Job {
   write(bytes: Uint8Array | string): Promise<void>;
   openStdin(signal?: AbortSignal): Promise<WritableStream<Uint8Array>>;
   closeStdin(): Promise<void>;
-  stop(options?: { force?: boolean; graceMs?: number }): Promise<JobInfo>;
+  stop(options?: { force?: boolean }): Promise<JobInfo>;
 }
 export interface Terminal extends Job {
   resize(cols: number, rows: number): Promise<void>;
@@ -73,21 +71,15 @@ export type FileSelection =
   | { kind: "file"; access: "read" | "readwrite" }
   | { kind: "directory"; access: "read" | "readwrite" | "create" };
 export interface PathRef {
-  path?: string;
-  resourceId?: string;
-  relative?: string;
+  path: string;
 }
 export interface FileEntry {
   name: string;
   kind: "file" | "directory" | "other";
   size?: Offset;
   modifiedAt?: string;
-  relative?: string;
 }
-export interface FileStat extends FileEntry {
-  createdAt?: string;
-  identity?: string;
-}
+
 export type NetworkOptions = {
   /** Optional bearer token. Transmitted with the body after permission is granted. */
   bearer?: string;
@@ -97,7 +89,8 @@ export type NetworkOptions = {
 export interface Session {
   info(): Promise<{
     origin: string;
-    mode: "full" | "limited" | "basic";
+    mode: "full" | "basic";
+    /** Operations implemented by the runtime. Each request still needs authorization. */
     capabilities: string[];
   }>;
   disconnect(): Promise<void>;
@@ -106,8 +99,8 @@ export interface Session {
     fetch(url: string | URL, options?: NetworkOptions): Promise<Response>;
   };
   process: {
-    spawn(options: SpawnOptions, call?: CallOptions): Promise<Job>;
-    shell(options: ShellOptions, call?: CallOptions): Promise<Job>;
+    spawn(options: SpawnOptions, call?: LaunchOptions): Promise<Job>;
+    shell(options: ShellOptions, call?: LaunchOptions): Promise<Job>;
   };
   terminal: {
     open(
@@ -120,7 +113,7 @@ export interface Session {
         lifetime?: Lifetime;
         distribution?: string;
       },
-      call?: CallOptions,
+      call?: LaunchOptions,
     ): Promise<Terminal>;
   };
   jobs: {
@@ -134,7 +127,7 @@ export interface Session {
   fs: {
     /** Ask for access, then let the user pick a local item for this page. */
     select(options: FileSelection): Promise<PathRef>;
-    stat(ref: PathRef): Promise<FileStat>;
+    stat(ref: PathRef): Promise<FileEntry>;
     list(
       ref: PathRef,
       options?: { cursor?: string; limit?: number },
@@ -157,10 +150,10 @@ export interface Session {
     watch(
       ref: PathRef,
       options?: { recursive?: boolean; signal?: AbortSignal },
-    ): AsyncIterable<unknown>;
+    ): AsyncIterable<{ kind: string; paths?: string[] }>;
   };
   services: {
-    launch(options: ServiceLaunch, call?: CallOptions): Promise<Service>;
+    launch(options: ServiceLaunch, call?: LaunchOptions): Promise<Service>;
     get(id: string): Promise<Service>;
     list(): Promise<ServiceInfo[]>;
   };
@@ -174,16 +167,14 @@ export interface Session {
   };
 }
 export interface ServiceLaunch {
-  process: SpawnOptions;
-  protocol: "stdio-framed-v1" | "registered-loopback-v1";
-  startupTimeoutMs?: number; // default 15 s, configurable
+  process: Omit<SpawnOptions, "stdin">;
+  protocol: "stdio-framed-v1";
 }
 export interface ServiceInfo {
   id: string;
   jobId: string;
   state: JobState;
   protocol: ServiceLaunch["protocol"];
-  version?: string;
 }
 export interface Service {
   id: string;
@@ -199,7 +190,6 @@ export interface ToolInfo {
   name: string;
   available: boolean;
   resolvedPath: string | null;
-  version: string | null;
   reason: string | null;
 }
 export interface EnvironmentInfo {

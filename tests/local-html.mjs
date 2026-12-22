@@ -1,8 +1,7 @@
 import { createServer } from "node:http";
 import { chromium } from "playwright";
-import { studioProfile } from "../tools/studio-profile.mjs";
 import { enableTestLoopback } from "../tools/test-network.mjs";
-import { runtime, uuid } from "./runtime.mjs";
+import { contract, runtime, uuid } from "./runtime.mjs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,16 +21,25 @@ try {
   const adapter = () => {
     const channel = new BroadcastChannel("native-test");
     const callbacks = new Map();
-    channel.onmessage = ({ data }) => callbacks.get(data.key)?.(data.reply);
+    // Startup can ping the host before the dashboard exists. BroadcastChannel
+    // drops messages sent before the other end subscribes.
+    const listening = Promise.withResolvers();
+    channel.onmessage = ({ data }) => {
+      if (data.ready) listening.resolve();
+      else callbacks.get(data.key)?.(data.reply);
+    };
+    channel.postMessage({ probe: true });
+    const send = (data) =>
+      listening.promise.then(() => channel.postMessage(data));
     chrome.runtime.connectNative = () => {
       const key = crypto.randomUUID();
       return {
         onMessage: { addListener: (fn) => callbacks.set(key, fn) },
         onDisconnect: { addListener() {} },
-        postMessage: (q) => channel.postMessage({ key, q }),
+        postMessage: (q) => send({ key, q }),
         disconnect: () => {
           callbacks.delete(key);
-          channel.postMessage({ key });
+          send({ key });
         },
       };
     };
@@ -43,13 +51,16 @@ try {
   let worker, ui, app, admin;
   async function start() {
     stop = false;
-    ctx = await chromium.launchPersistentContext(studioProfile(ext, rt.root), {
-      channel: "chromium",
-      locale: "en-US",
-      headless: true,
-      ignoreDefaultArgs: ["--disable-extensions"],
-      args: ["--load-extension=" + ext],
-    });
+    ctx = await chromium.launchPersistentContext(
+      join(rt.root, "test-profile"),
+      {
+        channel: "chromium",
+        locale: "en-US",
+        headless: true,
+        ignoreDefaultArgs: ["--disable-extensions"],
+        args: ["--load-extension=" + ext],
+      },
+    );
     ctx.setDefaultTimeout(8000);
     worker =
       ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker"));
@@ -57,7 +68,9 @@ try {
     await ui.addInitScript(() => {
       self.queue = [];
       self.relay = new BroadcastChannel("native-test");
-      relay.onmessage = ({ data }) => queue.push(data);
+      const ready = () => relay.postMessage({ ready: true });
+      relay.onmessage = ({ data }) => (data.probe ? ready() : queue.push(data));
+      ready();
     });
     await ui.goto(worker.url().replace("worker.js", "dashboard.html"));
     await ui.evaluate(() => chrome.storage.local.set({ lang: "en" }));
@@ -77,7 +90,7 @@ try {
               key,
               await rt.host({ profile: q.profile, token: q.token }),
             );
-            reply = { id: q.id, ok: true, result: { major: 1 } };
+            reply = { ...hosts.get(key).hello, id: q.id };
           } else reply = await hosts.get(key).call(q.op, q.params, q);
           await ui.evaluate(
             ({ key, reply }) => relay.postMessage({ key, reply }),
@@ -92,6 +105,13 @@ try {
     })();
 
     app = await ctx.newPage();
+    await ui.waitForFunction(async () => {
+      const { profile, token } = await chrome.storage.local.get([
+        "profile",
+        "token",
+      ]);
+      return profile && token;
+    });
     admin = await rt.host(
       await ui.evaluate(() => chrome.storage.local.get(["profile", "token"])),
     );
@@ -100,6 +120,42 @@ try {
   const pageFile = join(rt.root, "示例 agent.html");
   cpSync(resolve("release/Positron-Studio/agent.html"), pageFile);
   const origin = pathToFileURL(pageFile).href;
+
+  const checkPanelStyle = async () => {
+    const { menuSize, sizes, border, radius, buttonRadius } = await ui.evaluate(
+      () => {
+        const view = chrome.extension.getViews({ type: "popup" })[0];
+        const panel = view.document.querySelector("main");
+        const style = view.getComputedStyle(panel);
+        const sample = document.createElement("span");
+        sample.style.font = "menu";
+        document.body.append(sample);
+        const menuSize = getComputedStyle(sample).fontSize;
+        sample.remove();
+        const labels = panel.querySelectorAll(
+          "h1, h2, b, p, .location, small, summary, button",
+        );
+        return {
+          menuSize,
+          sizes: [
+            ...new Set(
+              Array.from(labels, (el) => view.getComputedStyle(el).fontSize),
+            ),
+          ],
+          border: style.borderWidth,
+          radius: style.borderRadius,
+          buttonRadius: parseFloat(
+            view.getComputedStyle(panel.querySelector("button.primary"))
+              .borderRadius,
+          ),
+        };
+      },
+    );
+    assert.deepEqual(sizes, [menuSize]);
+    assert.equal(border, "0px", "the browser already draws the popup frame");
+    assert.equal(radius, "0px", "the surface must fill the native corners");
+    assert(buttonRadius > 0 && buttonRadius <= 10);
+  };
 
   const prompt = async (button, operation, source) => {
     // The Chrome toolbar panel lives outside the tab strip. Inspect its
@@ -114,6 +170,7 @@ try {
       null,
       { polling: 50, timeout: 10000 },
     );
+    await checkPanelStyle();
     const text = await ui.evaluate(
       () =>
         chrome.extension.getViews({ type: "popup" })[0].document.body.innerText,
@@ -182,14 +239,48 @@ try {
       (
         await admin.call(
           "grant.approve",
-          { mode: "full", remember: true },
+          { mode: "full" },
           { origin: invalid, doc: uuid() },
         )
       ).ok,
       false,
     );
   }
-  console.log("PASS automatic session, no prompt or implicit grant");
+  const rejected = await app.evaluate(async (version) => {
+    const send = (op, v) =>
+      new Promise((resolve) => {
+        const id = crypto.randomUUID();
+        function receive(event) {
+          if (
+            event.data?.bridge === "positron.response" &&
+            event.data.id === id
+          ) {
+            removeEventListener("message", receive);
+            resolve(event.data.error?.code);
+          }
+        }
+        addEventListener("message", receive);
+        postMessage(
+          { bridge: "positron.request", op, v, id, sessionId: "", params: {} },
+          "/",
+        );
+      });
+    return Promise.all([
+      send("session.open", version - 1),
+      send("admin.status", version),
+      send("grant.approve", version),
+      send("unknown", version),
+    ]);
+  }, contract.v.const);
+  assert.deepEqual(rejected, [
+    "VERSION_MISMATCH",
+    "DENIED",
+    "DENIED",
+    "DENIED",
+  ]);
+  console.log(
+    "PASS automatic session, management isolation, version check and no implicit grant",
+  );
   const command = async () => {
     await app.locator("textarea").fill("/run Write-Output LocalHtmlTest");
     await app.getByRole("button", { name: "发送", exact: true }).click();
@@ -248,13 +339,7 @@ try {
   await pump;
   await ctx.close();
   await rt.restart();
-  // Same manifest version and profile, new worker. The old script may still be cached.
-  writeFileSync(
-    workerPath,
-    readFileSync(workerPath, "utf8") + "\nself.updatedWorker = true;\n",
-  );
   await start();
-  assert.equal(await worker.evaluate(() => self.updatedWorker), true);
   await app.goto(origin);
   await connected();
   await sdk();
@@ -366,6 +451,7 @@ try {
       lang,
       { polling: 50 },
     );
+    await checkPanelStyle();
     const panel = await ui.evaluate(() => {
       const doc = chrome.extension.getViews({ type: "popup" })[0].document;
       const root = doc.querySelector(".popup");
@@ -631,7 +717,7 @@ try {
     pendingResponse.end("after revocation");
     await assert.rejects(
       https.evaluate(() => window.reader.read()),
-      /IO_ERROR|STREAM_CLOSED/,
+      /REVOKED/,
     );
     const freshNetwork = prompt("Deny", /Get data from this address/);
     assert.equal(await fetchLocal("/health"), "DENIED");

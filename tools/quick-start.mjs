@@ -1,10 +1,9 @@
 import { buildCache } from "./build-cache.mjs";
-import { studioProfile } from "./studio-profile.mjs";
 import { enableTestLoopback } from "./test-network.mjs";
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { bundle, html } from "./bundle.mjs";
 import { extension, updateChrome } from "./update-chrome.mjs";
 
 const apps = ["code", "agent", "word", "ppt", "video"];
@@ -33,33 +32,19 @@ function chromiumPath() {
 async function watchApp(name) {
   const inputs = [
     "examples/studio/*.*",
-    "examples/autoConnect.ts",
     "packages/web-sdk/*.ts",
+    "contracts/request.schema.json",
   ];
   const outputs = ["dist/dev/" + name + ".css", "dist/dev/" + name + ".js"];
   const cache = buildCache(name, inputs, outputs);
   if (!cache.current) console.log("正在构建", name);
-  const watcher = await build({
-    configFile: false,
-    logLevel: "warn",
-    resolve: {
-      alias: { "@positron/sdk": resolve("packages/web-sdk/index.ts") },
-    },
-    define: { "process.env.NODE_ENV": '"production"' },
-    build: {
-      watch: {},
-      outDir: "dist/dev",
-      emptyOutDir: false,
-      minify: false,
-      lib: {
-        entry: "examples/studio/" + name + ".tsx",
-        name: "PositronStudio",
-        formats: ["iife"],
-        fileName: () => name + ".js",
-        cssFileName: name,
-      },
-    },
-  });
+  const watcher = await bundle(
+    "examples/studio/" + name + ".tsx",
+    "dist/dev",
+    name,
+    "PositronStudio",
+    { watch: true },
+  );
   const state = { watcher, pending: Promise.withResolvers() };
   if (cache.current) state.pending.resolve();
   watcher.on("event", (event) => {
@@ -97,7 +82,7 @@ async function serve(route) {
       });
     return route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Positron · ${name}</title><link rel="stylesheet" href="/${name}.css"><body><div id="root"></div><script src="/${name}.js"></script></body></html>`,
+      body: html(name, name, "zh-CN"),
     });
   }
   if (!["/" + name + ".css", "/" + name + ".js"].includes(url.pathname))
@@ -125,7 +110,7 @@ async function openStudio(ctx, name) {
 async function launch() {
   const executablePath = chromiumPath();
   await updateChrome();
-  const ctx = await chromium.launchPersistentContext(studioProfile(extension), {
+  const ctx = await chromium.launchPersistentContext("", {
     executablePath,
     headless: false,
     locale: "zh-CN",
@@ -161,6 +146,7 @@ async function launch() {
 }
 
 console.log("Positron  ·  本机测试");
+console.log("每次启动使用临时浏览器配置，退出前请导出草稿并结束后台任务。");
 console.log("[1] 代码   [2] Agent   [3] 文稿   [4] 演示   [5] 剪辑");
 console.log("[P] 权限管理中心   [Q] 关闭测试窗口并退出");
 const { ctx, dashboard } = await launch().catch((error) => {
