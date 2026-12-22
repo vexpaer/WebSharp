@@ -113,6 +113,7 @@ try {
     ],
   };
   const key = { operationKey: uuid() };
+  const started = performance.now();
   const job = await call("process.spawn", args, key);
   assert.equal((await call("process.spawn", args, key)).id, job.id);
   assert.equal(
@@ -136,6 +137,14 @@ try {
     await sleep(100);
   }
   const direct = await call("job.get", { id: job.id });
+  const elapsed = Math.round(performance.now() - started);
+  console.log("PowerShell", direct.executable, direct.state, elapsed, "ms");
+  if (direct.state !== "exited") {
+    for (const channel of ["stdout", "stderr"])
+      console.log(channel, await admin.call("admin.logs", { id: job.id, channel }));
+    assert.fail("PowerShell did not finish: " + JSON.stringify(direct));
+  }
+  assert.ok(elapsed >= 700, "Start-Sleep must run before exit");
   const directError = ok(
     await admin.call("admin.logs", { id: job.id, channel: "stderr" }),
   ).text;

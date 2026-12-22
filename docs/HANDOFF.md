@@ -45,7 +45,7 @@
 | **底层协议与兼容层（严禁改名！）** | 保证 2026 年写的网页 10 年后不改代码直接跑 | `positron.request` / `positron.response` / `positron.state`、`dev.positron.runtime`、`positron@dev.positron.runtime`、`@positron/sdk`、全局 `Positron`、`tests/compat/v2/sdk-v2.0.js` |
 | **过渡双轨产物（同时保留）** | 兼容老脚本与下载链接 | `release/WebSharp-Setup.exe` + `release/Positron-Setup.exe`；`release/WebSharp-Studio.zip` + `release/Positron-Studio.zip` |
 
-- **GitHub 仓库名说明**：GitHub 仓库名不允许包含 `#` 字符，因此仓库仍保持 `vexpaer/positron`，**未经用户确认新 slug（如 `websharp` 或 `web-sharp`）不要自行调用 `gh repo rename`**。
+- **GitHub 仓库名**：已确认在 0.3.1 资产发布完成后将仓库从 `vexpaer/positron` 改为 `vexpaer/WebSharp`。仓库名不影响上述兼容标识。
 
 ---
 
@@ -124,12 +124,12 @@
 
 - [jobs.rs](../crates/runtime/src/bin/supervisor/jobs.rs) 在沙箱中遍历 PATH，检查 PowerShell 7 的系统安装路径，排除 WindowsApps，找不到时使用系统 Windows PowerShell 5.1。测试保留原始 PATH。如果 PowerShell 未能进入进程工作目录，运行时会把该目录映射为仅在本次会话中存在的 `WebSharp:\` 驱动器，避免向上级目录授予权限。
 - [windows.rs](../crates/runtime/src/platform/windows.rs) 在已授权给该应用 SID 的数据和缓存目录下准备配置、模块缓存和临时目录。在创建进程前用 `GetLongPathNameW` 展开工作目录和配置目录的 8.3 别名。否则 .NET Framework 在读取 CurrentDirectory 时尝试展开 `RUNNER~1`，会因无法列举父目录而报拒绝访问，连 Write-Output 都可能失败。Windows 启动时会重写部分环境变量，PowerShell 管道启动脚本会恢复调用方显式指定的 TEMP、TMP、LOCALAPPDATA。
-- 子进程只继承三个标准句柄。关闭输入时读到 EOF。PowerShell 格式化表格可能在显式 exit 前来不及刷新，管道模式逐个完成对象格式化。直接启动 powershell.exe 或 pwsh.exe 的标准内联命令也使用这条管道，默认从该引擎的 Modules 目录加载 cmdlet。无输出的已连接通道保留空日志段，测试仍校验实际输出内容和退出码。
+- 子进程只继承三个标准句柄。关闭输入时读到 EOF。PowerShell 格式化表格可能在显式 exit 前来不及刷新，管道模式逐个完成对象格式化。直接启动 powershell.exe 或 pwsh.exe 的标准内联命令也使用这条管道，默认从该引擎的 Modules 目录显式加载 Management 和 Utility 模块。无输出的已连接通道保留空日志段，测试仍校验实际输出内容和退出码。
 - [integration.mjs](../tests/integration.mjs) 覆盖标准 cmdlet、退出码、目录写入、环境覆写和 OAuth 状态。监听成功时用本地模拟回调，拒绝监听时检查错误消息。浏览器和本地 HTML 用例也使用真实 cmdlet。
 
 ### 7.2 发布流程
 
-保留旧标签 `v0.3.0`（`65de011`）及其已补齐的资产。0.3.1 先验证 main 同一提交上的 Windows 和 Cross-Platform Conformance，再推送附注标签 `v0.3.1`。用 `--notes-file` 创建中文 Release，由 Release Assets 构建并上传 Windows 六项、Linux 两项和 macOS 一项。以 [Actions](https://github.com/vexpaer/positron/actions) 和 [Release](https://github.com/vexpaer/positron/releases/tag/v0.3.1) 的实际结果为准。
+保留旧标签 `v0.3.0`（`65de011`）及其已补齐的资产。0.3.1 先验证 main 同一提交上的 Windows 和 Cross-Platform Conformance，再推送附注标签 `v0.3.1`。用 `--notes-file` 创建中文 Release，由 Release Assets 构建并上传 Windows 六项、Linux 两项和 macOS 一项。以 [Actions](https://github.com/vexpaer/WebSharp/actions) 和 [Release](https://github.com/vexpaer/WebSharp/releases/tag/v0.3.1) 的实际结果为准。
 
 ---
 
@@ -138,4 +138,3 @@
 1. **商店上架与签名分发**：Chrome Web Store / Edge Add-ons / Opera Add-ons / Firefox AMO 正式签名并固定扩展 ID；Windows 安装器与二进制 Authenticode 代码签名；macOS Developer ID 公证 DMG。
 2. **Apple 与 Android 真实容器工程化**：基于 `platforms/apple/` 补齐 Xcode 工程与 iOS 远程桌面中继；基于 `platforms/android/` 补齐可构建 APK 的 Companion App。
 3. **Browser Use**：保持观望，待明确跨域安全边界后再单独立项评估。
-4. **GitHub 仓库改名**：等用户确认合法 slug（如 `websharp` 或 `web-sharp`）后执行改名并同步文档链接。

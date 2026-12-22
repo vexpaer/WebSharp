@@ -80,10 +80,10 @@ fn prepare_powershell(
     }
     // A supervisor launched from another PowerShell version can inherit
     // incompatible modules. Start with the selected engine's own cmdlets.
-    if !env
+    let default_modules = !env
         .iter()
-        .any(|(k, _)| k.eq_ignore_ascii_case("PSModulePath"))
-    {
+        .any(|(k, _)| k.eq_ignore_ascii_case("PSModulePath"));
+    if default_modules {
         if let Some(dir) = exe.parent() {
             env.push((
                 "PSModulePath".into(),
@@ -106,7 +106,7 @@ fn prepare_powershell(
     {
         return;
     }
-    let script = powershell_pipeline(command, env);
+    let script = powershell_pipeline(command, env, default_modules);
     let interactive = !options
         .iter()
         .any(|s| s.eq_ignore_ascii_case("-NonInteractive"));
@@ -123,7 +123,11 @@ fn prepare_powershell(
 }
 
 #[cfg(windows)]
-fn powershell_pipeline(command: &str, env: &mut Vec<(String, Option<String>)>) -> String {
+fn powershell_pipeline(
+    command: &str,
+    env: &mut Vec<(String, Option<String>)>,
+    default_modules: bool,
+) -> String {
     let mut script = String::new();
     // AppContainer retargets these three variables *after* CreateProcessW.
     // Carry explicit overrides as data, never as command-line literals.
@@ -138,6 +142,19 @@ fn powershell_pipeline(command: &str, env: &mut Vec<(String, Option<String>)>) -
         let saved = format!("WEBSHARP_{}_{}", name, uuid::Uuid::new_v4().simple());
         env.push((saved.clone(), value.clone()));
         script.push_str(&format!("$env:{name}=$env:{saved};$env:{saved}=$null;\n"));
+    }
+    // Windows PowerShell adds machine-wide module paths at startup. Resolve
+    // the built-in cmdlets from PSHOME before discovery scans unrelated
+    // modules on a cold profile. Preserve an explicit module search path.
+    if default_modules {
+        for module in [
+            "Microsoft.PowerShell.Management",
+            "Microsoft.PowerShell.Utility",
+        ] {
+            script.push_str(&format!(
+                "Import-Module -Name \"$PSHOME\\Modules\\{module}\\{module}.psd1\" -ErrorAction Stop\n"
+            ));
+        }
     }
     // PowerShell can fail to initialize its drive when it cannot enumerate
     // a parent of the working directory. Root a session-only drive directly
