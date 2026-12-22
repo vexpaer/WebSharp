@@ -46,6 +46,13 @@ function App() {
       key === "Settings" || key === "Processes" ? key : "Permissions",
     ),
     [origin, site] = useState(""),
+    [tabId, setTabId] = useState<number | undefined>(),
+    [tabSignal, setTabSignal] = useState<{
+      detected: boolean;
+      signal: "none" | "meta" | "sdk" | "probed" | "connected";
+      origin: string;
+    }>({ detected: false, signal: "none", origin: "" }),
+    [forceManage, setForceManage] = useState(false),
     [error, fail] = useState(""),
     [offline, lost] = useState(""),
     [busy, lock] = useState(false),
@@ -57,6 +64,8 @@ function App() {
     [query, filter] = useState("");
   const t = (en: string, zh: string) => (lang === "zh" ? zh : en);
   const serial = useRef(0);
+  const tabIdRef = useRef<number | undefined>(undefined);
+  tabIdRef.current = tabId;
   function run(action: () => Promise<unknown>) {
     if (busy) return;
     lock(true);
@@ -77,10 +86,21 @@ function App() {
   async function refresh() {
     const id = ++serial.current;
     try {
-      const next = await ask("admin.status");
+      const activeTabId = tabIdRef.current;
+      const [next, presence] = await Promise.all([
+        ask("admin.status"),
+        popup && typeof activeTabId === "number"
+          ? ask("tab.status", { tabId: activeTabId }).catch(() => ({
+              detected: false,
+              signal: "none",
+              origin: "",
+            }))
+          : Promise.resolve(undefined),
+      ]);
       if (serial.current !== id) return;
       if (!Array.isArray(next.origins)) throw Error("VERSION_MISMATCH");
       set(next);
+      if (presence) setTabSignal(presence);
       lost("");
     } catch (e) {
       if (serial.current !== id) return;
@@ -97,7 +117,15 @@ function App() {
     if (popup)
       chrome.tabs.query({ active: true, currentWindow: true }).then(([a]) => {
         if (a && !a.incognito && siteKey(a.url)) {
-          site(siteKey(a.url));
+          const nextOrigin = siteKey(a.url);
+          site(nextOrigin);
+          setTabId(a.id);
+          tabIdRef.current = a.id;
+          if (typeof a.id === "number") {
+            void ask("tab.status", { tabId: a.id })
+              .then((presence) => setTabSignal(presence))
+              .catch(() => {});
+          }
         }
       });
   }, []);
@@ -224,15 +252,109 @@ function App() {
               (origin &&
                 status?.grants.find((g) => g.lastOrigin === origin)?.origin) ||
               origin;
+            const hasSession =
+              !!origin &&
+              (!!status?.origins.includes(origin) ||
+                !!status?.origins.includes(effectiveOrigin) ||
+                !!status?.selections.some(
+                  (s) => s.origin === origin || s.origin === effectiveOrigin,
+                ));
+            const hasJob =
+              !!origin &&
+              !!status?.jobs.some(
+                (j) => j.origin === origin || j.origin === effectiveOrigin,
+              );
+            const hasGrant =
+              !!origin &&
+              !!status?.grants.some(
+                (g) =>
+                  g.origin === effectiveOrigin ||
+                  g.origin === origin ||
+                  g.lastOrigin === origin,
+              );
+            const tabDetected =
+              hasSession ||
+              hasJob ||
+              (tabSignal.detected &&
+                (!tabSignal.origin || tabSignal.origin === origin));
+            const effectiveSignal =
+              hasSession || tabSignal.signal === "connected"
+                ? "connected"
+                : tabSignal.signal !== "none"
+                  ? tabSignal.signal
+                  : hasJob
+                    ? "connected"
+                    : "none";
+            const signalLabel =
+              effectiveSignal === "connected"
+                ? t("Connected on this page", "已在此页面连接")
+                : effectiveSignal === "probed"
+                  ? t("Web# detected (probed)", "已检测到 Web# 探测")
+                  : effectiveSignal === "sdk"
+                    ? t("Web# SDK loaded", "已检测到 Web# SDK")
+                    : effectiveSignal === "meta"
+                      ? t("Web# declared via page meta", "页面已声明支持 Web#")
+                      : "";
+            const showPermissions =
+              !!effectiveOrigin && (tabDetected || hasGrant || forceManage);
             return (
               <>
                 {controls &&
                   (effectiveOrigin ? (
-                    <SitePermissions
-                      origin={effectiveOrigin}
-                      compact
-                      {...controls}
-                    />
+                    showPermissions ? (
+                      <>
+                        {tabDetected ? (
+                          <div className="presence-pill active">
+                            <span className="presence-dot" />
+                            <span>{signalLabel}</span>
+                          </div>
+                        ) : hasGrant ? (
+                          <div className="presence-pill saved">
+                            <span className="presence-dot" />
+                            <span>
+                              {t(
+                                "Saved permissions · Not connected on this tab",
+                                "此站点有历史授权 · 当前页暂未连接",
+                              )}
+                            </span>
+                          </div>
+                        ) : null}
+                        <SitePermissions
+                          origin={effectiveOrigin}
+                          compact
+                          {...controls}
+                        />
+                      </>
+                    ) : (
+                      <section className="nothing idle-site">
+                        <Globe />
+                        <b>
+                          {t(
+                            "This page isn't using Web# right now",
+                            "此页面当前未请求 Web# 本机能力",
+                          )}
+                        </b>
+                        <small className="idle-origin">
+                          {displaySite(origin)}
+                        </small>
+                        <small>
+                          {t(
+                            "Web# stays inactive on regular sites. If this page supports Web#, clicking its connect action will activate it automatically.",
+                            "普通网页不会获得本机访问权限。若该页支持 Web#，点击页内连接按钮后将自动启用。",
+                          )}
+                        </small>
+                        <button
+                          type="button"
+                          className="text-button idle-manage"
+                          onClick={() => setForceManage(true)}
+                        >
+                          {t(
+                            "Pre-configure permissions for this site",
+                            "预先管理此站权限",
+                          )}
+                        </button>
+                      </section>
+                    )
                   ) : (
                     <section className="nothing">
                       <Globe />

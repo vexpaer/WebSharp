@@ -1,0 +1,20 @@
+# Web# (Positron)
+
+> Web# is a cross-platform local runtime foundation (Windows / macOS / Linux / Android / iOS × Chrome / Edge / Opera / Firefox / Safari) that lets authorized HTTPS sites and standalone single-file HTML apps safely access local files, random-access handles, unified processes/terminals, controlled streaming HTTP, and content-addressed read-only artifacts inside an OS kernel sandbox.
+
+## Core Documentation
+- [ARCHITECTURE.md](ARCHITECTURE.md): Platform architecture, 4 foundation rules, unified `PathRef`, 5 orthogonal primitives, dual-mode OS sandbox, and `file://` Ed25519 signing.
+- [FUTURE.md](FUTURE.md): Web# Native Browser architecture for zero-copy 3A GPU rendering (`<websharp-surface>`, DirectComposition/IOSurface/DMA-BUF, Direct Flip, Chunked CAS streaming, Game Input).
+- [docs/API.md](docs/API.md): Complete `@positron/sdk` API specification.
+- [docs/permissions.md](docs/permissions.md): Security model, permission categories, and consent rules.
+- [contracts/request.schema.json](contracts/request.schema.json): Frozen Protocol v2 request schema (single source of truth).
+
+## Developer Guides & AI Skill
+- [docs/guides/quickstart.md](docs/guides/quickstart.md): 5-minute quickstart for building progressive Web# HTML apps.
+- [docs/guides/migration.md](docs/guides/migration.md): Migrating Electron, Tauri, Python, and Node CLI tools to Web# single-HTML.
+- [docs/guides/packaging-and-signing.md](docs/guides/packaging-and-signing.md): Zero-CDN single-HTML bundling, Ed25519 `positron sign`, and HTTPS deployment.
+- [skills/websharp-dev/SKILL.md](skills/websharp-dev/SKILL.md): Ready-to-use Agent Skill for Claude Code, Antigravity, Cursor, Codex, and Web# Agent.
+
+## Templates & Official App Suite
+- [examples/minimal-single-html/README.md](examples/minimal-single-html/README.md): Minimal standalone single-HTML Web# app starter template.
+- [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio): Official standalone Web# Studio repository (Agent, Code, Illustrator, Prompt Notebook, Video, Word, Slides, and Permission Quest interactive game).

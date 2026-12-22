@@ -6,8 +6,62 @@ import {
   type Frame,
 } from "./browser";
 import { operations, protocolVersion } from "./protocol";
-import { grantKey } from "./site";
+import { grantKey, siteKey } from "./site";
 type Args = Record<string, unknown>;
+type TabSignal = "none" | "meta" | "sdk" | "probed" | "connected";
+const SIGNAL_RANK: Record<TabSignal, number> = {
+  none: 0,
+  meta: 1,
+  sdk: 2,
+  probed: 3,
+  connected: 4,
+};
+type TabPresence = {
+  origin: string;
+  signal: Exclude<TabSignal, "none">;
+  updatedAt: number;
+};
+const tabPresence = new Map<number, TabPresence>();
+function hasPromptForTab(tabId: number): boolean {
+  for (const p of prompts.values()) {
+    if (p.frame.tabId === tabId) return true;
+  }
+  return false;
+}
+function paintTabBadge(tabId: number) {
+  if (hasPromptForTab(tabId)) return;
+  const info = tabPresence.get(tabId);
+  if (!info) {
+    void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+    return;
+  }
+  const color = info.signal === "connected" ? "#1e9e66" : "#6255de";
+  void chrome.action.setBadgeText({ tabId, text: "•" }).catch(() => {});
+  void chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
+}
+function recordTabSignal(
+  tabId: number,
+  origin: string,
+  signal: Exclude<TabSignal, "none">,
+) {
+  const prev = tabPresence.get(tabId);
+  if (
+    prev &&
+    prev.origin === origin &&
+    SIGNAL_RANK[prev.signal] > SIGNAL_RANK[signal]
+  ) {
+    return;
+  }
+  tabPresence.set(tabId, { origin, signal, updatedAt: Date.now() });
+  paintTabBadge(tabId);
+  statusChanged();
+}
+function clearTabSignal(tabId: number) {
+  if (tabPresence.delete(tabId)) {
+    paintTabBadge(tabId);
+    statusChanged();
+  }
+}
 type Challenge = {
   background?: boolean;
   canRemember: boolean;
@@ -213,6 +267,18 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   for (const p of prompts.values())
     if (p.frame.tabId !== tabId) p.finish("cancel");
 });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabPresence.delete(tabId);
+});
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading" && changeInfo.url) {
+    const nextOrigin = siteKey(changeInfo.url);
+    const prev = tabPresence.get(tabId);
+    if (!nextOrigin || (prev && prev.origin !== nextOrigin)) {
+      clearTabSignal(tabId);
+    }
+  }
+});
 function cancelFor(doc: string) {
   for (const p of prompts.values()) if (p.frame.doc === doc) p.finish("cancel");
 }
@@ -261,7 +327,7 @@ async function promptUser(
       void chrome.action
         .setPopup({ tabId, popup: "popup.html" })
         .catch(() => {});
-      void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+      paintTabBadge(tabId);
       settle(choice);
     },
   };
@@ -406,6 +472,7 @@ chrome.runtime.onConnect.addListener((port) => {
       if (!spec) throw Error("DENIED");
       await valid();
       if (m.op === "session.probe") {
+        recordTabSignal(frame.tabId, frame.origin, "probed");
         try {
           const result = await admin(
             "session.probe",
@@ -436,6 +503,7 @@ chrome.runtime.onConnect.addListener((port) => {
         return;
       }
       if (m.op === "session.open") {
+        recordTabSignal(frame.tabId, frame.origin, "probed");
         opening ??= open()
           .catch((e) => {
             if (!sessionId) {
@@ -451,6 +519,7 @@ chrome.runtime.onConnect.addListener((port) => {
         await valid();
         sessionId = id;
         health = "healthy";
+        recordTabSignal(frame.tabId, frame.origin, "connected");
         paint();
         reply({ ok: true, result: id });
         return;
@@ -599,13 +668,37 @@ async function ui(m: any) {
         );
     return;
   }
+  if (m.op === "tab.status") {
+    const tabId = typeof m.tabId === "number" ? m.tabId : -1;
+    const info = tabId >= 0 ? tabPresence.get(tabId) : undefined;
+    return {
+      detected: !!info,
+      signal: info?.signal ?? "none",
+      origin: info?.origin ?? "",
+    };
+  }
   if (["admin.status", "admin.logs", "admin.stop"].includes(m.op))
     return admin(m.op, m.params);
   throw Error("DENIED");
 }
 chrome.runtime.onMessage.addListener((m, s, respond) => {
+  if (s.id !== chrome.runtime.id) return;
   if (
-    s.id !== chrome.runtime.id ||
+    m?.op === "tab.signal" &&
+    s.tab?.id != null &&
+    !s.tab.incognito &&
+    s.frameId === 0
+  ) {
+    const origin = siteKey(s.url ?? s.tab.url);
+    if (m.signal === "clear") {
+      clearTabSignal(s.tab.id);
+    } else if (origin && (m.signal === "meta" || m.signal === "sdk")) {
+      recordTabSignal(s.tab.id, origin, m.signal);
+    }
+    respond({ ok: true });
+    return;
+  }
+  if (
     !s.url ||
     !["popup", "dashboard"].some(
       (n) => s.url!.split("#")[0] === chrome.runtime.getURL(n + ".html"),

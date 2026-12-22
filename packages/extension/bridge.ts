@@ -28,14 +28,50 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
     return channel;
   }
   let selecting: string | undefined;
+  let announcedSignal: "" | "meta" | "sdk" = "";
+  function reportSignal(signal: "meta" | "sdk" | "clear") {
+    if (signal === "clear") {
+      announcedSignal = "";
+    } else {
+      if (announcedSignal === "sdk") return;
+      if (announcedSignal === "meta" && signal === "meta") return;
+      announcedSignal = signal;
+    }
+    try {
+      void chrome.runtime
+        .sendMessage({ op: "tab.signal", signal })
+        .catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+  function checkStaticMeta() {
+    if (announcedSignal) return;
+    if (
+      document.querySelector('meta[name="websharp"], meta[name="positron"]')
+    ) {
+      reportSignal("meta");
+    }
+  }
+  checkStaticMeta();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", checkStaticMeta, {
+      once: true,
+    });
+  }
   window.addEventListener("message", (e) => {
     if (
       e.source !== self ||
       (local
         ? !["null", "file://"].includes(e.origin)
-        : e.origin !== location.origin) ||
-      !["positron.request", "positron.cancel"].includes(e.data?.bridge)
+        : e.origin !== location.origin)
     )
+      return;
+    if (e.data?.bridge === "positron.presence") {
+      reportSignal("sdk");
+      return;
+    }
+    if (!["positron.request", "positron.cancel"].includes(e.data?.bridge))
       return;
     const { id, op, params, sessionId, v, operationKey } = e.data;
     if (typeof id !== "string" || id.length > 128) return;
@@ -74,10 +110,17 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
       });
     }
   });
+  addEventListener("pageshow", (e) => {
+    if (e.persisted) {
+      announcedSignal = "";
+      checkStaticMeta();
+    }
+  });
   addEventListener("pagehide", () => {
     port?.disconnect();
     port = undefined;
     selecting = undefined;
+    reportSignal("clear");
   });
 }
 export {};

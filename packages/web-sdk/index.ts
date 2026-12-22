@@ -935,3 +935,15 @@ export function autoConnect(
     window.removeEventListener("pageshow", restore);
   };
 }
+
+// Passively announce SDK presence to the local extension bridge (no session, no prompt, SSR-safe).
+if (isSupportedDocument()) {
+  try {
+    window.postMessage(
+      { bridge: "positron.presence", v: schema.properties.v.const },
+      location.protocol === "file:" ? "/" : location.origin,
+    );
+  } catch {
+    /* ignore */
+  }
+}

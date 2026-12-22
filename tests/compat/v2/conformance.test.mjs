@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as frozenSdk from "./sdk-v2.0.js";
 import * as currentSdk from "../../../packages/web-sdk/dist/index.js";
 
@@ -1204,4 +1204,133 @@ test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resi
     agentHtml.includes("chatgpt.com/backend-api/codex/responses"),
     "agent.html must embed Codex Responses SSE endpoint",
   );
+
+  // 3-state extension presence detection (runtime zero-intrusion + saved grants fallback + optional static meta)
+  const bridgeJs = readFileSync("dist/extension/bridge.js", "utf8");
+  const workerJs = readFileSync("dist/extension/worker.js", "utf8");
+  const uiJs = readFileSync("dist/extension/ui.js", "utf8");
+  assert.ok(
+    bridgeJs.includes("positron.presence") &&
+      bridgeJs.includes('meta[name="websharp"]'),
+    "bridge.js must detect both runtime SDK presence and optional static websharp meta hint",
+  );
+  assert.ok(
+    workerJs.includes("tab.signal") && workerJs.includes("tab.status"),
+    "worker.js must track per-tab presence signals and serve tab.status",
+  );
+  assert.ok(
+    uiJs.includes("This page isn't using Web# right now"),
+    "popup UI must show calm idle state on ordinary sites without Web# activity or saved grants",
+  );
+  assert.ok(
+    existsSync("FUTURE.md") &&
+      existsSync("skills/websharp-dev/SKILL.md") &&
+      existsSync("docs/guides/migration.md") &&
+      existsSync("examples/minimal-single-html/build.mjs"),
+    "FUTURE.md, AI Skill, migration guide, and minimal single-HTML template must exist",
+  );
+});
+
+test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk upgrades monotonically, navigation clears, non-UI callers isolated", async () => {
+  const vm = await import("node:vm");
+  const listeners = { onMessage: [], onUpdated: [] };
+  const badges = new Map();
+  const EXT_ID = "conformance-ext-id";
+  const sandbox = {
+    console,
+    URL,
+    TextEncoder,
+    TextDecoder,
+    AbortController,
+    crypto: globalThis.crypto,
+    setTimeout,
+    clearTimeout,
+    chrome: {
+      runtime: {
+        id: EXT_ID,
+        getURL: (p) => `chrome-extension://${EXT_ID}/${p}`,
+        sendMessage: () => Promise.resolve(),
+        connectNative: () => {
+          throw Error("HOST_MISSING");
+        },
+        onStartup: { addListener() {} },
+        onInstalled: { addListener() {} },
+        onConnect: { addListener() {} },
+        onMessage: { addListener: (fn) => listeners.onMessage.push(fn) },
+      },
+      storage: {
+        local: {
+          get: async () => ({ profile: "p1", token: "t1" }),
+          set: async () => {},
+          setAccessLevel: async () => {},
+        },
+      },
+      alarms: { create: async () => {}, onAlarm: { addListener() {} } },
+      tabs: {
+        onActivated: { addListener() {} },
+        onRemoved: { addListener() {} },
+        onUpdated: { addListener: (fn) => listeners.onUpdated.push(fn) },
+        get: async () => ({ active: true, windowId: 1 }),
+      },
+      action: {
+        setIcon: async () => {},
+        setTitle: async () => {},
+        setPopup: async () => {},
+        setBadgeText: async ({ tabId, text }) => badges.set(tabId, text),
+        setBadgeBackgroundColor: async () => {},
+      },
+    },
+  };
+  vm.runInNewContext(readFileSync("dist/extension/worker.js", "utf8"), sandbox);
+  const dispatch = (msg, sender) =>
+    new Promise((resolve) => {
+      for (const fn of listeners.onMessage) fn(msg, sender, resolve);
+    });
+  const popupSender = {
+    id: EXT_ID,
+    url: `chrome-extension://${EXT_ID}/popup.html`,
+  };
+  const tabSender = (tabId, url) => ({
+    id: EXT_ID,
+    frameId: 0,
+    url,
+    tab: { id: tabId, url, incognito: false },
+  });
+
+  const idle = await dispatch({ op: "tab.status", tabId: 7 }, popupSender);
+  assert.equal(idle.result.detected, false);
+  assert.equal(idle.result.signal, "none");
+
+  await dispatch(
+    { op: "tab.signal", signal: "meta" },
+    tabSender(7, "https://app.example/"),
+  );
+  const meta = await dispatch({ op: "tab.status", tabId: 7 }, popupSender);
+  assert.equal(meta.result.detected, true);
+  assert.equal(meta.result.signal, "meta");
+  assert.equal(badges.get(7), "•");
+
+  await dispatch(
+    { op: "tab.signal", signal: "sdk" },
+    tabSender(7, "https://app.example/"),
+  );
+  assert.equal(
+    (await dispatch({ op: "tab.status", tabId: 7 }, popupSender)).result.signal,
+    "sdk",
+  );
+  await dispatch(
+    { op: "tab.signal", signal: "meta" },
+    tabSender(7, "https://app.example/"),
+  );
+  assert.equal(
+    (await dispatch({ op: "tab.status", tabId: 7 }, popupSender)).result.signal,
+    "sdk",
+  );
+
+  for (const fn of listeners.onUpdated) {
+    fn(7, { status: "loading", url: "https://www.google.com/" });
+  }
+  const cleared = await dispatch({ op: "tab.status", tabId: 7 }, popupSender);
+  assert.equal(cleared.result.detected, false);
+  assert.equal(badges.get(7), "");
 });

@@ -83,9 +83,16 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 5. 打开示例页，检查连接状态。确认具体操作时核对网站地址。可在扩展管理中心撤权、查看或停止任务。
 6. 卸载时先关闭网页会话并处理任务，再运行 `& "$env:LOCALAPPDATA\Positron\Uninstall.ps1"` 并在 Chrome 移除扩展。卸载会清除授权、历史和平台日志。未知状态的外部进程需自行核查。没有运行过的安装器和卸载器需先在隔离环境验证。
 
-## 官方应用示例
+## 开发者文档、AI Skill 与最小模板
 
-[Code、Agent、剪辑、文稿和演示使用说明](docs/studio.md)。运行 `pnpm build:web` 生成五个可独立打开的 HTML 文件和 `release/Positron-Studio.zip`。本地 HTML 和受信 HTTPS 站点均可连接。Windows 包的 examples 目录也包含这些页面。
+- **快速上手与迁移**：[开发者快速上手](docs/guides/quickstart.md) · [Electron / Tauri / CLI 迁移指南](docs/guides/migration.md) · [单文件打包与 Ed25519 签名](docs/guides/packaging-and-signing.md)
+- **AI Coding Skill & LLM 索引**：[skills/websharp-dev/SKILL.md](skills/websharp-dev/SKILL.md)（可直接提供给 Claude Code / Antigravity / Cursor / Codex / Web# Agent 使用）· [llms.txt](llms.txt)
+- **最小单文件 HTML 模板**：[examples/minimal-single-html/](examples/minimal-single-html/README.md)（零框架依赖，演示 `probe()` / `autoConnect()` / `PathRef` / 浏览器降级与单文件打包）
+- **未来原生浏览器蓝图**：[FUTURE.md](FUTURE.md)（零拷贝 `<websharp-surface>` 3A GPU 架构、Direct Flip、Chunked CAS 流式资产与 Game Mode 输入设计）
+
+## 官方应用套件（Web# Studio）
+
+官方全套单文件 HTML 应用（Agent、Code、Illustrator 矢量绘图、提示词记录本、剪辑、文稿、演示与权限试炼小游戏）已迁入独立仓库 **[vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio)** 持续迭代。当前主仓库仍保留 [Studio 构建入口与说明](docs/studio.md) 以确保兼容性与本地集成测试闭环。运行 `pnpm build:web` 可生成单文件 HTML 与 `release/WebSharp-Studio.zip`（兼容包 `release/Positron-Studio.zip`）。本地 HTML 和受信 HTTPS 站点均可连接。
 
 ## 基础 SDK 示例
 

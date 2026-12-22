@@ -64,7 +64,7 @@ export function html(page, js, lang = "en") {
   return (
     '<!doctype html><html lang="' +
     lang +
-    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Web# · ' +
+    '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="websharp" content="v2"><title>Web# · ' +
     page +
     '</title><link rel="icon" type="image/svg+xml" href="' +
     faviconHref(page) +
