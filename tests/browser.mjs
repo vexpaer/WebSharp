@@ -295,7 +295,15 @@ try {
 
   for (const page of [p, p2]) {
     const sum = await page.evaluate(
-      async ({ exe, file, idleMs }) => {
+      async ({ exe, idleMs }) => {
+        // Each origin has a separate sandbox. The backend runs in its app
+        // directory and cannot access arbitrary files in the host temp dir.
+        const file = "sample.csv";
+        const writer = (
+          await rt.fs.write({ root: "app", path: file }, { mode: "create" })
+        ).getWriter();
+        await writer.write(new TextEncoder().encode("1,2\n3,4\n"));
+        await writer.close();
         const service = await rt.services.launch({
           process: { executable: exe },
           protocol: "stdio-framed-v1",
@@ -310,6 +318,7 @@ try {
           throw Error("duplicate reader");
         await w.write(new TextEncoder().encode(JSON.stringify({ path: file })));
         const reply = await read();
+        if (reply.error) throw Error("Backend read failed: " + reply.error);
         if (idleMs) {
           await new Promise((resolve) => setTimeout(resolve, idleMs));
           await w.write(
@@ -325,7 +334,6 @@ try {
       },
       {
         exe: rt.bin("positron-backend"),
-        file,
         idleMs: page === p ? Number(process.env.PB_IDLE_MS ?? 61000) : 0,
       },
     );
@@ -342,7 +350,8 @@ try {
         await rt.process.shell({
           shell: "powershell",
           lifetime: "persistent",
-          command: "Start-Sleep -Seconds 4; Write-Output persisted",
+          command:
+            "[Threading.Thread]::Sleep(4000); [Console]::WriteLine('persisted')",
         })
       ).id,
   );

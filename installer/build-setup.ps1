@@ -25,12 +25,24 @@ try {
     $writer.Write($png)
 } finally { $writer.Dispose() }
 $flags=@('/nologo','/platform:x64','/codepage:65001','/optimize+',"/win32icon:$icon","/resource:$payload,payload",'/r:System.IO.Compression.dll','/r:System.Web.Extensions.dll','installer\Setup.cs','installer\Runtime.cs')
+Write-Host 'Compiling WebSharp-Setup.exe'
 & $compiler /target:winexe /out:release\WebSharp-Setup.exe @flags
 if ($LASTEXITCODE) {throw 'Setup compile failed'}
 Copy-Item -LiteralPath release\WebSharp-Setup.exe -Destination release\Positron-Setup.exe -Force
 & $compiler /target:exe /main:Check /out:dist\CheckSetup.exe @flags tests\CheckSetup.cs
 if ($LASTEXITCODE) {throw 'Setup test compile failed'}
-& .\dist\CheckSetup.exe
-if ($LASTEXITCODE) {throw 'Setup validation failed'}
+Write-Host 'Validating installer in a temporary profile'
+$check = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'dist\CheckSetup.exe').Path)
+$check.UseShellExecute = $false
+$check.CreateNoWindow = $true
+$check.WorkingDirectory = $PWD.Path
+$child = [Diagnostics.Process]::Start($check)
+try {
+    if (!$child.WaitForExit(120000)) {
+        $child.Kill($true)
+        throw 'Setup validation timed out after 120 seconds. See the last CheckSetup phase above.'
+    }
+    if ($child.ExitCode -ne 0) {throw "Setup validation failed ($($child.ExitCode))"}
+} finally { $child.Dispose() }
 Get-FileHash release\WebSharp-Setup.exe,release\Positron-Setup.exe
 

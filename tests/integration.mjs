@@ -104,12 +104,13 @@ try {
       "INVALID_ARGUMENT",
     );
   const args = {
-    executable: "powershell.exe",
+    // Exercise raw pipe output independent of PowerShell's host formatting
+    // and user profile initialization in a Windows AppContainer.
+    executable: process.execPath,
     lifetime: "persistent",
     args: [
-      "-NoProfile",
-      "-Command",
-      "Start-Sleep -Milliseconds 700; Write-Output 12345; exit 7",
+      "-e",
+      "setTimeout(() => { process.stdout.write('12345'); process.exitCode = 7 }, 700)",
     ],
   };
   const key = { operationKey: uuid() };
@@ -136,9 +137,9 @@ try {
     await sleep(100);
   }
   assert.equal((await call("job.get", { id: job.id })).exitCode, 7);
-  assert.match(
+  assert.equal(
     readFileSync(join(rt.root, "spool", job.id + ".stdout.0"), "utf8"),
-    /12345/,
+    "12345",
   );
   console.log(
     "PASS grant scope, profile, operationKey, host exit, reconnect, stdout, nonzero exit",
