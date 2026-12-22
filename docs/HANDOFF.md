@@ -123,7 +123,7 @@
 ### 7.1 Windows AppContainer
 
 - [jobs.rs](../crates/runtime/src/bin/supervisor/jobs.rs) 在沙箱中遍历 PATH，检查 PowerShell 7 的系统安装路径，排除 WindowsApps，找不到时使用系统 Windows PowerShell 5.1。测试保留原始 PATH。如果 PowerShell 未能进入进程工作目录，运行时会把该目录映射为仅在本次会话中存在的 `WebSharp:\` 驱动器，避免向上级目录授予权限。
-- [windows.rs](../crates/runtime/src/platform/windows.rs) 在已授权给该应用 SID 的数据和缓存目录下准备配置、模块缓存和临时目录。Windows 启动时会重写部分环境变量，PowerShell 管道启动脚本会恢复调用方显式指定的 TEMP、TMP、LOCALAPPDATA。
+- [windows.rs](../crates/runtime/src/platform/windows.rs) 在已授权给该应用 SID 的数据和缓存目录下准备配置、模块缓存和临时目录。在创建进程前用 `GetLongPathNameW` 展开工作目录和配置目录的 8.3 别名。否则 .NET Framework 在读取 CurrentDirectory 时尝试展开 `RUNNER~1`，会因无法列举父目录而报拒绝访问，连 Write-Output 都可能失败。Windows 启动时会重写部分环境变量，PowerShell 管道启动脚本会恢复调用方显式指定的 TEMP、TMP、LOCALAPPDATA。
 - 子进程只继承三个标准句柄。关闭输入时读到 EOF。PowerShell 格式化表格可能在显式 exit 前来不及刷新，管道模式逐个完成对象格式化。直接启动 powershell.exe 或 pwsh.exe 的标准内联命令也使用这条管道，默认从该引擎的 Modules 目录加载 cmdlet。无输出的已连接通道保留空日志段，测试仍校验实际输出内容和退出码。
 - [integration.mjs](../tests/integration.mjs) 覆盖标准 cmdlet、退出码、目录写入、环境覆写和 OAuth 状态。监听成功时用本地模拟回调，拒绝监听时检查错误消息。浏览器和本地 HTML 用例也使用真实 cmdlet。
 

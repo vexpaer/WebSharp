@@ -12,7 +12,7 @@ use std::{
     ffi::OsStr,
     fs::{self, File},
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::MetadataExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     },
@@ -28,7 +28,8 @@ use windows_sys::Win32::{
         PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
     },
     Storage::FileSystem::{
-        FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+        GetLongPathNameW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_GENERIC_EXECUTE,
+        FILE_GENERIC_READ,
     },
     System::{
         Pipes::CreatePipe,
@@ -287,6 +288,29 @@ fn create_pipe(parent_writes: bool) -> Result<(OwnedHandle, OwnedHandle)> {
     Ok((read_owned, write_owned))
 }
 
+// .NET Framework expands 8.3 names when reading CurrentDirectory. Under a
+// lowbox token this can require listing a denied ancestor (e.g. RUNNER~1).
+// Expand before launch without resolving junctions or adding a verbatim prefix.
+fn long_path(path: &Path) -> Result<PathBuf> {
+    if !path.as_os_str().as_encoded_bytes().contains(&b'~') {
+        return Ok(path.to_owned());
+    }
+    let input = wide_null(path);
+    let mut buffer = vec![0u16; 260];
+    loop {
+        let n =
+            unsafe { GetLongPathNameW(input.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) }
+                as usize;
+        if n == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if n < buffer.len() {
+            return Ok(std::ffi::OsString::from_wide(&buffer[..n]).into());
+        }
+        buffer.resize(n + 1, 0);
+    }
+}
+
 // Do not follow a junction planted inside writable app storage while
 // preparing the next process's profile as the supervisor.
 fn profile_dir(parent: &Path, name: &str) -> Result<PathBuf> {
@@ -304,16 +328,17 @@ fn profile_dir(parent: &Path, name: &str) -> Result<PathBuf> {
 }
 
 fn build_env_block(spec: &SandboxSpec, req: &SpawnRequest) -> Result<Vec<u16>> {
-    let home = profile_dir(&spec.app_dir, "home")?;
+    let cache = long_path(&spec.cache_dir)?;
+    let home = profile_dir(&long_path(&spec.app_dir)?, "home")?;
     let roaming = profile_dir(&home, "AppData")?;
-    let local = profile_dir(&spec.cache_dir, "LocalAppData")?;
+    let local = profile_dir(&cache, "LocalAppData")?;
     // Windows rewrites LOCALAPPDATA and TEMP for lowbox tokens at startup.
     // Prepare the redirected paths as well as the ordinary Win32 defaults.
     let packages = profile_dir(&local, "Packages")?;
     let package = profile_dir(&packages, &spec.container_name())?;
     let ac = profile_dir(&package, "AC")?;
     let temp = profile_dir(&ac, "Temp")?;
-    let analysis = spec.cache_dir.join("ModuleAnalysisCache");
+    let analysis = cache.join("ModuleAnalysisCache");
     let mut map = BTreeMap::new();
     if req.inherit_env {
         for (k, v) in std::env::vars_os() {
@@ -452,7 +477,12 @@ impl PlatformSandbox for WindowsSandbox {
 
         let mut cmdline = wide_null(build_windows_cmdline(&req.executable, &req.args));
         let app_name = wide_null(&req.executable);
-        let cwd_wide = req.cwd.as_ref().map(wide_null);
+        let cwd_wide = req
+            .cwd
+            .as_deref()
+            .map(long_path)
+            .transpose()?
+            .map(wide_null);
         let env_block = build_env_block(spec, req)?;
         let flags = EXTENDED_STARTUPINFO_PRESENT
             | CREATE_SUSPENDED
@@ -498,5 +528,31 @@ impl PlatformSandbox for WindowsSandbox {
             stdout: Some(File::from(stdout_parent)),
             stderr: Some(File::from(stderr_parent)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    #[test]
+    fn expand_short_working_directory_before_entering_appcontainer() -> Result<()> {
+        let name = format!("WebSharp profile {}", uuid::Uuid::new_v4());
+        let dir = std::env::temp_dir().join(&name);
+        fs::create_dir(&dir)?;
+        let input = wide_null(&dir);
+        let mut short = vec![0u16; 32768];
+        let n = unsafe { GetShortPathNameW(input.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
+            as usize;
+        let expanded = if n > 0 && n < short.len() {
+            long_path(Path::new(&std::ffi::OsString::from_wide(&short[..n])))
+        } else {
+            Err(std::io::Error::last_os_error().into())
+        };
+        fs::remove_dir(&dir)?;
+        // Volumes with 8.3 disabled return the original long name.
+        assert!(expanded?.ends_with(name));
+        Ok(())
     }
 }
