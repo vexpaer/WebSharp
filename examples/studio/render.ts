@@ -32,11 +32,13 @@ export async function render(
   if (!path) throw Error("请选择输出目录");
   const exe = await rt.environment.resolve("ffmpeg");
   if (!exe.available)
-    throw Error("找不到 FFmpeg，请安装并加入 PATH 后重启 Positron。");
-  const dir = path + "\\Positron-" + uid();
+    throw Error("找不到 FFmpeg，请安装并加入 PATH 后重启 Web#。");
+  const sep = path.includes("\\") ? "\\" : "/";
+  const baseDir = path.replace(/[\\/]+$/, "");
+  const dir = baseDir + sep + "Positron-" + uid();
   const filename =
     film.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 90) || "影片";
-  const out = path + "\\" + filename + "-" + uid().slice(0, 6) + ".mp4";
+  const out = baseDir + sep + filename + "-" + uid().slice(0, 6) + ".mp4";
   const tmp: string[] = [];
   const spans = timeline(film),
     duration = spans.at(-1)!.end;
@@ -81,7 +83,7 @@ export async function render(
       )
         continue;
       const file = "track" + tmp.length + ".media";
-      const source = dir + "\\" + file;
+      const source = dir + sep + file;
       await a.file
         .stream()
         .pipeTo(
@@ -204,7 +206,7 @@ export async function render(
       lifetime: "session",
       stdin: "pipe",
     });
-    tmp.push(dir + "\\render.mp4");
+    tmp.push(dir + sep + "render.mp4");
     const writer = (await job.openStdin(signal)).getWriter();
     for (let n = 0; n < Math.ceil(duration * 30); n++) {
       signal.throwIfAborted();
@@ -240,7 +242,7 @@ export async function render(
     await job.closeStdin();
     await output(job);
     signal.throwIfAborted();
-    await rt.fs.move({ path: dir + "\\render.mp4" }, { path: out });
+    await rt.fs.move({ path: dir + sep + "render.mp4" }, { path: out });
     tmp.pop();
     return out;
   } catch (e) {

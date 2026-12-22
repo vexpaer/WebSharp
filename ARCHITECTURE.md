@@ -1,6 +1,6 @@
-# Positron — Platform Architecture
+# Web#（原 Positron）— Platform Architecture
 
-**版本：2.0 · 2026-12-22**  
+**版本：0.3.0（Protocol v2）· 2026-12-22**  
 **演进基线：`4f3252a`（Protocol v2 · 分类权限 · 零轮询事件流 · `network.fetch`）**  
 **配套文档：[PRD.md](PRD.md) · [DESIGN.md](DESIGN.md) · [SPEC.md](SPEC.md) · [docs/API.md](docs/API.md) · [docs/permissions.md](docs/permissions.md)**
 

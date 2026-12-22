@@ -323,6 +323,14 @@ function Code() {
       });
     }
   }
+  const joinPath = (dir: string, name: string) => {
+    const sep = dir.includes("\\") ? "\\" : "/";
+    return dir.replace(/[\\/]+$/, "") + sep + name;
+  };
+  const isInside = (child: string, dir: string) => {
+    const sep = dir.includes("\\") ? "\\" : "/";
+    return child.startsWith(dir.replace(/[\\/]+$/, "") + sep);
+  };
   async function list(path: string, depth: number) {
     const items: Row[] = [];
     let cursor: string | undefined;
@@ -331,7 +339,7 @@ function Code() {
       for (const f of page.items)
         if (f.kind !== "other")
           items.push({
-            path: path.replace(/\\$/, "") + "\\" + f.name,
+            path: joinPath(path, f.name),
             depth,
             dir: f.kind === "directory",
           });
@@ -359,14 +367,12 @@ function Code() {
     const { path, depth } = r;
     if (r.dir) {
       if (expanded.includes(path)) {
-        rows((a) => a.filter((x) => !x.path.startsWith(path + "\\")));
-        expand((a) =>
-          a.filter((x) => x !== path && !x.startsWith(path + "\\")),
-        );
+        rows((a) => a.filter((x) => !isInside(x.path, path)));
+        expand((a) => a.filter((x) => x !== path && !isInside(x, path)));
       } else {
         const children = await list(path, depth + 1);
         rows((a) =>
-          a.includes(r) && !a.some((x) => x.path.startsWith(path + "\\"))
+          a.includes(r) && !a.some((x) => isInside(x.path, path))
             ? a.flatMap((x) => (x === r ? [x, ...children] : [x]))
             : a,
         );
@@ -403,7 +409,7 @@ function Code() {
       );
       const conflict = "磁盘文件已修改，请另存为";
       if (d.path && !as) {
-        if (!rt) throw Error("请连接 Positron 或另存为");
+        if (!rt) throw Error("请连接 Web# 或另存为");
         const ref = { path: d.path };
         if ((await rt.fs.stat(ref)).modifiedAt !== d.mtime)
           throw Error(conflict);
@@ -462,7 +468,7 @@ function Code() {
   const commands: [string, () => void, string][] = [
     ["新建文件", create, "Ctrl N"],
     ["打开文件", () => run(open), "Ctrl O"],
-    ["打开文件夹", () => run(directory), "Positron"],
+    ["打开文件夹", () => run(directory), "Web#"],
     ["保存", () => run(() => save()), "Ctrl S"],
     ["另存为", () => run(() => save(true)), "Ctrl ⇧ S"],
     ["查找和替换", () => openSearchPanel(view.current!), "Ctrl F"],
@@ -648,10 +654,10 @@ function Code() {
           </div>
           <div className="crumb line">
             <Files />
-            {root && current.path?.startsWith(root + "\\")
-              ? current.path
-                  .slice(root.length + 1)
-                  .split("\\")
+            {root && isInside(current.path ?? "", root)
+              ? current
+                  .path!.slice(root.replace(/[\\/]+$/, "").length + 1)
+                  .split(/[\\/]/)
                   .join("  /  ")
               : current.name}
             <span className="fill" />

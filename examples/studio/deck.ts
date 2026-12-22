@@ -105,7 +105,7 @@ export async function exportDeck(deck: Deck) {
   const ppt = new pptxgen();
   ppt.layout = "LAYOUT_WIDE";
   ppt.title = deck.title;
-  ppt.author = "Positron";
+  ppt.author = "Web#";
   for (const page of deck.slides) {
     const s = ppt.addSlide();
     s.background = { color: page.bg.slice(1) };

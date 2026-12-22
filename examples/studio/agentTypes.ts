@@ -2,6 +2,60 @@ export type PermissionMode = "ask" | "auto" | "full";
 
 export type ThemeMode = "dark" | "light" | "system";
 
+export type WidthMode = "compact" | "comfortable" | "wide" | "full";
+
+export type FontSizeMode = "sm" | "md" | "lg";
+
+export type ReasoningEffort = "default" | "low" | "medium" | "high";
+
+export type TempPreset = "default" | "precise" | "balanced" | "creative";
+
+export type SendKeyMode = "enter" | "ctrl_enter";
+
+export type AuthMode = "api" | "gpt";
+
+export type AgentPrefs = {
+  authMode: AuthMode;
+  computerUseEnabled: boolean;
+  theme: ThemeMode;
+  permission: PermissionMode;
+  width: WidthMode;
+  fontSize: FontSizeMode;
+  maxRounds: number;
+  commandTimeoutSec: number;
+  autoFoldTurn: boolean;
+  mergeReads: boolean;
+  guardDangerous: boolean;
+  streamEnabled: boolean;
+  reasoningEffort: ReasoningEffort;
+  tempPreset: TempPreset;
+  sendKey: SendKeyMode;
+  compactThreshold: number; // 0 = off, else percentage e.g. 85
+  autoCompact: boolean;
+  storageDir: string;
+};
+
+export const DEFAULT_PREFS: AgentPrefs = {
+  authMode: "api",
+  computerUseEnabled: false,
+  theme: "dark",
+  permission: "ask",
+  width: "comfortable",
+  fontSize: "md",
+  maxRounds: 24,
+  commandTimeoutSec: 120,
+  autoFoldTurn: true,
+  mergeReads: true,
+  guardDangerous: true,
+  streamEnabled: true,
+  reasoningEffort: "default",
+  tempPreset: "default",
+  sendKey: "enter",
+  compactThreshold: 85,
+  autoCompact: false,
+  storageDir: "",
+};
+
 export type Tool = {
   id: string;
   type: "function";
@@ -28,6 +82,7 @@ export type ToolMeta = {
   denied?: boolean;
   direct?: boolean;
   diff?: DiffInfo;
+  imageDataUrl?: string;
 };
 
 export type CompactMeta = {
@@ -40,7 +95,12 @@ export type SwarmMeta = {
   views: { role: string; content: string }[];
 };
 
-export type MsgMeta = ToolMeta | CompactMeta | SwarmMeta;
+export type ReportMeta = {
+  kind: "report";
+  turnDurationMs?: number;
+};
+
+export type MsgMeta = ToolMeta | CompactMeta | SwarmMeta | ReportMeta;
 
 export type Msg = {
   role: "user" | "assistant" | "tool" | "system";
@@ -80,6 +140,7 @@ export type LiveStep = {
   exitCode?: number | string;
   diff?: DiffInfo;
   direct?: boolean;
+  imageDataUrl?: string;
 };
 
 export type TimelineStep = {
@@ -93,7 +154,31 @@ export type TimelineStep = {
   durationMs?: number;
   diff?: DiffInfo;
   direct?: boolean;
+  imageDataUrl?: string;
 };
+
+export type WorkEntry =
+  | {
+      kind: "thinking";
+      id: string;
+      text: string;
+      durationMs?: number;
+      active?: boolean;
+    }
+  | {
+      kind: "note";
+      id: string;
+      content: string;
+    }
+  | {
+      kind: "tool";
+      step: TimelineStep;
+    }
+  | {
+      kind: "explore_group";
+      id: string;
+      steps: TimelineStep[];
+    };
 
 export type TimelineItem =
   | { kind: "user"; index: number; msg: Msg }
@@ -101,20 +186,21 @@ export type TimelineItem =
       kind: "assistant";
       index: number;
       msg: Msg;
-      isLast: boolean;
     }
   | {
       kind: "compact";
       index: number;
       msg: Msg;
-      isLast: boolean;
     }
   | {
-      kind: "activity";
+      kind: "turn_work";
       id: string;
-      steps: TimelineStep[];
+      entries: WorkEntry[];
       live: boolean;
       direct: boolean;
+      completedReport: boolean;
+      turnDurationMs?: number;
+      startedAt?: number;
     };
 
 export const PERMISSION_INFO: Record<
@@ -166,10 +252,22 @@ export function formatDuration(ms?: number): string {
   if (!ms || ms < 0) return "";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(sec < 10 ? 1 : 0)}s`;
+  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s`;
   const min = Math.floor(sec / 60);
   const rem = Math.round(sec % 60);
-  return `${min}m ${rem}s`;
+  return rem ? `${min}m ${rem}s` : `${min}m`;
+}
+
+export function formatWorkedDuration(ms?: number): string {
+  if (!ms || ms < 1000) return "1s";
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min < 60) return sec ? `${min}m ${sec}s` : `${min}m`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin ? `${hr}h ${remMin}m` : `${hr}h`;
 }
 
 export function inferToolOk(
@@ -283,6 +381,70 @@ export function describeStep(step: TimelineStep): {
     return { verb: "搜索了", target: pat, isFile: false };
   }
 
+  if (toolName === "computer_screenshot") {
+    if (denied)
+      return { verb: "已拒绝截屏", target: "桌面画面", isFile: false };
+    if (running) return { verb: "正在截取", target: "桌面画面", isFile: false };
+    if (failed) return { verb: "截屏失败", target: "桌面画面", isFile: false };
+    return { verb: "截取了", target: "桌面画面", isFile: false };
+  }
+
+  if (toolName === "computer_mouse") {
+    const act = String(args.action || "click");
+    const pos =
+      args.x !== undefined && args.y !== undefined
+        ? ` (${args.x}, ${args.y})`
+        : "";
+    const target = `${act}${pos}`;
+    if (denied) return { verb: "已拒绝鼠标", target, isFile: false };
+    if (running) return { verb: "正在操作鼠标", target, isFile: false };
+    if (failed) return { verb: "鼠标操作失败", target, isFile: false };
+    return { verb: "鼠标操作", target, isFile: false };
+  }
+
+  if (toolName === "computer_keyboard") {
+    const act = String(args.action || "type");
+    const detail =
+      act === "type"
+        ? compactCommand(String(args.text || ""), 36)
+        : act === "hotkey" && Array.isArray(args.keys)
+          ? args.keys.join("+")
+          : String(args.key || "");
+    if (denied) return { verb: "已拒绝键盘", target: detail, isFile: false };
+    if (running) return { verb: "正在输入", target: detail, isFile: false };
+    if (failed) return { verb: "键盘输入失败", target: detail, isFile: false };
+    return { verb: "键盘操作", target: detail, isFile: false };
+  }
+
+  if (toolName === "computer_windows") {
+    const act = String(args.action || "list");
+    const target =
+      act === "focus" ? String(args.title || "窗口") : "桌面窗口列表";
+    if (denied) return { verb: "已拒绝窗口", target, isFile: false };
+    if (running)
+      return {
+        verb: act === "focus" ? "正在聚焦" : "正在枚举",
+        target,
+        isFile: false,
+      };
+    if (failed) return { verb: "窗口操作失败", target, isFile: false };
+    return {
+      verb: act === "focus" ? "聚焦了窗口" : "获取了",
+      target,
+      isFile: false,
+    };
+  }
+
+  if (toolName === "computer_ui_tree") {
+    if (denied)
+      return { verb: "已拒绝读取", target: "窗口控件树", isFile: false };
+    if (running)
+      return { verb: "正在读取", target: "窗口控件树", isFile: false };
+    if (failed)
+      return { verb: "读取控件树失败", target: "窗口控件树", isFile: false };
+    return { verb: "读取了", target: "窗口控件树", isFile: false };
+  }
+
   return {
     verb: running ? "正在调用" : failed ? "调用失败" : "调用了",
     target: toolName,
@@ -290,32 +452,81 @@ export function describeStep(step: TimelineStep): {
   };
 }
 
-export function summarizeActivity(steps: TimelineStep[]): {
-  label: string;
-  kind: "edit" | "shell" | "explore" | "mixed";
+function isExploreTool(step: TimelineStep): boolean {
+  return (
+    ["read", "list", "search"].includes(step.toolName) && step.status === "done"
+  );
+}
+
+function compressEntries(raw: WorkEntry[], mergeReads: boolean): WorkEntry[] {
+  if (!mergeReads) return raw;
+  const out: WorkEntry[] = [];
+  let buf: TimelineStep[] = [];
+  const flush = () => {
+    if (!buf.length) return;
+    if (buf.length >= 2) {
+      out.push({
+        kind: "explore_group",
+        id: "eg-" + buf[0].id,
+        steps: buf,
+      });
+    } else {
+      out.push({ kind: "tool", step: buf[0] });
+    }
+    buf = [];
+  };
+  for (const entry of raw) {
+    if (entry.kind === "tool" && isExploreTool(entry.step)) {
+      buf.push(entry.step);
+    } else {
+      flush();
+      out.push(entry);
+    }
+  }
+  flush();
+  return out;
+}
+
+export function summarizeWorkEntries(
+  entries: WorkEntry[],
+  opts: {
+    completedReport: boolean;
+    turnDurationMs?: number;
+    live: boolean;
+  },
+): {
+  headline: string;
+  detail: string;
+  kind: "edit" | "shell" | "explore" | "think" | "mixed";
   failedCount: number;
   running: boolean;
   totalAdded: number;
   totalRemoved: number;
+  totalMs: number;
 } {
-  const runningStep = steps.find(
-    (s) => s.status === "running" || s.status === "pending_approval",
-  );
-  const failedCount = steps.filter(
-    (s) => s.status === "error" || s.status === "denied",
-  ).length;
+  let failedCount = 0;
   let totalAdded = 0;
   let totalRemoved = 0;
-
-  const editedFiles = new Set<string>();
+  let sumMs = 0;
+  let thinkingCount = 0;
   let commandCount = 0;
   let exploreCount = 0;
+  const editedFiles = new Set<string>();
+  let runningLabel = "";
+  let running = opts.live;
 
-  for (const s of steps) {
+  const inspectStep = (s: TimelineStep) => {
+    if (s.status === "running" || s.status === "pending_approval") {
+      running = true;
+      const d = describeStep(s);
+      runningLabel = `${d.verb} ${d.target}`.trim();
+    }
+    if (s.status === "error" || s.status === "denied") failedCount++;
     if (s.diff) {
       totalAdded += s.diff.added;
       totalRemoved += s.diff.removed;
     }
+    if (s.durationMs) sumMs += s.durationMs;
     if (s.toolName === "edit" || s.toolName === "write") {
       editedFiles.add(String(s.args.path || s.diff?.path || s.id));
     } else if (s.toolName === "shell") {
@@ -323,72 +534,94 @@ export function summarizeActivity(steps: TimelineStep[]): {
     } else {
       exploreCount++;
     }
+  };
+
+  for (const e of entries) {
+    if (e.kind === "thinking") {
+      thinkingCount++;
+      if (e.durationMs) sumMs += e.durationMs;
+      if (e.active) {
+        running = true;
+        runningLabel = "正在思考…";
+      }
+    } else if (e.kind === "tool") {
+      inspectStep(e.step);
+    } else if (e.kind === "explore_group") {
+      for (const s of e.steps) inspectStep(s);
+    }
   }
 
-  const kind: "edit" | "shell" | "explore" | "mixed" =
-    editedFiles.size > 0 && commandCount === 0 && exploreCount === 0
+  const totalMs = opts.turnDurationMs || sumMs;
+  const kind: "edit" | "shell" | "explore" | "think" | "mixed" =
+    editedFiles.size > 0
       ? "edit"
-      : commandCount > 0 && editedFiles.size === 0 && exploreCount === 0
+      : commandCount > 0
         ? "shell"
-        : exploreCount > 0 && editedFiles.size === 0 && commandCount === 0
+        : exploreCount > 0
           ? "explore"
-          : editedFiles.size > 0
-            ? "edit"
-            : commandCount > 0
-              ? "shell"
-              : "mixed";
+          : thinkingCount > 0
+            ? "think"
+            : "mixed";
 
-  if (runningStep) {
-    const desc = describeStep(runningStep);
-    const prefix = steps.length > 1 ? `(${steps.length} 步) ` : "";
+  const parts: string[] = [];
+  if (editedFiles.size > 0) parts.push(`修改 ${editedFiles.size} 个文件`);
+  if (exploreCount > 0) parts.push(`查阅 ${exploreCount} 项`);
+  if (commandCount > 0) parts.push(`运行 ${commandCount} 条命令`);
+  if (!parts.length && thinkingCount > 0)
+    parts.push(`思考 ${thinkingCount} 次`);
+
+  const detail = parts.join(" · ");
+
+  if (running) {
     return {
-      label: `${prefix}${desc.verb} ${desc.target}`.trim(),
+      headline: runningLabel || "正在执行任务…",
+      detail,
       kind,
       failedCount,
       running: true,
       totalAdded,
       totalRemoved,
+      totalMs,
     };
   }
 
-  if (steps.length === 1) {
-    const s = steps[0];
-    const desc = describeStep(s);
-    const label =
-      s.toolName === "shell" && s.status === "done"
-        ? `运行了 1 条命令 · ${compactCommand(String(s.args.command || ""), 48)}`
-        : `${desc.verb} ${desc.target}`.trim();
+  if (opts.completedReport) {
+    const dur = formatWorkedDuration(totalMs);
     return {
-      label,
+      headline: `Worked for ${dur}`,
+      detail,
       kind,
       failedCount,
       running: false,
       totalAdded,
       totalRemoved,
+      totalMs,
     };
   }
 
-  const parts: string[] = [];
-  if (editedFiles.size > 0) parts.push(`修改了 ${editedFiles.size} 个文件`);
-  if (exploreCount > 0) parts.push(`查阅了 ${exploreCount} 项`);
-  if (commandCount > 0) parts.push(`运行了 ${commandCount} 条命令`);
-  if (!parts.length) parts.push(`执行了 ${steps.length} 项操作`);
-  if (failedCount > 0) parts.push(`${failedCount} 项异常`);
-
   return {
-    label: parts.join("，"),
+    headline: detail || `执行了 ${entries.length} 项操作`,
+    detail: "",
     kind,
     failedCount,
     running: false,
     totalAdded,
     totalRemoved,
+    totalMs,
   };
 }
 
 export function buildTimeline(
   messages: Msg[],
   liveSteps: LiveStep[],
+  opts: {
+    mergeReads?: boolean;
+    liveReasoning?: string;
+    busy?: boolean;
+    turnStartedAt?: number;
+  } = {},
 ): TimelineItem[] {
+  const mergeReads = opts.mergeReads ?? true;
   const items: TimelineItem[] = [];
   const toolResults = new Map<string, Msg>();
   for (const m of messages) {
@@ -398,158 +631,238 @@ export function buildTimeline(
   }
 
   const consumedToolIds = new Set<string>();
-  const lastIndex = messages.length - 1;
 
-  const pushActivitySteps = (
-    id: string,
-    steps: TimelineStep[],
-    live: boolean,
-    direct: boolean,
-  ) => {
-    if (!steps.length) return;
-    const prev = items[items.length - 1];
-    if (prev && prev.kind === "activity" && !prev.direct && !direct) {
-      prev.steps.push(...steps);
-      prev.live = prev.live || live;
-      return;
-    }
-    items.push({ kind: "activity", id, steps, live, direct });
-  };
-
-  for (let i = 0; i < messages.length; i++) {
+  // Split messages into turns anchored at each user message (and leading compact events)
+  let i = 0;
+  while (i < messages.length) {
     const m = messages[i];
-    if (m.role === "system") continue;
-
+    if (m.role === "system") {
+      i++;
+      continue;
+    }
+    if (m.role === "assistant" && m.meta?.kind === "compact") {
+      items.push({ kind: "compact", index: i, msg: m });
+      i++;
+      continue;
+    }
     if (m.role === "user") {
       items.push({ kind: "user", index: i, msg: m });
-      continue;
-    }
+      i++;
+      // Collect all non-user messages belonging to this turn
+      const turnStartIdx = i;
+      while (
+        i < messages.length &&
+        messages[i].role !== "user" &&
+        !(
+          messages[i].role === "assistant" &&
+          messages[i].meta?.kind === "compact"
+        )
+      ) {
+        i++;
+      }
+      const turnMsgs = messages.slice(turnStartIdx, i);
+      const isLastTurn = i >= messages.length;
 
-    if (m.role === "tool") {
-      if (m.tool_call_id && consumedToolIds.has(m.tool_call_id)) continue;
-      const meta = m.meta?.kind === "tool" ? m.meta : undefined;
-      const inferred = inferToolOk(meta?.toolName || "tool", m.content, meta);
-      const step: TimelineStep = {
-        id: m.tool_call_id || `orphan-${i}`,
-        toolName: meta?.toolName || "tool",
-        rawArgs: meta?.args ? JSON.stringify(meta.args) : "",
-        args: meta?.args || {},
-        status: inferred.denied ? "denied" : inferred.ok ? "done" : "error",
-        output: m.content,
-        exitCode: inferred.exitCode,
-        durationMs: meta?.durationMs,
-        diff: meta?.diff,
-        direct: meta?.direct,
+      // Identify the final assistant report of this turn (last assistant with text & no tool_calls)
+      let finalRelIdx = -1;
+      for (let k = turnMsgs.length - 1; k >= 0; k--) {
+        const tm = turnMsgs[k];
+        if (
+          tm.role === "assistant" &&
+          !tm.tool_calls?.length &&
+          tm.content.trim()
+        ) {
+          finalRelIdx = k;
+          break;
+        }
+      }
+
+      const rawEntries: WorkEntry[] = [];
+      let isDirectOnly = turnMsgs.length > 0;
+      let hasAnyTool = false;
+
+      const pushStep = (step: TimelineStep) => {
+        hasAnyTool = true;
+        if (!step.direct) isDirectOnly = false;
+        rawEntries.push({ kind: "tool", step });
       };
-      pushActivitySteps(`orphan-${i}`, [step], false, !!meta?.direct);
-      continue;
-    }
 
-    if (m.role === "assistant") {
-      if (m.meta?.kind === "compact") {
-        items.push({
-          kind: "compact",
-          index: i,
-          msg: m,
-          isLast: i === lastIndex,
-        });
-        continue;
-      }
+      for (let k = 0; k < turnMsgs.length; k++) {
+        const tm = turnMsgs[k];
+        const absIdx = turnStartIdx + k;
+        if (tm.role === "system") continue;
 
-      const hasVisibleText = Boolean(m.content?.trim() || m.reasoning?.trim());
-      if (hasVisibleText) {
-        items.push({
-          kind: "assistant",
-          index: i,
-          msg: m,
-          isLast: i === lastIndex && !m.tool_calls?.length,
-        });
-      }
+        if (tm.role === "tool") {
+          if (tm.tool_call_id && consumedToolIds.has(tm.tool_call_id)) continue;
+          const meta = tm.meta?.kind === "tool" ? tm.meta : undefined;
+          const inferred = inferToolOk(
+            meta?.toolName || "tool",
+            tm.content,
+            meta,
+          );
+          pushStep({
+            id: tm.tool_call_id || `orphan-${absIdx}`,
+            toolName: meta?.toolName || "tool",
+            rawArgs: meta?.args ? JSON.stringify(meta.args) : "",
+            args: meta?.args || {},
+            status: inferred.denied ? "denied" : inferred.ok ? "done" : "error",
+            output: tm.content,
+            exitCode: inferred.exitCode,
+            durationMs: meta?.durationMs,
+            diff: meta?.diff,
+            direct: meta?.direct,
+            imageDataUrl: meta?.imageDataUrl,
+          });
+          continue;
+        }
 
-      if (m.tool_calls?.length) {
-        const steps: TimelineStep[] = [];
-        let isDirectGroup = false;
-        for (const call of m.tool_calls) {
-          consumedToolIds.add(call.id);
-          const resultMsg = toolResults.get(call.id);
-          const args = safeParseArgs(call.function.arguments);
-          if (resultMsg) {
-            const meta =
-              resultMsg.meta?.kind === "tool" ? resultMsg.meta : undefined;
-            if (meta?.direct) isDirectGroup = true;
-            const inferred = inferToolOk(
-              call.function.name,
-              resultMsg.content,
-              meta,
-            );
-            steps.push({
-              id: call.id,
-              toolName: call.function.name,
-              rawArgs: call.function.arguments,
-              args: meta?.args || args,
-              status: inferred.denied
-                ? "denied"
-                : inferred.ok
-                  ? "done"
-                  : "error",
-              output: resultMsg.content,
-              exitCode: inferred.exitCode,
-              durationMs: meta?.durationMs,
-              diff: meta?.diff,
-              direct: meta?.direct,
-            });
-          } else {
-            const live = liveSteps.find((s) => s.id === call.id);
-            if (live?.direct) isDirectGroup = true;
-            steps.push({
-              id: call.id,
-              toolName: call.function.name,
-              rawArgs: call.function.arguments,
-              args,
-              status: live ? live.status : "running",
-              output: live?.output || "",
-              exitCode: live?.exitCode,
-              durationMs: live?.durationMs,
-              diff: live?.diff,
-              direct: live?.direct,
+        if (tm.role === "assistant") {
+          // Fold reasoning into the turn's unified work entries (even for the final report!)
+          if (tm.reasoning?.trim()) {
+            isDirectOnly = false;
+            rawEntries.push({
+              kind: "thinking",
+              id: `think-${absIdx}`,
+              text: tm.reasoning.trim(),
+              durationMs: tm.reasoningMs,
             });
           }
-        }
-        pushActivitySteps(
-          `act-${i}`,
-          steps,
-          steps.some(
-            (s) => s.status === "running" || s.status === "pending_approval",
-          ),
-          isDirectGroup,
-        );
-      }
-    }
-  }
 
-  // Append any live steps not yet committed to thread.messages
-  const unseenLive = liveSteps.filter((ls) => !consumedToolIds.has(ls.id));
-  if (unseenLive.length) {
-    const steps: TimelineStep[] = unseenLive.map((ls) => ({
-      id: ls.id,
-      toolName: ls.call.function.name,
-      rawArgs: ls.call.function.arguments,
-      args: safeParseArgs(ls.call.function.arguments),
-      status: ls.status,
-      output: ls.output,
-      exitCode: ls.exitCode,
-      durationMs: ls.durationMs,
-      diff: ls.diff,
-      direct: ls.direct,
-    }));
-    pushActivitySteps(
-      `live-${unseenLive[0].id}`,
-      steps,
-      steps.some(
-        (s) => s.status === "running" || s.status === "pending_approval",
-      ),
-      unseenLive.every((s) => s.direct),
-    );
+          // Intermediate prose before the final report also folds into the work tray!
+          if (k !== finalRelIdx && tm.content.trim()) {
+            isDirectOnly = false;
+            rawEntries.push({
+              kind: "note",
+              id: `note-${absIdx}`,
+              content: tm.content.trim(),
+            });
+          }
+
+          if (tm.tool_calls?.length) {
+            for (const call of tm.tool_calls) {
+              consumedToolIds.add(call.id);
+              const resultMsg = toolResults.get(call.id);
+              const args = safeParseArgs(call.function.arguments);
+              if (resultMsg) {
+                const meta =
+                  resultMsg.meta?.kind === "tool" ? resultMsg.meta : undefined;
+                const inferred = inferToolOk(
+                  call.function.name,
+                  resultMsg.content,
+                  meta,
+                );
+                pushStep({
+                  id: call.id,
+                  toolName: call.function.name,
+                  rawArgs: call.function.arguments,
+                  args: meta?.args || args,
+                  status: inferred.denied
+                    ? "denied"
+                    : inferred.ok
+                      ? "done"
+                      : "error",
+                  output: resultMsg.content,
+                  exitCode: inferred.exitCode,
+                  durationMs: meta?.durationMs,
+                  diff: meta?.diff,
+                  direct: meta?.direct,
+                  imageDataUrl: meta?.imageDataUrl,
+                });
+              } else {
+                const live = liveSteps.find((s) => s.id === call.id);
+                pushStep({
+                  id: call.id,
+                  toolName: call.function.name,
+                  rawArgs: call.function.arguments,
+                  args,
+                  status: live ? live.status : "running",
+                  output: live?.output || "",
+                  exitCode: live?.exitCode,
+                  durationMs: live?.durationMs,
+                  diff: live?.diff,
+                  direct: live?.direct,
+                  imageDataUrl: live?.imageDataUrl,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // Include any in-flight live steps or live reasoning on the last turn
+      if (isLastTurn) {
+        if (opts.liveReasoning?.trim()) {
+          isDirectOnly = false;
+          rawEntries.push({
+            kind: "thinking",
+            id: "live-think",
+            text: opts.liveReasoning.trim(),
+            active: true,
+          });
+        }
+        const unseenLive = liveSteps.filter(
+          (ls) => !consumedToolIds.has(ls.id),
+        );
+        for (const ls of unseenLive) {
+          pushStep({
+            id: ls.id,
+            toolName: ls.call.function.name,
+            rawArgs: ls.call.function.arguments,
+            args: safeParseArgs(ls.call.function.arguments),
+            status: ls.status,
+            output: ls.output,
+            exitCode: ls.exitCode,
+            durationMs: ls.durationMs,
+            diff: ls.diff,
+            direct: ls.direct,
+            imageDataUrl: ls.imageDataUrl,
+          });
+        }
+      }
+
+      const finalMsg = finalRelIdx >= 0 ? turnMsgs[finalRelIdx] : null;
+      const reportMeta =
+        finalMsg?.meta?.kind === "report" ? finalMsg.meta : undefined;
+      const turnLive =
+        isLastTurn &&
+        (Boolean(opts.busy) ||
+          rawEntries.some(
+            (e) =>
+              (e.kind === "thinking" && e.active) ||
+              (e.kind === "tool" &&
+                (e.step.status === "running" ||
+                  e.step.status === "pending_approval")),
+          ));
+
+      if (rawEntries.length > 0) {
+        const compressed = compressEntries(rawEntries, mergeReads);
+        items.push({
+          kind: "turn_work",
+          id: `turn-${turnStartIdx}`,
+          entries: compressed,
+          live: turnLive,
+          direct: hasAnyTool && isDirectOnly && !finalMsg,
+          completedReport: Boolean(finalMsg) && !turnLive,
+          turnDurationMs: reportMeta?.turnDurationMs,
+          startedAt: turnLive ? opts.turnStartedAt : undefined,
+        });
+      }
+
+      if (finalMsg) {
+        items.push({
+          kind: "assistant",
+          index: turnStartIdx + finalRelIdx,
+          msg: finalMsg,
+        });
+      }
+      continue;
+    }
+
+    // Standalone assistant/tool messages without a preceding user message
+    if (m.role === "assistant" && m.content.trim()) {
+      items.push({ kind: "assistant", index: i, msg: m });
+    }
+    i++;
   }
 
   return items;

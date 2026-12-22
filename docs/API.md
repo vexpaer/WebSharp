@@ -1,4 +1,6 @@
-# 0.2.0 接口与限制
+# Web# 0.3.0 接口与限制
+
+> **品牌说明**：原 Positron 平台已正式更名为 **Web#**。为保持冻结协议 v2 十年向后兼容，底层通信信封（`positron.*`）、本机主机名（`dev.positron.runtime`）与 `@positron/sdk` 包名保持永久兼容不变。
 
 开发版统一使用[操作表](../contracts/request.schema.json)声明的控制协议版本 2（对外遵循 Additive-Only 演进，仅追加字段与操作）。版本不符时返回 `VERSION_MISMATCH`。
 

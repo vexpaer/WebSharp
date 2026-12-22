@@ -69,7 +69,7 @@ export function useDeckSave(deck: Deck) {
       const destination = as ? null : previous;
       const conflict = "磁盘文件已变更，请用 Ctrl+Shift+S 另存副本";
       if (destination && "path" in destination) {
-        if (!rt) throw Error("请重新连接 Positron，或另存副本");
+        if (!rt) throw Error("请重新连接 Web#，或另存副本");
         const ref = { path: destination.path };
         const blob = await exportDeck(deck);
         if ((await rt.fs.stat(ref)).modifiedAt !== destination.modified)
@@ -170,7 +170,7 @@ export function useDeckSave(deck: Deck) {
             throw Error("请选择 PPTX 演示文稿");
           const { modifiedAt } = await rt.fs.stat({ path });
           const blob = await new Response(await rt.fs.read({ path })).blob();
-          await open(new File([blob], path.split("\\").pop()!), {
+          await open(new File([blob], path.split(/[\\/]/).pop()!), {
             path,
             modified: modifiedAt,
           });

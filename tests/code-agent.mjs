@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mkdirSync } from "node:fs";
-const browser = await chromium.launch({ channel: "chromium" });
+const browser = await chromium.launch(
+  process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH }
+    : { channel: "chromium" },
+);
 const errors = [];
 mkdirSync("dist/qa", { recursive: true });
 async function page(name) {

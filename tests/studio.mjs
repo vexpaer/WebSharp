@@ -4,7 +4,11 @@ import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import JSZip from "jszip";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({ channel: "chromium" });
+const browser = await chromium.launch(
+  process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH }
+    : { channel: "chromium" },
+);
 const errors = [];
 const dir = resolve("dist/qa");
 mkdirSync(dir, { recursive: true });

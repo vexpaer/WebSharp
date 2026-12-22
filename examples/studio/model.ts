@@ -54,7 +54,7 @@ export async function request(
       if (signal.aborted) throw e;
       throw Error(
         local(url)
-          ? "无法直连本机服务，请检查端口、跨域设置或连接 Positron 并启用本机通道"
+          ? "无法直连本机服务，请检查端口、跨域设置或连接 Web# 并启用本机通道"
           : "无法连接，请检查接口地址和 CORS 设置",
       );
     }

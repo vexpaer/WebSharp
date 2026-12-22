@@ -336,7 +336,7 @@ export function Consent() {
   if (!intent)
     return (
       <main className="consent">
-        <h1>Positron</h1>
+        <h1>Web#</h1>
       </main>
     );
   const { op, origin, params, identity } = intent;
@@ -364,7 +364,7 @@ export function Consent() {
     <main
       className="consent"
       lang={lang}
-      aria-label={"Positron · " + categoryName(intent.category, t)}
+      aria-label={"Web# · " + categoryName(intent.category, t)}
     >
       <div className="request">
         <div className="symbol">

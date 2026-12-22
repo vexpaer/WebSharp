@@ -441,7 +441,7 @@ function Video() {
             <button
               onClick={() => run(async () => files([await nativeFile(rt)]))}
             >
-              从 Positron 导入
+              从 Web# 导入
             </button>
           )}
           <div className="assets">

@@ -27,7 +27,14 @@ function Example() {
     [api, url] = useState(""),
     [prompt, question] = useState("");
   const [page, setPage] = useState(0);
-  useEffect(()=>autoConnect((s,level)=>{set(s);status(level);}),[]);
+  useEffect(
+    () =>
+      autoConnect((s, level) => {
+        set(s);
+        status(level);
+      }),
+    [],
+  );
   const box = useRef<HTMLDivElement>(null);
   const run = (f: () => Promise<unknown>) => {
     error("");
@@ -145,12 +152,17 @@ function Example() {
       )}
       {!rt ? (
         <p className="card">
-          Connecting automatically. Allow the first request in Positron. If no prompt appears, check site or file access.
+          Connecting automatically. Allow the first request in Web#. If no
+          prompt appears, check site or file access.
         </p>
       ) : (
         <>
           <div className="row">
-            <code>{location.protocol === "file:" ? location.pathname : location.origin}</code>
+            <code>
+              {location.protocol === "file:"
+                ? location.pathname
+                : location.origin}
+            </code>
             <b>{state}</b>
           </div>
           {workspace ? (
@@ -177,9 +189,11 @@ function Example() {
                   value={shell}
                   onChange={(e) => choose(e.target.value as typeof shell)}
                 >
-                  {["powershell", "cmd", "bash", "wsl"].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
+                  {["powershell", "cmd", "bash", "zsh", "sh", "wsl"].map(
+                    (x) => (
+                      <option key={x}>{x}</option>
+                    ),
+                  )}
                 </select>
                 <button
                   onClick={() =>
@@ -201,20 +215,24 @@ function Example() {
               <div ref={box} style={{ overflow: "auto" }} />
               {dir && (
                 <div className="actions">
-                  {rows.map((x) => (
-                    <button
-                      key={x}
-                      onClick={() =>
-                        run(async () =>
-                          x.endsWith("/")
-                            ? list(dir + "\\" + x.slice(0, -1))
-                            : load(dir + "\\" + x),
-                        )
-                      }
-                    >
-                      {x}
-                    </button>
-                  ))}
+                  {rows.map((x) => {
+                    const sep = dir.includes("\\") ? "\\" : "/";
+                    const child = dir.replace(/[\\/]+$/, "") + sep;
+                    return (
+                      <button
+                        key={x}
+                        onClick={() =>
+                          run(async () =>
+                            x.endsWith("/")
+                              ? list(child + x.slice(0, -1))
+                              : load(child + x),
+                          )
+                        }
+                      >
+                        {x}
+                      </button>
+                    );
+                  })}
                   {cursor && (
                     <button onClick={() => run(() => list(dir, cursor))}>
                       Next page

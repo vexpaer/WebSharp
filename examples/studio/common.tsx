@@ -41,12 +41,14 @@ export function errorText(e: unknown) {
     switch (e.code) {
       case "NOT_CONNECTED":
       case "HOST_MISSING":
-        return "无法连接本机服务。请重新运行「快速启动」，或检查 Positron 扩展是否已启用。";
+        return "无法连接本机服务。请重新运行「快速启动」，或检查 Web# 扩展是否已启用。";
       case "INACTIVE_TAB":
       case "USER_GESTURE_REQUIRED":
         return "请回到当前页面，再点一次。";
       case "DENIED":
-        return "未获许可。你可以在 Positron 管理中心查看网站权限。";
+        return "未获许可。你可以在 Web# 管理中心查看网站权限。";
+      case "SANDBOX_RESTRICTED":
+        return "当前运行于 OS 沙箱模式，已拦截宿主机绝对路径访问。如需放开，请在 Web# 扩展管理中心手动切换为「无沙箱」。";
       case "BUSY":
         return "请先完成正在进行的操作。";
       case "REVOKED":
@@ -181,6 +183,8 @@ export function Menu({
 type Runtime = {
   rt?: Session;
   mode: string;
+  sandboxMode: "sandbox" | "unsandboxed" | "";
+  platform: string;
   notice: (text: string) => void;
   run: (f: () => Promise<unknown>) => void;
   app: App;
@@ -192,6 +196,10 @@ export function mount(app: App, View: ComponentType) {
   function Root() {
     const [rt, session] = useState<Session>(),
       [mode, access] = useState(""),
+      [sandboxMode, setSandboxMode] = useState<"sandbox" | "unsandboxed" | "">(
+        "",
+      ),
+      [platform, setPlatform] = useState(""),
       [text, notice] = useState(""),
       [modal, settings] = useState(false),
       [busy, wait] = useState(false);
@@ -200,6 +208,18 @@ export function mount(app: App, View: ComponentType) {
         autoConnect((s, level) => {
           session(s);
           access(level);
+          if (!s) {
+            setSandboxMode("");
+            setPlatform("");
+          } else {
+            void s
+              .info()
+              .then((info) => {
+                setSandboxMode(info.sandboxMode ?? "sandbox");
+                setPlatform(info.platform ?? "");
+              })
+              .catch(() => {});
+          }
         }),
       [],
     );
@@ -212,14 +232,26 @@ export function mount(app: App, View: ComponentType) {
     const run = (fn: () => Promise<unknown>) => {
       fn().catch((e) => {
         if (e?.code === "CANCELLED") return;
-        if (["SESSION_EXPIRED", "NOT_CONNECTED", "REVOKED"].includes(e?.code))
+        if (["SESSION_EXPIRED", "NOT_CONNECTED", "REVOKED"].includes(e?.code)) {
           session(undefined);
+          setSandboxMode("");
+          setPlatform("");
+        }
         notice(errorText(e));
       });
     };
     return (
       <Context.Provider
-        value={{ app, rt, mode, notice, run, settings: () => settings(true) }}
+        value={{
+          app,
+          rt,
+          mode,
+          sandboxMode,
+          platform,
+          notice,
+          run,
+          settings: () => settings(true),
+        }}
       >
         <View />
         {text && (
@@ -228,13 +260,13 @@ export function mount(app: App, View: ComponentType) {
           </button>
         )}
         {modal && (
-          <Dialog close={() => settings(false)} title="Positron 本地连接">
+          <Dialog close={() => settings(false)} title="Web# 本地连接">
             <p>
               {rt
-                ? "已连接 · " + mode
+                ? `已连接 · ${mode} · ${sandboxMode === "unsandboxed" ? "无沙箱" : "OS 沙箱"}${platform ? " · " + platform : ""}`
                 : location.protocol === "file:"
-                  ? "本地文件需要浏览器允许扩展访问文件网址。也可从「快速启动」打开测试应用。"
-                  : "页面会自动连接。若未连接，请检查扩展和本机服务，或在扩展中查看此站点是否被阻止。"}
+                  ? "本地文件需要浏览器允许 Web# 扩展访问文件网址。也可从「快速启动」打开测试应用。"
+                  : "页面会自动连接。若未连接，请检查 Web# 扩展和本机服务，或在扩展中查看此站点是否被阻止。"}
             </p>
             <code style={{ overflowWrap: "anywhere" }}>
               {location.protocol === "file:"
@@ -251,9 +283,14 @@ export function mount(app: App, View: ComponentType) {
                     if (rt) {
                       await rt.disconnect();
                       session(undefined);
+                      setSandboxMode("");
+                      setPlatform("");
                     } else {
                       const s = await connect();
-                      access((await s.info()).mode);
+                      const info = await s.info();
+                      access(info.mode);
+                      setSandboxMode(info.sandboxMode ?? "sandbox");
+                      setPlatform(info.platform ?? "");
                       session(s);
                     }
                     settings(false);
@@ -266,14 +303,14 @@ export function mount(app: App, View: ComponentType) {
                 })
               }
             >
-              {busy ? "连接中…" : rt ? "断开连接" : "连接 Positron"}
+              {busy ? "连接中…" : rt ? "断开连接" : "连接 Web#"}
             </button>
           </Dialog>
         )}
       </Context.Provider>
     );
   }
-  document.title = apps[app][0] + " · Positron";
+  document.title = apps[app][0] + " · Web#";
   document.documentElement.style.setProperty("--accent", apps[app][2]);
   document.body.classList.add(app);
   createRoot(document.getElementById("root")!).render(<Root />);
@@ -329,11 +366,7 @@ export function Header({
         )}
       </div>
       <div className="line rightBar">
-        <button
-          className="connect"
-          title="Positron 本地连接"
-          onClick={settings}
-        >
+        <button className="connect" title="Web# 本地连接" onClick={settings}>
           <Plug />
           <span>{rt ? "已连接" : "本地连接"}</span>
           {rt && <i />}
@@ -371,8 +404,10 @@ export function useProject<T>(key: string, initial: () => T) {
     [status, save] = useState("正在恢复…");
   const prev = useRef<T[]>([]),
     next = useRef<T[]>([]),
-    current = useRef(data);
-  function apply(x: T) {
+    current = useRef(data),
+    dirty = useRef(false);
+  function apply(x: T, markDirty = true) {
+    if (markDirty) dirty.current = true;
     current.current = x;
     update(x);
   }
@@ -398,18 +433,24 @@ export function useProject<T>(key: string, initial: () => T) {
   useEffect(() => {
     get<T>(key)
       .then((v) => {
-        if (v) apply(v);
+        if (v) apply(v, false);
       })
       .catch(() => notice("无法读取草稿，请及时导出"))
-      .finally(() => loaded(true));
+      .finally(() => {
+        save("已存于此设备");
+        loaded(true);
+      });
   }, []);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !dirty.current) return;
     save("保存中…");
-    const write = () =>
-      set(key, data)
+    const write = () => {
+      if (!dirty.current) return;
+      dirty.current = false;
+      void set(key, data)
         .then(() => save("已存于此设备"))
         .catch(() => save("草稿保存失败，请导出"));
+    };
     const t = setTimeout(write, 360);
     window.addEventListener("pagehide", write);
     return () => {
@@ -455,16 +496,13 @@ export function editing(e: KeyboardEvent) {
 export async function nativeFile(rt: Session) {
   const ref = await rt.fs.select({ kind: "file", access: "read" });
   const blob = await new Response(await rt.fs.read(ref)).blob();
-  return new File([blob], ref.path?.split("\\").pop() || "本地文件");
+  return new File([blob], ref.path?.split(/[\\/]/).pop() || "本地文件");
 }
 export async function saveNative(rt: Session, blob: Blob, name: string) {
   const dir = await rt.fs.select({ kind: "directory", access: "create" });
   if (!dir.path || /[<>:"/\\|?*]/.test(name)) throw Error("请使用有效的文件名");
-  await blob
-    .stream()
-    .pipeTo(
-      await rt.fs.write({ path: dir.path + "\\" + name }, { mode: "create" }),
-    );
+  const target = rt.fs.child(dir, name);
+  await blob.stream().pipeTo(await rt.fs.write(target, { mode: "create" }));
 }
 export function Files({
   open,
@@ -511,7 +549,7 @@ export function Files({
             run(pickNative ?? (async () => open(await nativeFile(rt))))
           }
         >
-          通过 Positron 打开…
+          通过 Web# 打开…
         </button>
       )}
       {extra}

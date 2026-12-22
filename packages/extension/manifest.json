@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Positron",
-  "version": "0.2.0",
-  "description": "Connect a trusted local HTML file or HTTPS site to your local Positron runtime.",
+  "name": "Web#",
+  "version": "0.3.0",
+  "description": "Connect a trusted local HTML file or HTTPS site to your local Web# runtime.",
   "permissions": [
     "nativeMessaging",
     "storage",

@@ -1,0 +1,94 @@
+name: Release Assets
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    name: Build Windows Installer (WebSharp-Setup.exe)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.1"
+      - run: npm install -g pnpm@11.5.0
+      - run: |
+          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal
+          "RUSTUP_TOOLCHAIN=1.96.0-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
+          "C:\mingw64\bin" >> $env:GITHUB_PATH
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:web
+      - run: pnpm package:windows
+      - name: Upload Windows release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Web# $tag" --generate-notes
+          }
+          gh release upload $tag `
+            release\WebSharp-Setup.exe `
+            release\Positron-Setup.exe `
+            release\Positron-Windows-x64.zip `
+            release\WebSharp-Studio.zip `
+            release\extension.zip `
+            dist\positron-firefox.xpi `
+            --clobber
+
+  linux-release:
+    name: Build Linux Packages (.deb / .tar.gz)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g pnpm@11.5.0
+      - run: rustup toolchain install stable --profile minimal
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:web
+      - run: cargo build --workspace --release --locked
+      - run: pnpm package:linux
+      - name: Upload Linux release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Web# $TAG" --generate-notes
+          gh release upload "$TAG" release/linux/*.deb release/linux/*.tar.gz --clobber
+
+  macos-release:
+    name: Build macOS Bundle (.dmg)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g pnpm@11.5.0
+      - run: rustup toolchain install stable --profile minimal
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:web
+      - run: cargo build --workspace --release --locked
+      - run: pnpm package:macos
+      - name: Upload macOS release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Web# $TAG" --generate-notes
+          gh release upload "$TAG" release/macos/*.dmg --clobber

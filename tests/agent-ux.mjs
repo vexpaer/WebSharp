@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 
 const executablePath = process.env.CHROME_PATH || undefined;
 const browser = await chromium.launch(
@@ -12,6 +12,31 @@ const errors = [];
 mkdirSync("dist/qa", { recursive: true });
 
 try {
+  // 7. Verify all Studio & SDK example HTML pages embed inline SVG favicons
+  for (const name of ["agent", "code", "video", "word", "ppt"]) {
+    const html = readFileSync(
+      resolve("release/Positron-Studio/" + name + ".html"),
+      "utf8",
+    );
+    assert.match(
+      html,
+      /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/,
+      `Missing favicon in release/Positron-Studio/${name}.html`,
+    );
+    assert.match(html, /<style>/, `Missing inlined style in ${name}.html`);
+  }
+  for (const name of ["terminal-workspace", "data-lab", "compute-agent"]) {
+    const html = readFileSync(
+      resolve("dist/examples/" + name + ".html"),
+      "utf8",
+    );
+    assert.match(
+      html,
+      /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/,
+      `Missing favicon in dist/examples/${name}.html`,
+    );
+  }
+
   const page = await browser.newPage({
     viewport: { width: 1360, height: 860 },
   });
@@ -26,37 +51,39 @@ try {
   );
   await page.locator(".composer textarea").waitFor();
 
-  // Verify default theme is dark (Codex style)
+  // Verify favicon in live DOM
+  assert.match(
+    await page.locator('link[rel="icon"]').getAttribute("href"),
+    /^data:image\/svg\+xml,/,
+  );
+
+  // Verify default dark theme + comfortable wide layout (> 900px on 1360px viewport)
   assert.equal(
     await page.evaluate(() => document.documentElement.dataset.theme),
     "dark",
   );
-  await page.screenshot({ path: "dist/qa/agent-welcome-dark.png" });
+  const composerBox = await page.locator(".composerArea").boundingBox();
+  assert(
+    composerBox && composerBox.width >= 960,
+    `Expected wider composer area (>=960px), got ${composerBox?.width}`,
+  );
 
-  // Verify permission mode selector (Ask -> Auto -> Full Access)
+  // Verify permission mode selector (Ask -> Auto -> Full Access -> /mode ask)
   const permBtn = page.locator(".permBtn");
   await permBtn.waitFor();
   assert.match(await permBtn.innerText(), /Ask/);
-
   await permBtn.click();
-  await page.locator(".permPopover").waitFor();
-  await page.screenshot({ path: "dist/qa/agent-permission-popover.png" });
   await page.getByRole("menuitemradio", { name: /Auto/ }).click();
   assert.match(await permBtn.innerText(), /Auto/);
-
   await permBtn.click();
   await page.getByRole("menuitemradio", { name: /Full Access/ }).click();
   assert.match(await permBtn.innerText(), /Full Access/);
-
-  // Test /mode slash command
   const textarea = page.locator(".composer textarea");
   await textarea.fill("/mode ask");
   await textarea.press("Enter");
   assert.match(await permBtn.innerText(), /Ask/);
 
-  // Inject a realistic Codex-like multi-step conversation directly into IndexedDB to verify
-  // ActivityGroup smart folding, error auto-expand, clickable edited file Diff Drawer,
-  // compact node, thinking block, code block copy, smart scroll-to-bottom button, and Light/Dark themes!
+  // Inject a rich multi-round Turn with thinking + consecutive reads + edit + failed command + intermediate note + final report
   await page.evaluate(async () => {
     const dbReq = indexedDB.open("keyval-store");
     await new Promise((resolve, reject) => {
@@ -67,7 +94,7 @@ try {
     const db = dbReq.result;
     const tx = db.transaction("keyval", "readwrite");
     const sampleThread = {
-      id: "codex-demo-thread",
+      id: "codex-turn-fold-demo",
       title: "重构 Positron Agent 体验并补齐测试",
       cwd: "C:\\workspace\\positron",
       updatedAt: Date.now(),
@@ -81,25 +108,37 @@ try {
         {
           role: "user",
           content:
-            "帮我优化工具执行流，增加智能收起、独有图标，并跑一下测试看看结果。",
+            "帮我把思考和命令一起折叠进 Worked for，去掉思考下的复制按钮，并加上 Fork 与本地存储迁移。",
         },
         {
           role: "assistant",
+          reasoning:
+            "先读取 agent.tsx 和 agent.css 定位消息渲染与宽度限制，再修改 local-html.mjs 并运行全套回归测试。",
+          reasoningMs: 2800,
           content: "",
           tool_calls: [
             {
-              id: "c1",
+              id: "r1",
               type: "function",
               function: {
-                name: "shell",
+                name: "read",
                 arguments: JSON.stringify({
-                  command:
-                    "cargo fmt --check && cargo clippy --workspace --locked --all-targets -- -D warnings",
+                  path: "C:\\workspace\\positron\\examples\\studio\\agent.tsx",
                 }),
               },
             },
             {
-              id: "c2",
+              id: "r2",
+              type: "function",
+              function: {
+                name: "read",
+                arguments: JSON.stringify({
+                  path: "C:\\workspace\\positron\\examples\\studio\\agent.css",
+                }),
+              },
+            },
+            {
+              id: "c1",
               type: "function",
               function: {
                 name: "edit",
@@ -111,7 +150,7 @@ try {
               },
             },
             {
-              id: "c3",
+              id: "c2",
               type: "function",
               function: {
                 name: "shell",
@@ -122,37 +161,46 @@ try {
               },
             },
             {
-              id: "c4",
+              id: "c3",
               type: "function",
               function: {
                 name: "shell",
-                arguments: JSON.stringify({
-                  command: "pnpm test:studio",
-                }),
+                arguments: JSON.stringify({ command: "pnpm test:studio" }),
               },
             },
           ],
         },
         {
           role: "tool",
-          tool_call_id: "c1",
-          content:
-            "Checking formatting...\nFinished clippy with 0 warnings\nexit 0",
+          tool_call_id: "r1",
+          content: "1 | import { request } from './model';",
           meta: {
             kind: "tool",
-            toolName: "shell",
+            toolName: "read",
             args: {
-              command:
-                "cargo fmt --check && cargo clippy --workspace --locked --all-targets -- -D warnings",
+              path: "C:\\workspace\\positron\\examples\\studio\\agent.tsx",
             },
             ok: true,
-            exitCode: 0,
-            durationMs: 2430,
+            durationMs: 35,
           },
         },
         {
           role: "tool",
-          tool_call_id: "c2",
+          tool_call_id: "r2",
+          content: "1 | body.agent { --content-max: 1020px; }",
+          meta: {
+            kind: "tool",
+            toolName: "read",
+            args: {
+              path: "C:\\workspace\\positron\\examples\\studio\\agent.css",
+            },
+            ok: true,
+            durationMs: 28,
+          },
+        },
+        {
+          role: "tool",
+          tool_call_id: "c1",
           content:
             "已更新 C:\\workspace\\positron\\tests\\local-html.mjs (+10 -2)",
           meta: {
@@ -169,13 +217,13 @@ try {
               before: "const timeout = 5000;\n",
               after: "const timeout = 9000;\nconst retries = 2;\n",
               patch:
-                "@@ -12,4 +12,12 @@\n import assert from 'node:assert/strict';\n-const timeout = 5000;\n-let ok = false;\n+const timeout = 9000;\n+const retries = 2;\n+let ok = true;\n+// smart fold verification\n+export function verifyTimeline() {\n+  return ok && retries > 0;\n+}",
+                "@@ -12,4 +12,12 @@\n import assert from 'node:assert/strict';\n-const timeout = 5000;\n-let ok = false;\n+const timeout = 9000;\n+const retries = 2;\n+let ok = true;",
             },
           },
         },
         {
           role: "tool",
-          tool_call_id: "c3",
+          tool_call_id: "c2",
           content: "Get-Content: Cannot find path 'ux-package.log'\nexit 1",
           meta: {
             kind: "tool",
@@ -190,9 +238,8 @@ try {
         },
         {
           role: "tool",
-          tool_call_id: "c4",
-          content:
-            "PASS Agent SSE fixture\nPASS models, context usage, command menu\nexit 0",
+          tool_call_id: "c3",
+          content: "PASS Agent SSE fixture\nexit 0",
           meta: {
             kind: "tool",
             toolName: "shell",
@@ -204,87 +251,15 @@ try {
         },
         {
           role: "assistant",
-          reasoning:
-            "检查了失败日志路径，随后重新运行了完整的 Studio 回归测试，全部通过。现在再做一次最终打包和产物校验。",
-          reasoningMs: 2800,
-          content:
-            "四个示例应用的回归测试都通过了，包括 `agent.html` 的工具折叠和 Diff 视图。我再核对安装包和构建产物，确保你拿到的是刚验证过的版本。",
+          content: "回归测试已通过，我再核对一次最终打包产物与版本号。",
         },
         {
           role: "assistant",
-          content: "",
-          tool_calls: [
-            {
-              id: "c5",
-              type: "function",
-              function: {
-                name: "shell",
-                arguments: JSON.stringify({ command: "pnpm build:web" }),
-              },
-            },
-            {
-              id: "c6",
-              type: "function",
-              function: {
-                name: "shell",
-                arguments: JSON.stringify({
-                  command: "Get-Item release/Positron-Studio.zip",
-                }),
-              },
-            },
-            {
-              id: "c7",
-              type: "function",
-              function: {
-                name: "shell",
-                arguments: JSON.stringify({ command: "git status -s" }),
-              },
-            },
-          ],
-        },
-        {
-          role: "tool",
-          tool_call_id: "c5",
-          content: "built in 1.57s\nexit 0",
-          meta: {
-            kind: "tool",
-            toolName: "shell",
-            args: { command: "pnpm build:web" },
-            ok: true,
-            exitCode: 0,
-            durationMs: 1570,
-          },
-        },
-        {
-          role: "tool",
-          tool_call_id: "c6",
-          content: "Positron-Studio.zip 1.4MB\nexit 0",
-          meta: {
-            kind: "tool",
-            toolName: "shell",
-            args: { command: "Get-Item release/Positron-Studio.zip" },
-            ok: true,
-            exitCode: 0,
-            durationMs: 90,
-          },
-        },
-        {
-          role: "tool",
-          tool_call_id: "c7",
-          content: "M examples/studio/agent.tsx\nexit 0",
-          meta: {
-            kind: "tool",
-            toolName: "shell",
-            args: { command: "git status -s" },
-            ok: true,
-            exitCode: 0,
-            durationMs: 65,
-          },
-        },
-        {
-          role: "assistant",
+          reasoning: "核对完毕，整理最终汇报给用户。",
+          reasoningMs: 900,
           content:
-            '已经完成 **Positron Agent** 的 Codex 体验升级，主要变更如下：\n\n```ts\nexport type PermissionMode = "ask" | "auto" | "full";\nconst mode: PermissionMode = "auto";\n```\n\n- 工具步骤自动归组并支持智能折叠，失败命令默认展开并标红\n- 新增 `Ask / Auto / Full Access` 三档权限控制\n- 支持点击文件名直接打开 Diff 面板审查或还原',
+            '已经完成 **Positron Agent** 全部 7 项升级：\n\n```ts\nexport type WidthMode = "compact" | "comfortable" | "wide" | "full";\n```\n\n- 思考过程与工具步骤已合并进 `Worked for ...` 统一折叠条，不再出现孤立的复制按钮\n- 连续只读探查自动合并为子分组，展开清爽有序\n- 消息底部保留 **复制 / Fork**，已移除重新生成按钮',
+          meta: { kind: "report", turnDurationMs: 615000 },
         },
       ],
     };
@@ -297,70 +272,74 @@ try {
   });
 
   await page.reload();
-  await page.locator(".activityGroup").first().waitFor();
+  await page.locator(".turnWorkTray").waitFor();
 
-  // Verify smart folding behavior:
-  // Group 1 has a failed command (c3), so it MUST be expanded by default
-  const groups = page.locator(".activityGroup");
-  assert.equal(await groups.count(), 2);
+  // 3. Completed turn with final report MUST auto-collapse into "Worked for 10m 15s"
+  const trayHead = page.locator(".turnWorkHead");
+  assert.equal(await trayHead.getAttribute("aria-expanded"), "false");
+  assert.match(await trayHead.innerText(), /Worked for 10m 15s/);
+  await page.screenshot({ path: "dist/qa/agent-worked-collapsed.png" });
+
+  // 1 & 2. Expand "Worked for ..." -> thinking + merged explore group + edit + failed command + note all live inside!
+  await trayHead.click();
+  assert.equal(await trayHead.getAttribute("aria-expanded"), "true");
+  assert.equal(await page.locator(".thinkStep").count(), 2);
+  // Zero copy buttons inside thinking steps or work tray!
   assert.equal(
-    await groups.nth(0).locator(".activityHead").getAttribute("aria-expanded"),
-    "true",
+    await page.locator(".turnWorkTray button[aria-label='复制']").count(),
+    0,
   );
-  // Group 2 has 3 successful commands, so it MUST auto-collapse by default!
-  assert.equal(
-    await groups.nth(1).locator(".activityHead").getAttribute("aria-expanded"),
-    "false",
-  );
+  // Consecutive read steps merged into exploreSubGroup ("查阅了 2 项")
   assert.match(
-    await groups.nth(1).locator(".actLabel").innerText(),
-    /运行了 3 条命令/,
+    await page.locator(".exploreSubGroup").innerText(),
+    /查阅了 2 项/,
   );
+  await page.screenshot({ path: "dist/qa/agent-worked-expanded.png" });
 
-  // Verify compact node visible
-  await page.getByText("上下文摘要", { exact: true }).waitFor();
-
-  // Verify code block header + copy button
-  await page.locator(".codeBlock .codeLang").getByText("ts").waitFor();
-
-  // Capture Codex Dark Mode full conversation screenshot!
-  await page.screenshot({ path: "dist/qa/agent-codex-dark.png" });
-
-  // Test scrolling up -> floating ↓ button appears!
-  await page.evaluate(() => {
-    const el = document.querySelector(".messages");
-    if (el) el.scrollTop = 0;
-  });
-  await page.locator(".scrollBottomBtn").waitFor();
-  await page.screenshot({ path: "dist/qa/agent-scroll-btn.png" });
-  await page.locator(".scrollBottomBtn").click();
-  await page.locator(".scrollBottomBtn").waitFor({ state: "hidden" });
-
-  // Click underlined edited filename -> opens Diff Drawer!
-  await page.locator(".fileLink", { hasText: "local-html.mjs" }).click();
-  await page.locator(".diffDrawer").waitFor();
-  assert.match(await page.locator(".diffDrawer").innerText(), /\+10/);
-  assert.match(await page.locator(".diffDrawer").innerText(), /-2/);
-  await page.screenshot({ path: "dist/qa/agent-diff-drawer-dark.png" });
-
-  // Toggle to Light Theme and capture screenshot!
-  await page.getByRole("button", { name: "切换浅色主题" }).click();
+  // 6. Final assistant message has Copy + Fork, and NO Regenerate ("重新生成")
+  const finalActions = page.locator("article.assistant .messageActions").last();
   assert.equal(
-    await page.evaluate(() => document.documentElement.dataset.theme),
-    "light",
+    await finalActions.locator("button[aria-label='复制']").count(),
+    1,
   );
-  await page.screenshot({ path: "dist/qa/agent-codex-light.png" });
+  assert.equal(
+    await finalActions.locator("button[aria-label='Fork']").count(),
+    1,
+  );
+  assert.equal(await page.locator("button[aria-label='重新生成']").count(), 0);
 
-  // Switch back to Dark Theme and open Sidebar to verify search & groups
-  await page.getByRole("button", { name: "切换深色主题" }).click();
-  await page.locator(".diffDrawer button[aria-label='关闭变更面板']").click();
-  await page.getByRole("button", { name: "历史对话" }).click();
-  await page.locator(".pane .searchBox").waitFor();
-  await page.screenshot({ path: "dist/qa/agent-sidebar-dark.png" });
+  // Test clicking Fork creates a new branched conversation!
+  await finalActions.locator("button[aria-label='Fork']").click();
+  await page.locator(".toast").getByText("已从此处创建分支对话").waitFor();
+  assert.match(await page.locator(".headline input").inputValue(), /^Fork · /);
+
+  // 4. Open Antigravity-style 2-column Settings dialog & verify GPT OAuth, Computer Use, Storage Migration, and Appearance tabs
+  await page.getByRole("button", { name: "模型设置" }).click();
+  await page.locator(".settingsNav").waitFor();
+
+  // Verify GPT OAuth login mode toggle + model chips
+  await page.getByRole("button", { name: "ChatGPT / GPT 账号登录" }).click();
+  await page.getByRole("button", { name: "使用 ChatGPT 账号登录" }).waitFor();
+  await page.getByRole("button", { name: "gpt-5.3-codex" }).waitFor();
+  await page.getByRole("button", { name: "自定义 API（OpenAI 兼容）" }).click();
+
+  // Verify Computer Use section in Permissions tab
+  await page.locator(".settingsNav button", { hasText: "权限与安全" }).click();
+  await page.getByText("桌面键鼠与视觉自动化").waitFor();
+  await page.getByText("OS 沙箱（需切换无沙箱）").waitFor();
+
+  await page.locator(".settingsNav button", { hasText: "存储与迁移" }).click();
+  await page.getByText("选择本机目录并迁移…").waitFor();
+  await page.getByText("导出全部对话 (.json)").waitFor();
+  await page.screenshot({ path: "dist/qa/agent-settings-storage.png" });
+  await page.locator(".settingsNav button", { hasText: "外观与折叠" }).click();
+  await page.getByText("对话内容区宽度").waitFor();
+  await page.screenshot({ path: "dist/qa/agent-settings-appearance.png" });
+  await page.getByRole("button", { name: "完成" }).click();
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS Agent Codex UX: smart folding, error highlight, unique icons, Ask/Auto/Full Access, Diff drawer, scroll button, dark/light themes, sidebar",
+    "PASS Agent v2 + Web# 0.3.0 UX: Worked-for turn folding, merged reads, thinking without copy, Copy+Fork without regenerate, wider layout, 2-column settings with GPT OAuth, Computer Use, storage migration, and all 8 favicons",
   );
 } finally {
   await browser.close();

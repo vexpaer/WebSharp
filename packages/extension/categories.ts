@@ -61,8 +61,8 @@ export const categories = {
     Icon: Globe,
     title: ["Network connections", "网络连接"],
     help: [
-      "Manage requests sent through Positron by address and method. Browser requests and programs you run have their own network access.",
-      "按地址和请求方式管理通过 Positron 发出的网络请求。此开关不限制网页自行联网或已授权程序的网络访问。",
+      "Manage requests sent through Web# by address and method. Browser requests and programs you run have their own network access.",
+      "按地址和请求方式管理通过 Web# 发出的网络请求。此开关不限制网页自行联网或已授权程序的网络访问。",
     ],
   },
   system: {

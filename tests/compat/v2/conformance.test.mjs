@@ -1095,3 +1095,97 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero ap
     else globalThis.WebSocket = prevWS;
   }
 });
+
+test("Web# 0.3.0: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
+  const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
+  assert.equal(pkg.version, "0.3.0");
+
+  const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
+  assert.match(cargoToml, /^version\s*=\s*"0\.3\.0"/m);
+
+  for (const mfPath of [
+    "packages/extension/manifest.json",
+    "dist/extension/manifest.json",
+    "dist/firefox/manifest.json",
+    "dist/safari/manifest.json",
+  ]) {
+    const mf = JSON.parse(readFileSync(mfPath, "utf8"));
+    assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
+    assert.equal(mf.version, "0.3.0", `${mfPath} version must be 0.3.0`);
+  }
+
+  // Windows installer: OS-language auto-switch, Open Extensions Page button, C# 5.0 syntax
+  const setupCs = readFileSync("installer/Setup.cs", "utf8");
+  const runtimeCs = readFileSync("installer/Runtime.cs", "utf8");
+  assert.match(setupCs, /CultureInfo\.CurrentUICulture/);
+  assert.match(runtimeCs, /CultureInfo\.CurrentUICulture/);
+  assert.match(setupCs, /OpenExtensionsPage/);
+  assert.match(setupCs, /打开插件管理页面/);
+  assert.match(setupCs, /Open Extensions Page/);
+  assert.ok(
+    !setupCs.includes('"复制地址"') &&
+      !setupCs.includes('"打开浏览器"') &&
+      !setupCs.includes('"Open Browser"'),
+    "Legacy Copy Link and Open Browser buttons must be removed from Setup.cs",
+  );
+  for (const pageUrl of [
+    "edge://extensions",
+    "about:addons",
+    "opera://extensions",
+    "chrome://extensions",
+  ]) {
+    assert.ok(
+      setupCs.includes(pageUrl),
+      `Setup.cs missing browser extensions URL: ${pageUrl}`,
+    );
+  }
+  for (const [label, src] of [
+    ["Setup.cs", setupCs],
+    ["Runtime.cs", runtimeCs],
+  ]) {
+    assert.ok(
+      !src.includes('$"'),
+      `${label} must stay valid C# 5.0 (no $ interpolation)`,
+    );
+    assert.ok(
+      !/\?\./.test(src),
+      `${label} must stay valid C# 5.0 (no null-conditional ?.)`,
+    );
+    assert.ok(
+      !/\bout\s+var\b/.test(src),
+      `${label} must stay valid C# 5.0 (no out var)`,
+    );
+  }
+
+  // Single-HTML WebSharp-Studio outputs embed favicons, Web# titles, Computer Use, and GPT OAuth
+  for (const app of ["agent", "code", "video", "word", "ppt"]) {
+    const html = readFileSync(`release/WebSharp-Studio/${app}.html`, "utf8");
+    assert.match(html, /<title>Web# · /);
+    assert.match(html, /<link rel="icon" type="image\/svg\+xml"/);
+  }
+  const agentHtml = readFileSync("release/WebSharp-Studio/agent.html", "utf8");
+  assert.ok(
+    agentHtml.includes("WebSharpCU"),
+    "agent.html must embed Windows C# Computer Use worker",
+  );
+  assert.ok(
+    agentHtml.includes("computer_screenshot"),
+    "agent.html must include computer_screenshot tool",
+  );
+  assert.ok(
+    agentHtml.includes("computer_ui_tree"),
+    "agent.html must include computer_ui_tree tool",
+  );
+  assert.ok(
+    agentHtml.includes("unsandboxed"),
+    "agent.html must gate Computer Use on unsandboxed mode",
+  );
+  assert.ok(
+    agentHtml.includes("auth.openai.com/oauth/authorize"),
+    "agent.html must embed GPT OAuth PKCE authorize endpoint",
+  );
+  assert.ok(
+    agentHtml.includes("chatgpt.com/backend-api/codex/responses"),
+    "agent.html must embed Codex Responses SSE endpoint",
+  );
+});

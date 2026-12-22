@@ -222,7 +222,7 @@ try {
       );
       page.on("dialog", (d) => d.accept());
       await click(page, "文件");
-      await click(page, "通过 Positron 打开…");
+      await click(page, "通过 Web# 打开…");
       const saved = page.locator(".pptSave span").filter({ hasText: "已保存" });
       await saved.waitFor();
       await page.locator(".notes").fill("local-save-check");

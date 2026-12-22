@@ -6,6 +6,15 @@ import {
   type ToolMeta,
   safeParseArgs,
 } from "./agentTypes";
+import {
+  computerUse,
+  computerUseTools,
+  isComputerUseTool,
+} from "./agentComputerUse";
+
+export function getActiveTools(includeComputerUse: boolean) {
+  return includeComputerUse ? [...agentTools, ...computerUseTools] : agentTools;
+}
 
 export const agentTools = [
   {
@@ -178,19 +187,34 @@ export function isInsideWorkspace(
   return target.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
+export function isDangerousCommand(command: string): boolean {
+  return /\b(rm\s+-[^\n]*r[^\n]*f|Remove-Item\b[^\n]*-Recurse[^\n]*-Force|Format-Volume|Clear-Disk|del\s+\/[sq]|rd\s+\/s|git\s+reset\s+--hard|git\s+push\s+--force)\b/i.test(
+    command,
+  );
+}
+
 export function needsApproval(
   permission: PermissionMode,
   call: Tool,
   cwd: string,
   sessionAllowed: Set<string>,
+  guardDangerous = true,
 ): boolean {
-  if (permission === "full") return false;
   const name = call.function.name;
+  const args = safeParseArgs(call.function.arguments);
+  if (
+    guardDangerous &&
+    permission !== "full" &&
+    name === "shell" &&
+    isDangerousCommand(String(args.command || ""))
+  ) {
+    return true;
+  }
+  if (permission === "full") return false;
   if (sessionAllowed.has(name)) return false;
   if (permission === "ask") return true;
   // Auto mode: safe read/search/list and in-workspace edit/write run automatically;
   // shell commands and out-of-workspace operations require confirmation.
-  const args = safeParseArgs(call.function.arguments);
   if (name === "shell") return true;
   if (["list", "read", "search", "edit", "write"].includes(name)) {
     return !isInsideWorkspace(
@@ -383,15 +407,64 @@ export async function executeTool(
   signal: AbortSignal,
   onStream?: (text: string) => void,
   direct = false,
+  timeoutMs = 120000,
+  envOpts?: { sandboxMode?: string; platform?: string },
 ): Promise<{ content: string; meta: ToolMeta }> {
   const started = performance.now();
   const args = safeParseArgs(call.function.arguments);
   const name = call.function.name;
+  const platform = envOpts?.platform || "";
+  const sandboxMode = envOpts?.sandboxMode || "sandbox";
+  const isWin =
+    platform === "windows" ||
+    (!platform &&
+      (cwd.includes("\\") ||
+        /win/i.test(navigator.platform || navigator.userAgent)));
 
-  if (!cwd && name !== "shell") {
+  if (!cwd && name !== "shell" && !isComputerUseTool(name)) {
     throw Error("请先选择工作区");
   }
   signal.throwIfAborted();
+
+  if (isComputerUseTool(name)) {
+    const op = name.replace(/^computer_/, "");
+    onStream?.("正在调用常驻原生 Computer Use 引擎…");
+    const res = await computerUse.invoke(
+      rt,
+      sandboxMode,
+      platform,
+      op,
+      args,
+      signal,
+      Math.min(timeoutMs, 30000),
+    );
+    if (name === "computer_screenshot") {
+      const mime = String(res.mime || "image/jpeg");
+      const dataUrl = `data:${mime};base64,${res.dataBase64}`;
+      const summary = `已截取桌面画面 ${res.width}x${res.height}（物理分辨率 ${res.screenWidth}x${res.screenHeight}，坐标映射比例 ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)}）`;
+      return {
+        content: summary,
+        meta: {
+          kind: "tool",
+          toolName: name,
+          args,
+          ok: true,
+          durationMs: performance.now() - started,
+          imageDataUrl: dataUrl,
+        },
+      };
+    }
+    return {
+      content: JSON.stringify(res, null, 2),
+      meta: {
+        kind: "tool",
+        toolName: name,
+        args,
+        ok: res.ok !== false,
+        durationMs: performance.now() - started,
+      },
+    };
+  }
 
   switch (name) {
     case "list": {
@@ -534,24 +607,37 @@ export async function executeTool(
         typeof args.path === "string" ? args.path : ".",
         cwd,
       );
-      const escapedPat = pattern.replaceAll("'", "''");
-      const escapedTarget = target.replaceAll("'", "''");
-      const ps = [
-        "$ErrorActionPreference='SilentlyContinue'",
-        `$t='${escapedTarget}'`,
-        `$p='${escapedPat}'`,
-        "if (Test-Path -LiteralPath $t -PathType Leaf) { $files = @(Get-Item -LiteralPath $t) }",
-        "else { $files = Get-ChildItem -LiteralPath $t -Recurse -File | Where-Object { $_.FullName -notmatch '(\\\\|/)(node_modules|\\.git|target|dist|release)(\\\\|/)' -and $_.Length -lt 524288 } }",
-        "$hits = $files | Select-String -Pattern $p -SimpleMatch | Select-Object -First 80",
-        "if (!$hits) { Write-Output '未找到匹配内容' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
-      ].join("; ");
-      const job = await rt.process.shell({
-        shell: "powershell",
-        command: ps,
-        cwd: cwd || undefined,
-        lifetime: "session",
-        timeoutMs: 30000,
-      });
+      let job;
+      if (isWin) {
+        const escapedPat = pattern.replaceAll("'", "''");
+        const escapedTarget = target.replaceAll("'", "''");
+        const ps = [
+          "$ErrorActionPreference='SilentlyContinue'",
+          `$t='${escapedTarget}'`,
+          `$p='${escapedPat}'`,
+          "if (Test-Path -LiteralPath $t -PathType Leaf) { $files = @(Get-Item -LiteralPath $t) }",
+          "else { $files = Get-ChildItem -LiteralPath $t -Recurse -File | Where-Object { $_.FullName -notmatch '(\\\\|/)(node_modules|\\.git|target|dist|release)(\\\\|/)' -and $_.Length -lt 524288 } }",
+          "$hits = $files | Select-String -Pattern $p -SimpleMatch | Select-Object -First 80",
+          "if (!$hits) { Write-Output '未找到匹配内容' } else { $hits | ForEach-Object { Write-Output ($_.Path + ':' + $_.LineNumber + ': ' + $_.Line.Trim()) } }",
+        ].join("; ");
+        job = await rt.process.shell({
+          shell: "powershell",
+          command: ps,
+          cwd: cwd || undefined,
+          lifetime: "session",
+          timeoutMs: 30000,
+        });
+      } else {
+        const shEsc = (v: string) => "'" + v.replace(/'/g, "'\\''") + "'";
+        const cmd = `grep -rnF --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=target --exclude-dir=dist -- ${shEsc(pattern)} ${shEsc(target)} | head -n 80`;
+        job = await rt.process.shell({
+          shell: "bash",
+          command: cmd,
+          cwd: cwd || undefined,
+          lifetime: "session",
+          timeoutMs: 30000,
+        });
+      }
       const stop = () => void job.stop({ force: true }).catch(() => {});
       signal.addEventListener("abort", stop, { once: true });
       if (signal.aborted) stop();
@@ -581,11 +667,11 @@ export async function executeTool(
     case "shell": {
       const command = String(args.command || "");
       const job = await rt.process.shell({
-        shell: "powershell",
+        shell: isWin ? "powershell" : "bash",
         command,
         cwd: cwd || undefined,
         lifetime: "session",
-        timeoutMs: 120000,
+        timeoutMs,
       });
       const stop = () => void job.stop({ force: true }).catch(() => {});
       signal.addEventListener("abort", stop, { once: true });

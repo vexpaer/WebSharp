@@ -3,7 +3,11 @@ import { chromium } from "playwright";
 import { resolve } from "node:path";
 import JSZip from "jszip";
 import assert from "node:assert/strict";
-const browser = await chromium.launch({ channel: "chromium" });
+const browser = await chromium.launch(
+  process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH }
+    : { channel: "chromium" },
+);
 try {
   const p = await browser.newPage();
   p.setDefaultTimeout(6000);

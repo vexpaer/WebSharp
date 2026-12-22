@@ -179,7 +179,7 @@ function App() {
       <header>
         {logo}
         <div>
-          <h1>Positron</h1>
+          <h1>Web#</h1>
         </div>
         <small className={status ? "good" : "muted"} role="status">
           {status
@@ -200,11 +200,11 @@ function App() {
       </header>
       {offline && (
         <section className="card">
-          <b>{t("Positron needs to reconnect", "暂时连不上这台电脑")}</b>
+          <b>{t("Web# needs to reconnect", "暂时连不上这台电脑")}</b>
           <p>
             {t(
-              "Try again. If the issue continues, reopen Positron or run setup to repair the installation.",
-              "请重试。如果仍无法连接，重新打开 Positron 或运行安装程序修复。",
+              "Try again. If the issue continues, reopen Web# or run setup to repair the installation.",
+              "请重试。如果仍无法连接，重新打开 Web# 或运行安装程序修复。",
             )}
           </p>
           <details>
@@ -448,7 +448,7 @@ function App() {
                 </select>
               </label>
               <div className="row">
-                <span>Positron {status?.version}</span>
+                <span>Web# {status?.version}</span>
                 {status ? (
                   <button
                     onClick={() =>
@@ -487,7 +487,7 @@ function App() {
                   )}
                 </pre>
                 <a
-                  download="positron.json"
+                  download="websharp.json"
                   href={
                     "data:application/json," +
                     encodeURIComponent(

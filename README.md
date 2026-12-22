@@ -1,29 +1,33 @@
-# Positron
+# Web#（原 Positron）
 
-Windows x64 开发预览版 0.2.0。MV3 扩展为经过授权的本地 HTML 文档和 HTTPS 来源提供本机进程、交互终端、文件流和自定义后端。当前接口与权限以 [API](docs/API.md)、[公开操作表](contracts/request.schema.json)和[权限对照](reports/permission-coverage.md)为准。早期 PRD 和技术规格保留设计背景。安装包未签名。
+**Web# 0.3.0** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
 
-**只对自己控制并审查过的网页授予 Full。** 同源后续代码、第三方脚本或 XSS 都可直接以当前 Windows 用户权限执行程序、读写文件和联网。撤权不会撤销已产生的副作用。按需询问模式会复用用户在当前页面选定的文件范围。不要将 Full 授给公共演示站、公共托管域名或共享开发服务器。
+> 为保证十年向后兼容，底层通信协议信封（`positron.*`）、本机主机 ID（`dev.positron.runtime`）与本地包名 `@positron/sdk` 保持稳定不变。
+
+**默认全部站点运行在 OS 内核沙箱（`sandbox`）中；只对自己控制并审查过的网页授予 Full 或在管理中心手动开启无沙箱（`unsandboxed`）。** 同源后续代码、第三方脚本或 XSS 都可能利用已授权限操作本机。不要将 Full 或无沙箱授给公共演示站、公共托管域名或共享开发服务器。
 
 ## Windows 开发快速启动
 
-在已具备下方开发依赖的 Windows 电脑上双击 `快速启动.cmd`。每次启动都从本地工作区检查并构建运行时和扩展，调用项目安装器同步当前用户的 Chrome 版 Positron，随后打开独立的测试浏览器和 Code。已有任务会阻止替换正在使用的运行时。请先保存工作再退出旧窗口。此命令不执行 Git 拉取。
+在已具备下方开发依赖的 Windows 电脑上双击 `快速启动.cmd`。每次启动都从本地工作区检查并构建运行时和扩展，调用项目安装器同步当前用户的 Chrome 版 Web#，随后打开独立的测试浏览器和 Code。已有任务会阻止替换正在使用的运行时。请先保存工作再退出旧窗口。此命令不执行 Git 拉取。
 
 在命令行按 1–5 切换代码、Agent、文稿、演示和剪辑。应用源码保存后自动构建，按 F5 载入。扩展和 Rust 改动需要重启启动器。**每次启动使用全新的临时测试配置。** 当前测试窗口里记住的权限和网页草稿不会带到下次启动。请先导出重要内容。P 打开当前测试应用的权限管理中心，Q 关闭测试窗口。普通浏览器仍可跨会话记住选择。
 
-启动器在测试浏览器中直接响应五个独立的 `https://应用名.positron.test/` 来源。资源来自本机构建，无需开放端口或安装证书。仅在这个浏览器的测试来源中准备回环 WebSocket 所需的浏览器许可。文件、程序和终端等操作仍由 Positron 判权。日常 Chrome 中已加载的旧扩展可能需要在扩展管理页重新加载并确认 Chrome 要求的权限。
+启动器在测试浏览器中直接响应五个独立的 `https://应用名.positron.test/` 来源。资源来自本机构建，无需开放端口或安装证书。仅在这个浏览器的测试来源中准备回环 WebSocket 所需的浏览器许可。文件、程序和终端等操作仍由 Web# 判权。日常 Chrome 中已加载的旧扩展可能需要在扩展管理页重新加载并确认 Chrome 要求的权限。
 
-## Windows 安装向导
+## 安装向导（Windows / macOS / Linux）
 
-双击 <code>release/Positron-Setup.exe</code>，选择一个或多个浏览器。程序将运行时和扩展解压到当前用户的 <code>%LOCALAPPDATA%\Positron</code>，登记 Native Messaging，启动服务并检查握手。再次运行可以追加浏览器，未勾选的已有配置会保留。安装器在当前用户 Windows 启动项登记 Positron Supervisor。登录时自动运行，浏览器连接时若未启动会尝试恢复。卸载会移除该启动项。
+- **Windows**：双击 `release/WebSharp-Setup.exe`（兼容旧名 `Positron-Setup.exe`），界面自动跟随 Windows 系统语言切换中/英文。选择一个或多个浏览器安装完成后，点击**「打开插件管理页面」**即可一键直达对应浏览器的扩展管理页并加载扩展目录。
+- **macOS / Linux**：运行 `bash installer/install-unix.sh`（卸载运行 `bash installer/uninstall-unix.sh`），自动完成 Chrome / Chromium / Edge / Opera / Firefox（macOS 含 Safari）的 Native Messaging 注册与登录自启；打包使用 `pnpm package:macos` / `pnpm package:linux`。
 
-| 浏览器 | 加载方式 |
-| --- | --- |
-| Edge | 在 <code>edge://extensions</code> 开启开发人员模式并加载向导指定的目录 |
-| Opera | 在 <code>opera://extensions</code> 开启开发者模式并加载指定目录 |
-| Chrome | 在 <code>chrome://extensions</code> 开启开发者模式并加载指定目录 |
-| Firefox 140+ | 当前缺少 Mozilla 签名。正式安装需同一构建的已签名 XPI，在 <code>about:addons</code> 选择从文件安装 |
+| 浏览器 | 插件管理页 | 加载方式 |
+| --- | --- | --- |
+| Edge | `edge://extensions` | 点击安装器「打开插件管理页面」，开启开发人员模式并加载指定目录 |
+| Opera | `opera://extensions` | 点击安装器「打开插件管理页面」，开启开发者模式并加载指定目录 |
+| Chrome | `chrome://extensions` | 点击安装器「打开插件管理页面」，开启开发者模式并加载指定目录 |
+| Firefox 140+ | `about:addons` | 点击安装器「打开插件管理页面」，从文件安装已签名 `.xpi`（含 Firefox Android） |
+| Safari（macOS / iOS） | Safari → 设置 → 扩展 | 使用 [`platforms/apple/`](platforms/apple/README.md) 容器与 `dist/safari/` |
 
-Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏览器生成独立扩展 ID。Edge 独立登记。Firefox 的已签名文件可放在 EXE 旁命名为 <code>Positron-Firefox.xpi</code>，也可以在向导中选择。打包前放入 release 目录会自动嵌入。向导比对内容，由 Firefox 验证签名。不要将未签名的 ZIP 改名安装。
+Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏览器生成独立扩展 ID。Edge 独立登记。Firefox 的已签名文件可放在 EXE 旁命名为 `Positron-Firefox.xpi`，也可以在向导中选择。打包前放入 release 目录会自动嵌入。向导比对内容，由 Firefox 验证签名。不要将未签名的 ZIP 改名安装。
 
 ## 自动连接与授权
 

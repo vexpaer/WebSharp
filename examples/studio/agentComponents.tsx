@@ -24,18 +24,25 @@ import {
   GitFork,
   Clock,
   Wrench,
+  MessageSquareText,
+  Monitor,
+  Camera,
+  MousePointerClick,
+  Keyboard,
 } from "lucide-react";
 import {
   type DiffInfo,
   type PermissionMode,
   type TimelineStep,
   type Tool,
+  type WorkEntry,
   PERMISSION_INFO,
   baseName,
   describeStep,
   formatDuration,
+  formatWorkedDuration,
   safeParseArgs,
-  summarizeActivity,
+  summarizeWorkEntries,
 } from "./agentTypes";
 import { renderMarkdown } from "./agentMarkdown";
 import { Icon } from "./common";
@@ -58,35 +65,33 @@ export function ToolIcon({
   if (status === "denied") {
     return <Ban className="actIcon err" />;
   }
+  const errCls = status === "error" ? " err" : "";
   switch (name) {
     case "shell":
-      return (
-        <Terminal className={"actIcon" + (status === "error" ? " err" : "")} />
-      );
+      return <Terminal className={"actIcon" + errCls} />;
     case "edit":
-      return (
-        <Pencil className={"actIcon" + (status === "error" ? " err" : "")} />
-      );
+      return <Pencil className={"actIcon" + errCls} />;
     case "write":
       return created === false ? (
-        <Pencil className={"actIcon" + (status === "error" ? " err" : "")} />
+        <Pencil className={"actIcon" + errCls} />
       ) : (
-        <FilePlus2 className={"actIcon" + (status === "error" ? " err" : "")} />
+        <FilePlus2 className={"actIcon" + errCls} />
       );
     case "read":
-      return (
-        <FileText className={"actIcon" + (status === "error" ? " err" : "")} />
-      );
+      return <FileText className={"actIcon" + errCls} />;
     case "list":
-      return (
-        <FolderTree
-          className={"actIcon" + (status === "error" ? " err" : "")}
-        />
-      );
+      return <FolderTree className={"actIcon" + errCls} />;
     case "search":
-      return (
-        <Search className={"actIcon" + (status === "error" ? " err" : "")} />
-      );
+      return <Search className={"actIcon" + errCls} />;
+    case "computer_screenshot":
+      return <Camera className={"actIcon" + errCls} />;
+    case "computer_mouse":
+      return <MousePointerClick className={"actIcon" + errCls} />;
+    case "computer_keyboard":
+      return <Keyboard className={"actIcon" + errCls} />;
+    case "computer_windows":
+    case "computer_ui_tree":
+      return <Monitor className={"actIcon" + errCls} />;
     default:
       return status === "error" ? (
         <AlertCircle className="actIcon err" />
@@ -149,56 +154,6 @@ export function DiffView({ patch }: { patch: string }) {
           </div>
         );
       })}
-    </div>
-  );
-}
-
-export function ThinkingBlock({
-  text,
-  durationMs,
-  active,
-}: {
-  text: string;
-  durationMs?: number;
-  active?: boolean;
-}) {
-  const [open, setOpen] = useState(Boolean(active));
-  const wasActive = useRef(Boolean(active));
-
-  useEffect(() => {
-    if (wasActive.current && !active) {
-      setOpen(false);
-    }
-    wasActive.current = Boolean(active);
-  }, [active]);
-
-  return (
-    <div className={"thinkBlock" + (open ? " open" : "")}>
-      <button
-        type="button"
-        className="thinkToggle"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {active ? (
-          <Loader2 className="actIcon spin" />
-        ) : (
-          <Sparkles className="actIcon" />
-        )}
-        <span>
-          {active
-            ? "正在思考…"
-            : durationMs
-              ? `已思考 ${formatDuration(durationMs)}`
-              : "查看思考过程"}
-        </span>
-        {open ? (
-          <ChevronDown className="chev" />
-        ) : (
-          <ChevronRight className="chev" />
-        )}
-      </button>
-      {open && <div className="thinkBody">{text}</div>}
     </div>
   );
 }
@@ -370,6 +325,15 @@ function StepRow({
             <code>$ {step.args.command}</code>
           </div>
         )}
+        {step.imageDataUrl && (
+          <div className="cuShotWrap">
+            <img
+              className="cuShotImg"
+              src={step.imageDataUrl}
+              alt="桌面截屏预览"
+            />
+          </div>
+        )}
         {step.diff ? (
           <>
             <DiffView patch={step.diff.patch} />
@@ -386,104 +350,295 @@ function StepRow({
   );
 }
 
-export function ActivityGroupView({
+function ThinkingRow({
+  text,
+  durationMs,
+  active,
+}: {
+  text: string;
+  durationMs?: number;
+  active?: boolean;
+}) {
+  const [open, setOpen] = useState(Boolean(active));
+  const wasActive = useRef(Boolean(active));
+
+  useEffect(() => {
+    if (wasActive.current && !active) setOpen(false);
+    wasActive.current = Boolean(active);
+  }, [active]);
+
+  return (
+    <details
+      className={"stepItem thinkStep" + (active ? " isRunning" : "")}
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary className="stepSummary">
+        {active ? (
+          <Loader2 className="actIcon spin" />
+        ) : (
+          <Sparkles className="actIcon" />
+        )}
+        <span className="stepText">
+          <span className="stepVerb">
+            {active
+              ? "正在思考…"
+              : durationMs
+                ? `已思考 ${formatDuration(durationMs)}`
+                : "思考过程"}
+          </span>
+        </span>
+      </summary>
+      <div className="thinkInlineBody">{text}</div>
+    </details>
+  );
+}
+
+function ExploreSubGroup({
   steps,
-  live,
-  direct,
   onOpenDiff,
 }: {
   steps: TimelineStep[];
-  live: boolean;
-  direct: boolean;
   onOpenDiff?: (path: string) => void;
 }) {
-  const summary = useMemo(() => summarizeActivity(steps), [steps]);
-  const [expanded, setExpanded] = useState(
-    live || direct || summary.failedCount > 0,
+  const [open, setOpen] = useState(false);
+  const targets = steps
+    .map((s) => {
+      if (s.toolName === "search") return `"${String(s.args.pattern || "")}"`;
+      return baseName(String(s.args.path || "")) || "工作区";
+    })
+    .filter(Boolean);
+  const preview =
+    targets.slice(0, 3).join(", ") + (targets.length > 3 ? " …" : "");
+
+  return (
+    <details
+      className="stepItem exploreSubGroup"
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary className="stepSummary">
+        <FolderTree className="actIcon" />
+        <span className="stepText">
+          <span className="stepVerb">查阅了 {steps.length} 项</span>
+          {preview && (
+            <>
+              {" "}
+              <span className="stepTarget">{preview}</span>
+            </>
+          )}
+        </span>
+      </summary>
+      <div className="subRail">
+        {steps.map((s) => (
+          <StepRow
+            key={s.id}
+            step={s}
+            defaultOpen={false}
+            onOpenDiff={onOpenDiff}
+          />
+        ))}
+      </div>
+    </details>
   );
+}
+
+function NoteRow({ content }: { content: string }) {
+  return (
+    <div className="noteStep">
+      <MessageSquareText className="actIcon" />
+      <div className="noteBody">
+        <MarkdownView content={content} />
+      </div>
+    </div>
+  );
+}
+
+export function TurnWorkTray({
+  entries,
+  live,
+  direct,
+  completedReport,
+  turnDurationMs,
+  startedAt,
+  autoFoldTurn,
+  onOpenDiff,
+}: {
+  entries: WorkEntry[];
+  live: boolean;
+  direct: boolean;
+  completedReport: boolean;
+  turnDurationMs?: number;
+  startedAt?: number;
+  autoFoldTurn: boolean;
+  onOpenDiff?: (path: string) => void;
+}) {
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!live || !startedAt) {
+      setElapsedMs(0);
+      return;
+    }
+    const tick = () => setElapsedMs(Math.max(0, performance.now() - startedAt));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [live, startedAt]);
+
+  const summary = useMemo(
+    () =>
+      summarizeWorkEntries(entries, {
+        completedReport,
+        turnDurationMs,
+        live,
+      }),
+    [entries, completedReport, turnDurationMs, live],
+  );
+
+  // When a turn completes its final report and autoFoldTurn is on, collapse everything cleanly
+  // into a single "Worked for Xs" bar. While running, keep expanded to show live progress.
+  const initialExpanded = live
+    ? true
+    : direct
+      ? true
+      : completedReport && autoFoldTurn
+        ? false
+        : summary.failedCount > 0;
+
+  const [expanded, setExpanded] = useState(initialExpanded);
   const userToggled = useRef(false);
   const wasLive = useRef(live);
+  const wasCompleted = useRef(completedReport);
 
   useEffect(() => {
     if (live) {
       if (!userToggled.current) setExpanded(true);
-    } else if (wasLive.current && !live) {
-      // Smart auto-collapse: collapse cleanly on success, keep open on failure or direct /run
+    } else if (
+      (wasLive.current && !live) ||
+      (!wasCompleted.current && completedReport)
+    ) {
       if (!userToggled.current) {
-        setExpanded(direct || summary.failedCount > 0);
+        if (direct) setExpanded(true);
+        else if (completedReport && autoFoldTurn) setExpanded(false);
+        else setExpanded(summary.failedCount > 0);
       }
     }
     wasLive.current = live;
-  }, [live, direct, summary.failedCount]);
+    wasCompleted.current = completedReport;
+  }, [live, direct, completedReport, autoFoldTurn, summary.failedCount]);
 
-  // Single direct /run command or single step: render streamlined without redundant double nesting
-  if (steps.length === 1 && direct) {
+  // Direct single `/run` command with no assistant report renders streamlined & open
+  if (direct && entries.length === 1 && entries[0].kind === "tool") {
     return (
       <div className="activityGroup singleDirect">
-        <StepRow step={steps[0]} defaultOpen={true} onOpenDiff={onOpenDiff} />
+        <StepRow
+          step={entries[0].step}
+          defaultOpen={true}
+          onOpenDiff={onOpenDiff}
+        />
       </div>
     );
   }
 
-  const GroupIcon = summary.running
+  const HeadIcon = summary.running
     ? Loader2
-    : summary.failedCount > 0
-      ? AlertCircle
-      : summary.kind === "edit"
-        ? Pencil
-        : summary.kind === "shell"
-          ? Terminal
-          : summary.kind === "explore"
-            ? FolderTree
-            : Wrench;
+    : completedReport
+      ? Clock
+      : summary.failedCount > 0
+        ? AlertCircle
+        : summary.kind === "edit"
+          ? Pencil
+          : summary.kind === "shell"
+            ? Terminal
+            : summary.kind === "think"
+              ? Sparkles
+              : FolderTree;
 
   return (
     <div
       className={
-        "activityGroup" +
+        "activityGroup turnWorkTray" +
         (expanded ? " open" : "") +
         (summary.running ? " running" : "") +
+        (completedReport ? " workedBar" : "") +
         (summary.failedCount > 0 ? " hasError" : "")
       }
     >
       <button
         type="button"
-        className="activityHead"
+        className="activityHead turnWorkHead"
         aria-expanded={expanded}
         onClick={() => {
           userToggled.current = true;
           setExpanded((v) => !v);
         }}
       >
-        <GroupIcon
+        <HeadIcon
           className={
             "actIcon" +
             (summary.running ? " spin" : "") +
-            (summary.failedCount > 0 ? " err" : "")
+            (!completedReport && summary.failedCount > 0 ? " err" : "")
           }
         />
-        <span className="actLabel">{summary.label}</span>
+        <span className="workedHeadline">
+          {summary.running && elapsedMs >= 1000
+            ? `Working · ${formatWorkedDuration(elapsedMs)} · ${summary.headline}`
+            : summary.headline}
+        </span>
+        {summary.detail && <span className="workedMeta">{summary.detail}</span>}
         {(summary.totalAdded > 0 || summary.totalRemoved > 0) && (
           <span className="diffStats">
             <span className="statAdd">+{summary.totalAdded}</span>
             <span className="statDel">-{summary.totalRemoved}</span>
           </span>
         )}
+        {summary.failedCount > 0 && (
+          <span className="exitBadge err">{summary.failedCount} 项异常</span>
+        )}
         {expanded ? (
           <ChevronDown className="chev" />
         ) : (
           <ChevronRight className="chev" />
         )}
+        {completedReport && <span className="workedRule" aria-hidden="true" />}
       </button>
+
       <div className={"activityRail" + (expanded ? "" : " hiddenRail")}>
-        {steps.map((step) => (
-          <StepRow
-            key={step.id}
-            step={step}
-            defaultOpen={step.status === "running" || step.status === "error"}
-            onOpenDiff={onOpenDiff}
-          />
-        ))}
+        {entries.map((entry) => {
+          if (entry.kind === "thinking") {
+            return (
+              <ThinkingRow
+                key={entry.id}
+                text={entry.text}
+                durationMs={entry.durationMs}
+                active={entry.active}
+              />
+            );
+          }
+          if (entry.kind === "note") {
+            return <NoteRow key={entry.id} content={entry.content} />;
+          }
+          if (entry.kind === "explore_group") {
+            return (
+              <ExploreSubGroup
+                key={entry.id}
+                steps={entry.steps}
+                onOpenDiff={onOpenDiff}
+              />
+            );
+          }
+          return (
+            <StepRow
+              key={entry.step.id}
+              step={entry.step}
+              defaultOpen={
+                entry.step.status === "running" || entry.step.status === "error"
+              }
+              onOpenDiff={onOpenDiff}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -618,11 +773,13 @@ export function PermissionControl({
   onChange,
   disabled,
   connected,
+  nativeMode,
 }: {
   value: PermissionMode;
   onChange: (m: PermissionMode) => void;
   disabled?: boolean;
   connected?: boolean;
+  nativeMode?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -695,7 +852,7 @@ export function PermissionControl({
           })}
           {!connected && (
             <div className="permFootNote">
-              未连接 Positron 本机服务，工具将在连接后启用。
+              未连接 Web# 本机服务，工具将在连接后启用。
             </div>
           )}
         </div>

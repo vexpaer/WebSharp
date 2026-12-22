@@ -1,0 +1,890 @@
+/**
+ * Single-HTML Resident Native Computer Use Worker (Approach 1).
+ *
+ * Runs zero external binaries and requires zero Web# plugin changes:
+ * - Windows: spawns ONE persistent PowerShell process (`singletonKey`) that
+ *   compiles an embedded C# Win32 + UIAutomation assembly once in memory via
+ *   `Add-Type`, then processes JSON-lines commands over stdin/stdout at
+ *   ~1-3 ms for mouse/keyboard/window ops and ~20-40 ms for scaled JPEG capture.
+ * - macOS / Linux: spawns ONE persistent Python3 JSON-lines loop using native
+ *   OS screen-capture and input automation utilities.
+ *
+ * Strictly gated behind `sandboxMode === "unsandboxed"` so sandboxed web apps
+ * never attempt desktop control.
+ */
+import type { Proc, Session } from "@positron/sdk";
+
+const WIRE_PREFIX = "__WEBSHARP_CU__:";
+
+export type CuPlatform = "windows" | "macos" | "linux";
+
+export interface CuScreenshotResult {
+  ok: true;
+  width: number;
+  height: number;
+  screenWidth: number;
+  screenHeight: number;
+  scaleX: number;
+  scaleY: number;
+  mime: string;
+  dataBase64: string;
+  dataUrl: string;
+}
+
+export interface CuWindowInfo {
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  active?: boolean;
+}
+
+export interface CuUiNode {
+  name: string;
+  type: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Embedded Windows resident C# worker compiled once in memory via PowerShell `Add-Type`.
+ * Supports DPI-aware screenshot + JPEG scaling, SendInput mouse/Unicode keyboard/hotkeys,
+ * Win32 window enumeration/focus, and UIAutomation accessibility tree inspection.
+ */
+export const WINDOWS_RESIDENT_PS_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+$csharp = @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+using System.Windows.Forms;
+
+public static class WebSharpCU {
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion U; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT {
+        public int dx, dy; public uint mouseData, dwFlags, time; public UIntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT {
+        public ushort wVk, wScan; public uint dwFlags, time; public UIntPtr dwExtraInfo;
+    }
+
+    const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    const uint MOUSEEVENTF_LEFTDOWN = 0x0002, MOUSEEVENTF_LEFTUP = 0x0004;
+    const uint MOUSEEVENTF_RIGHTDOWN = 0x0008, MOUSEEVENTF_RIGHTUP = 0x0010;
+    const uint MOUSEEVENTF_WHEEL = 0x0800;
+    const uint KEYEVENTF_KEYUP = 0x0002, KEYEVENTF_UNICODE = 0x0004;
+
+    static double lastScaleX = 1.0, lastScaleY = 1.0;
+    static int lastScreenW = 1920, lastScreenH = 1080;
+
+    static readonly Dictionary<string, ushort> VkMap = new Dictionary<string, ushort>(StringComparer.OrdinalIgnoreCase) {
+        {"enter", 0x0D}, {"return", 0x0D}, {"tab", 0x09}, {"esc", 0x1B}, {"escape", 0x1B},
+        {"space", 0x20}, {"backspace", 0x08}, {"delete", 0x2E}, {"del", 0x2E}, {"insert", 0x2D},
+        {"home", 0x24}, {"end", 0x23}, {"pageup", 0x21}, {"pagedown", 0x22},
+        {"up", 0x26}, {"down", 0x28}, {"left", 0x25}, {"right", 0x27},
+        {"ctrl", 0x11}, {"control", 0x11}, {"alt", 0x12}, {"shift", 0x10},
+        {"win", 0x5B}, {"meta", 0x5B}, {"cmd", 0x5B},
+        {"f1", 0x70}, {"f2", 0x71}, {"f3", 0x72}, {"f4", 0x73}, {"f5", 0x74}, {"f6", 0x75},
+        {"f7", 0x76}, {"f8", 0x77}, {"f9", 0x78}, {"f10", 0x79}, {"f11", 0x7A}, {"f12", 0x7B}
+    };
+
+    static ushort ResolveVk(string key) {
+        ushort vk;
+        if (VkMap.TryGetValue(key, out vk)) return vk;
+        if (key.Length == 1) {
+            char c = char.ToUpperInvariant(key[0]);
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return (ushort)c;
+        }
+        throw new Exception("Unknown key: " + key);
+    }
+
+    static void SendMouse(uint flags, uint data = 0) {
+        var inp = new INPUT[1];
+        inp[0].type = INPUT_MOUSE;
+        inp[0].U.mi.dwFlags = flags;
+        inp[0].U.mi.mouseData = data;
+        SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    static void SendVk(ushort vk, bool up) {
+        var inp = new INPUT[1];
+        inp[0].type = INPUT_KEYBOARD;
+        inp[0].U.ki.wVk = vk;
+        inp[0].U.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    static void TypeUnicode(string text) {
+        var inputs = new List<INPUT>(text.Length * 2);
+        foreach (char ch in text) {
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                SendVk(0x0D, false); SendVk(0x0D, true);
+                continue;
+            }
+            var down = new INPUT { type = INPUT_KEYBOARD };
+            down.U.ki.wScan = ch;
+            down.U.ki.dwFlags = KEYEVENTF_UNICODE;
+            var up = new INPUT { type = INPUT_KEYBOARD };
+            up.U.ki.wScan = ch;
+            up.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            inputs.Add(down); inputs.Add(up);
+        }
+        if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    static int ScaleX(double x, bool physical) { return (int)Math.Round(physical ? x : x * lastScaleX); }
+    static int ScaleY(double y, bool physical) { return (int)Math.Round(physical ? y : y * lastScaleY); }
+
+    static Dictionary<string, object> Capture(int maxW, long quality) {
+        var bounds = Screen.PrimaryScreen.Bounds;
+        lastScreenW = bounds.Width; lastScreenH = bounds.Height;
+        int outW = bounds.Width, outH = bounds.Height;
+        if (maxW > 0 && outW > maxW) {
+            outH = (int)Math.Round((double)outH * maxW / outW);
+            outW = maxW;
+        }
+        lastScaleX = (double)bounds.Width / Math.Max(1, outW);
+        lastScaleY = (double)bounds.Height / Math.Max(1, outH);
+        using (var raw = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb))
+        using (var g = Graphics.FromImage(raw)) {
+            g.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+            Bitmap finalBmp = raw;
+            if (outW != bounds.Width || outH != bounds.Height) {
+                finalBmp = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+                using (var gr = Graphics.FromImage(finalBmp)) {
+                    gr.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    gr.DrawImage(raw, 0, 0, outW, outH);
+                }
+            }
+            try {
+                using (var ms = new MemoryStream()) {
+                    var codec = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
+                    var ep = new EncoderParameters(1);
+                    ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, Math.Max(20L, Math.Min(95L, quality)));
+                    finalBmp.Save(ms, codec, ep);
+                    return new Dictionary<string, object> {
+                        {"ok", true}, {"width", outW}, {"height", outH},
+                        {"screenWidth", bounds.Width}, {"screenHeight", bounds.Height},
+                        {"scaleX", lastScaleX}, {"scaleY", lastScaleY},
+                        {"mime", "image/jpeg"}, {"dataBase64", Convert.ToBase64String(ms.ToArray())}
+                    };
+                }
+            } finally {
+                if (!ReferenceEquals(finalBmp, raw)) finalBmp.Dispose();
+            }
+        }
+    }
+
+    static List<Dictionary<string, object>> ListWindows() {
+        var list = new List<Dictionary<string, object>>();
+        IntPtr fg = GetForegroundWindow();
+        EnumWindows((hWnd, lParam) => {
+            if (!IsWindowVisible(hWnd)) return true;
+            var sb = new StringBuilder(256);
+            if (GetWindowText(hWnd, sb, sb.Capacity) <= 0) return true;
+            RECT r;
+            if (!GetWindowRect(hWnd, out r)) return true;
+            int w = r.Right - r.Left, h = r.Bottom - r.Top;
+            if (w < 40 || h < 20) return true;
+            list.Add(new Dictionary<string, object> {
+                {"title", sb.ToString()}, {"x", r.Left}, {"y", r.Top},
+                {"width", w}, {"height", h}, {"active", hWnd == fg}
+            });
+            return list.Count < 40;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    static bool FocusWindow(string needle) {
+        bool found = false;
+        EnumWindows((hWnd, lParam) => {
+            if (!IsWindowVisible(hWnd)) return true;
+            var sb = new StringBuilder(256);
+            if (GetWindowText(hWnd, sb, sb.Capacity) <= 0) return true;
+            if (sb.ToString().IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) {
+                ShowWindow(hWnd, 9);
+                SetForegroundWindow(hWnd);
+                found = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static List<Dictionary<string, object>> ReadUiTree(int maxNodes) {
+        var nodes = new List<Dictionary<string, object>>();
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return nodes;
+        try {
+            var root = AutomationElement.FromHandle(fg);
+            if (root == null) return nodes;
+            var queue = new Queue<AutomationElement>();
+            queue.Enqueue(root);
+            var walker = TreeWalker.ControlViewWalker;
+            while (queue.Count > 0 && nodes.Count < maxNodes) {
+                var el = queue.Dequeue();
+                try {
+                    var rect = el.Current.BoundingRectangle;
+                    string name = el.Current.Name ?? "";
+                    string type = el.Current.ControlType != null ? el.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") : "";
+                    if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 && (!string.IsNullOrWhiteSpace(name) || type == "Edit" || type == "Button")) {
+                        nodes.Add(new Dictionary<string, object> {
+                            {"name", name.Length > 80 ? name.Substring(0, 80) : name},
+                            {"type", type},
+                            {"x", (int)Math.Round(rect.X / Math.Max(0.01, lastScaleX))},
+                            {"y", (int)Math.Round(rect.Y / Math.Max(0.01, lastScaleY))},
+                            {"width", (int)Math.Round(rect.Width / Math.Max(0.01, lastScaleX))},
+                            {"height", (int)Math.Round(rect.Height / Math.Max(0.01, lastScaleY))}
+                        });
+                    }
+                    var child = walker.GetFirstChild(el);
+                    int count = 0;
+                    while (child != null && count < 40 && queue.Count < maxNodes * 2) {
+                        queue.Enqueue(child);
+                        child = walker.GetNextSibling(child);
+                        count++;
+                    }
+                } catch { }
+            }
+        } catch { }
+        return nodes;
+    }
+
+    static double Num(Dictionary<string, object> d, string k, double def = 0) {
+        object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToDouble(v) : def;
+    }
+    static string Str(Dictionary<string, object> d, string k, string def = "") {
+        object v; return d.TryGetValue(k, out v) && v != null ? v.ToString() : def;
+    }
+    static bool Flag(Dictionary<string, object> d, string k) {
+        object v; return d.TryGetValue(k, out v) && v != null && Convert.ToBoolean(v);
+    }
+
+    public static void Loop() {
+        SetProcessDPIAware();
+        var ser = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+        Console.WriteLine("__WEBSHARP_CU__:{\"ready\":true,\"platform\":\"windows\"}");
+        Console.Out.Flush();
+        string line;
+        while ((line = Console.In.ReadLine()) != null) {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            string reqId = "";
+            try {
+                var req = ser.Deserialize<Dictionary<string, object>>(line);
+                reqId = Str(req, "id");
+                string op = Str(req, "op");
+                Dictionary<string, object> res;
+                if (op == "ping") {
+                    res = new Dictionary<string, object> { {"ok", true}, {"screenWidth", lastScreenW}, {"screenHeight", lastScreenH} };
+                } else if (op == "screenshot") {
+                    res = Capture((int)Num(req, "maxWidth", 1280), (long)Num(req, "quality", 72));
+                } else if (op == "mouse") {
+                    string act = Str(req, "action", "click");
+                    bool phys = Flag(req, "physical");
+                    int x = ScaleX(Num(req, "x"), phys), y = ScaleY(Num(req, "y"), phys);
+                    if (act != "scroll" || req.ContainsKey("x")) SetCursorPos(x, y);
+                    if (act == "click") { SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); }
+                    else if (act == "double_click") { SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); Thread.Sleep(45); SendMouse(MOUSEEVENTF_LEFTDOWN); SendMouse(MOUSEEVENTF_LEFTUP); }
+                    else if (act == "right_click") { SendMouse(MOUSEEVENTF_RIGHTDOWN); SendMouse(MOUSEEVENTF_RIGHTUP); }
+                    else if (act == "down") { SendMouse(MOUSEEVENTF_LEFTDOWN); }
+                    else if (act == "up") { SendMouse(MOUSEEVENTF_LEFTUP); }
+                    else if (act == "drag") {
+                        int ex = ScaleX(Num(req, "endX"), phys), ey = ScaleY(Num(req, "endY"), phys);
+                        SendMouse(MOUSEEVENTF_LEFTDOWN); Thread.Sleep(40);
+                        for (int s = 1; s <= 12; s++) { SetCursorPos(x + (ex - x) * s / 12, y + (ey - y) * s / 12); Thread.Sleep(12); }
+                        SendMouse(MOUSEEVENTF_LEFTUP);
+                    } else if (act == "scroll") {
+                        int delta = (int)Num(req, "delta", -360);
+                        SendMouse(MOUSEEVENTF_WHEEL, unchecked((uint)delta));
+                    }
+                    res = new Dictionary<string, object> { {"ok", true}, {"x", x}, {"y", y}, {"action", act} };
+                } else if (op == "keyboard") {
+                    string act = Str(req, "action", "type");
+                    if (act == "type") {
+                        TypeUnicode(Str(req, "text"));
+                    } else if (act == "key") {
+                        ushort vk = ResolveVk(Str(req, "key"));
+                        SendVk(vk, false); SendVk(vk, true);
+                    } else if (act == "hotkey") {
+                        var arr = ((System.Collections.IEnumerable)req["keys"]).Cast<object>().Select(o => ResolveVk(o.ToString())).ToList();
+                        foreach (var vk in arr) SendVk(vk, false);
+                        Thread.Sleep(25);
+                        for (int k = arr.Count - 1; k >= 0; k--) SendVk(arr[k], true);
+                    }
+                    res = new Dictionary<string, object> { {"ok", true}, {"action", act} };
+                } else if (op == "windows") {
+                    string act = Str(req, "action", "list");
+                    if (act == "focus") {
+                        bool ok = FocusWindow(Str(req, "title"));
+                        res = new Dictionary<string, object> { {"ok", ok}, {"focused", ok} };
+                    } else {
+                        res = new Dictionary<string, object> { {"ok", true}, {"windows", ListWindows()} };
+                    }
+                } else if (op == "ui_tree") {
+                    res = new Dictionary<string, object> { {"ok", true}, {"nodes", ReadUiTree((int)Num(req, "maxNodes", 80))} };
+                } else {
+                    res = new Dictionary<string, object> { {"ok", false}, {"error", "Unknown op: " + op} };
+                }
+                res["id"] = reqId;
+                Console.WriteLine("__WEBSHARP_CU__:" + ser.Serialize(res));
+                Console.Out.Flush();
+            } catch (Exception ex) {
+                var err = new Dictionary<string, object> { {"id", reqId}, {"ok", false}, {"error", ex.Message} };
+                Console.WriteLine("__WEBSHARP_CU__:" + ser.Serialize(err));
+                Console.Out.Flush();
+            }
+        }
+    }
+}
+'@
+
+Add-Type -TypeDefinition $csharp -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Web.Extensions, UIAutomationClient, UIAutomationTypes
+[WebSharpCU]::Loop()
+`;
+
+/**
+ * Embedded POSIX (macOS / Linux) resident Python3 JSON-lines worker.
+ * Zero extra dependencies: uses macOS screencapture/sips/osascript or Linux scrot/grim/xdotool.
+ */
+export const UNIX_RESIDENT_PY_SCRIPT = String.raw`
+import base64, json, os, platform, shutil, subprocess, sys, tempfile
+
+OS_NAME = platform.system().lower()
+LAST_SCALE = [1.0, 1.0]
+
+def emit(obj):
+    sys.stdout.write("__WEBSHARP_CU__:" + json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+def capture(max_w, quality):
+    fd, path = tempfile.mkstemp(suffix=".jpg")
+    os.close(fd)
+    try:
+        if OS_NAME == "darwin":
+            subprocess.run(["screencapture", "-x", "-t", "jpg", path], check=True)
+            if max_w > 0:
+                subprocess.run(["sips", "-Z", str(max_w), path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            if shutil.which("scrot"):
+                subprocess.run(["scrot", "-o", "-q", str(quality), path], check=True)
+            elif shutil.which("grim"):
+                subprocess.run(["grim", "-t", "jpeg", "-q", str(quality), path], check=True)
+            else:
+                raise RuntimeError("No screenshot tool found (install scrot or grim)")
+        with open(path, "rb") as f:
+            raw = f.read()
+        return {"ok": True, "width": max_w or 1280, "height": 720, "screenWidth": max_w or 1280, "screenHeight": 720, "scaleX": 1.0, "scaleY": 1.0, "mime": "image/jpeg", "dataBase64": base64.b64encode(raw).decode("ascii")}
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+def handle(req):
+    op = req.get("op", "")
+    if op == "ping":
+        return {"ok": True, "platform": OS_NAME}
+    if op == "screenshot":
+        return capture(int(req.get("maxWidth", 1280)), int(req.get("quality", 72)))
+    if op == "mouse":
+        act = req.get("action", "click")
+        x, y = int(req.get("x", 0)), int(req.get("y", 0))
+        if OS_NAME == "darwin" and shutil.which("cliclick"):
+            cmd = {"move": f"m:{x},{y}", "click": f"c:{x},{y}", "double_click": f"dc:{x},{y}", "right_click": f"rc:{x},{y}"}.get(act, f"c:{x},{y}")
+            subprocess.run(["cliclick", cmd], check=True)
+        elif shutil.which("xdotool"):
+            subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=True)
+            if act == "click": subprocess.run(["xdotool", "click", "1"], check=True)
+            elif act == "double_click": subprocess.run(["xdotool", "click", "--repeat", "2", "1"], check=True)
+            elif act == "right_click": subprocess.run(["xdotool", "click", "3"], check=True)
+            elif act == "scroll":
+                btn = "4" if int(req.get("delta", -360)) > 0 else "5"
+                subprocess.run(["xdotool", "click", "--repeat", "3", btn], check=True)
+        else:
+            raise RuntimeError("Install xdotool (Linux) or cliclick (macOS) for pointer control")
+        return {"ok": True, "action": act, "x": x, "y": y}
+    if op == "keyboard":
+        act = req.get("action", "type")
+        if OS_NAME == "darwin":
+            if act == "type":
+                txt = str(req.get("text", "")).replace("\\", "\\\\").replace('"', '\\"')
+                subprocess.run(["osascript", "-e", f'tell application "System Events" to keystroke "{txt}"'], check=True)
+            else:
+                key = str(req.get("key", ""))
+                subprocess.run(["osascript", "-e", f'tell application "System Events" to keystroke "{key}"'], check=True)
+        elif shutil.which("xdotool"):
+            if act == "type":
+                subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "2", str(req.get("text", ""))], check=True)
+            elif act == "key":
+                subprocess.run(["xdotool", "key", str(req.get("key", ""))], check=True)
+            elif act == "hotkey":
+                combo = "+".join(str(k) for k in req.get("keys", []))
+                subprocess.run(["xdotool", "key", combo], check=True)
+        else:
+            raise RuntimeError("Install xdotool (Linux) for keyboard input")
+        return {"ok": True, "action": act}
+    if op == "windows":
+        if shutil.which("wmctrl"):
+            if req.get("action") == "focus":
+                r = subprocess.run(["wmctrl", "-a", str(req.get("title", ""))])
+                return {"ok": r.returncode == 0, "focused": r.returncode == 0}
+            out = subprocess.check_output(["wmctrl", "-lG"], text=True, errors="ignore")
+            wins = []
+            for ln in out.splitlines()[:30]:
+                parts = ln.split(None, 7)
+                if len(parts) >= 8:
+                    wins.append({"title": parts[7], "x": int(parts[2]), "y": int(parts[3]), "width": int(parts[4]), "height": int(parts[5])})
+            return {"ok": True, "windows": wins}
+        return {"ok": True, "windows": []}
+    if op == "ui_tree":
+        return {"ok": True, "nodes": []}
+    return {"ok": False, "error": "Unknown op: " + op}
+
+emit({"ready": True, "platform": OS_NAME})
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req_id = ""
+    try:
+        req = json.loads(raw)
+        req_id = str(req.get("id", ""))
+        res = handle(req)
+        res["id"] = req_id
+        emit(res)
+    except Exception as ex:
+        emit({"id": req_id, "ok": False, "error": str(ex)})
+`;
+
+export const computerUseTools = [
+  {
+    type: "function" as const,
+    function: {
+      name: "computer_screenshot",
+      description:
+        "Capture the current desktop screen as a compressed JPEG image (low-latency resident worker). Always take a screenshot before clicking if coordinates are unknown.",
+      parameters: {
+        type: "object",
+        properties: {
+          maxWidth: {
+            type: "integer",
+            description: "Max screenshot width in pixels (default 1280)",
+          },
+          quality: {
+            type: "integer",
+            description: "JPEG quality 20-95 (default 72)",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "computer_mouse",
+      description:
+        "Control the native desktop mouse pointer using coordinates from the latest computer_screenshot.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: [
+              "move",
+              "click",
+              "double_click",
+              "right_click",
+              "drag",
+              "scroll",
+            ],
+          },
+          x: {
+            type: "number",
+            description: "X coordinate in screenshot space",
+          },
+          y: {
+            type: "number",
+            description: "Y coordinate in screenshot space",
+          },
+          endX: { type: "number", description: "Target X for drag" },
+          endY: { type: "number", description: "Target Y for drag" },
+          delta: {
+            type: "integer",
+            description: "Scroll delta (negative scrolls down, e.g. -360)",
+          },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "computer_keyboard",
+      description:
+        "Type Unicode text (supports Chinese/English) or press keys / hotkeys on the native desktop.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["type", "key", "hotkey"],
+          },
+          text: {
+            type: "string",
+            description: "Text to type when action=type",
+          },
+          key: {
+            type: "string",
+            description:
+              "Single key name (Enter, Tab, Escape, Backspace, F5, etc.)",
+          },
+          keys: {
+            type: "array",
+            items: { type: "string" },
+            description: "Hotkey combo e.g. ['Ctrl', 'c'] or ['Alt', 'Tab']",
+          },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "computer_windows",
+      description:
+        "List visible desktop windows or focus a window by title substring.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "focus"] },
+          title: {
+            type: "string",
+            description: "Window title substring when action=focus",
+          },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "computer_ui_tree",
+      description:
+        "Inspect interactive UI controls (buttons, inputs, labels and bounding boxes) of the foreground window via native Accessibility / UIAutomation.",
+      parameters: {
+        type: "object",
+        properties: {
+          maxNodes: {
+            type: "integer",
+            description: "Maximum UI elements to return (default 60)",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export function isComputerUseTool(name: string): boolean {
+  return name.startsWith("computer_");
+}
+
+function toBase64Utf16Le(text: string): string {
+  const bytes = new Uint8Array(text.length * 2);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    bytes[i * 2] = code & 0xff;
+    bytes[i * 2 + 1] = (code >> 8) & 0xff;
+  }
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function toBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Manages ONE resident OS worker per page session for millisecond-latency
+ * native desktop automation without spawning per-action processes.
+ */
+export class ComputerUseManager {
+  private proc: Proc | null = null;
+  private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private readerAbort: AbortController | null = null;
+  private starting: Promise<void> | null = null;
+  private ready = false;
+  private pending = new Map<
+    string,
+    { resolve: (v: any) => void; reject: (e: Error) => void; timer: number }
+  >();
+  private readyResolve: (() => void) | null = null;
+  private readyReject: ((e: Error) => void) | null = null;
+  private listeners = new Set<(active: boolean) => void>();
+
+  get isRunning(): boolean {
+    return this.ready && this.proc !== null;
+  }
+
+  onChange(fn: (active: boolean) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit() {
+    const active = this.isRunning;
+    for (const fn of Array.from(this.listeners)) fn(active);
+  }
+
+  async ensureStarted(
+    rt: Session,
+    sandboxMode: string,
+    platform: string,
+  ): Promise<void> {
+    if (sandboxMode !== "unsandboxed") {
+      throw Error(
+        "原生 Computer Use 需要宿主机桌面权限。请先打开 Web# 扩展管理中心（Dashboard），将本页的执行隔离手动切换为「无沙箱（完全信任）」。",
+      );
+    }
+    if (this.ready && this.proc && this.writer) return;
+    if (this.starting) return this.starting;
+
+    this.starting = (async () => {
+      const isWin =
+        platform === "windows" ||
+        (!platform && /win/i.test(navigator.platform || navigator.userAgent));
+
+      const proc = isWin
+        ? await rt.proc.start({
+            shell: "powershell",
+            command: `powershell -NoProfile -NonInteractive -EncodedCommand ${toBase64Utf16Le(WINDOWS_RESIDENT_PS_SCRIPT)}`,
+            io: "pipes",
+            stdin: "pipe",
+            lifetime: "session",
+            singletonKey: "websharp-cu-win-v1",
+          })
+        : await rt.proc.start({
+            shell: "bash",
+            command: `python3 -u -c "import base64; exec(base64.b64decode('${toBase64Utf8(UNIX_RESIDENT_PY_SCRIPT)}').decode('utf-8'))"`,
+            io: "pipes",
+            stdin: "pipe",
+            lifetime: "session",
+            singletonKey: "websharp-cu-unix-v1",
+          });
+
+      this.proc = proc;
+      const abort = new AbortController();
+      this.readerAbort = abort;
+      this.writer = (await proc.openStdin(abort.signal)).getWriter();
+
+      const readyPromise = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          reject(Error("Computer Use 常驻引擎启动超时（15s）"));
+        }, 15000);
+        this.readyResolve = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        this.readyReject = (err) => {
+          clearTimeout(timer);
+          reject(err);
+        };
+      });
+
+      // Background reader draining framed JSON-lines over PB2 multiplexed stdout
+      void (async () => {
+        const decoder = new TextDecoder();
+        let buf = "";
+        let lastErr = "";
+        try {
+          for await (const ev of proc.output({
+            follow: true,
+            signal: abort.signal,
+          })) {
+            const text = decoder.decode(ev.bytes, { stream: true });
+            if (ev.channel === "stderr") {
+              lastErr = (lastErr + text).slice(-1200);
+              continue;
+            }
+            buf += text;
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) !== -1) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line.startsWith(WIRE_PREFIX)) continue;
+              try {
+                const msg = JSON.parse(line.slice(WIRE_PREFIX.length));
+                if (msg.ready) {
+                  this.ready = true;
+                  this.readyResolve?.();
+                  this.readyResolve = null;
+                  this.readyReject = null;
+                  this.emit();
+                  continue;
+                }
+                const entry = this.pending.get(String(msg.id ?? ""));
+                if (entry) {
+                  clearTimeout(entry.timer);
+                  this.pending.delete(String(msg.id ?? ""));
+                  if (msg.ok === false) {
+                    entry.reject(
+                      Error(String(msg.error || "Computer Use 执行失败")),
+                    );
+                  } else {
+                    entry.resolve(msg);
+                  }
+                }
+              } catch {
+                /* Ignore malformed lines */
+              }
+            }
+          }
+        } catch {
+          /* Stream aborted or closed */
+        } finally {
+          const reason = Error(lastErr.trim() || "Computer Use 常驻引擎已停止");
+          this.ready = false;
+          this.readyReject?.(reason);
+          this.readyResolve = null;
+          this.readyReject = null;
+          for (const [, p] of this.pending) {
+            clearTimeout(p.timer);
+            p.reject(reason);
+          }
+          this.pending.clear();
+          this.proc = null;
+          this.writer = null;
+          this.emit();
+        }
+      })();
+
+      await readyPromise;
+    })();
+
+    try {
+      await this.starting;
+    } finally {
+      this.starting = null;
+    }
+  }
+
+  async invoke(
+    rt: Session,
+    sandboxMode: string,
+    platform: string,
+    op: string,
+    payload: Record<string, unknown> = {},
+    signal?: AbortSignal,
+    timeoutMs = 15000,
+  ): Promise<any> {
+    await this.ensureStarted(rt, sandboxMode, platform);
+    if (!this.writer) throw Error("Computer Use 通道未就绪");
+    const id = crypto.randomUUID();
+    const line = JSON.stringify({ id, op, ...payload }) + "\n";
+
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const p = this.pending.get(id);
+        if (p) {
+          clearTimeout(p.timer);
+          this.pending.delete(id);
+        }
+        reject(Error("操作已取消"));
+      };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timer = window.setTimeout(() => {
+        this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
+        reject(Error(`Computer Use ${op} 超时`));
+      }, timeoutMs);
+
+      this.pending.set(id, {
+        resolve: (v) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(v);
+        },
+        reject: (e) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(e);
+        },
+        timer,
+      });
+
+      this.writer!.write(new TextEncoder().encode(line)).catch((err) => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
+        reject(err instanceof Error ? err : Error(String(err)));
+      });
+    });
+  }
+
+  async stop(): Promise<void> {
+    this.ready = false;
+    this.readerAbort?.abort();
+    this.readerAbort = null;
+    const w = this.writer;
+    this.writer = null;
+    const p = this.proc;
+    this.proc = null;
+    for (const [, entry] of this.pending) {
+      clearTimeout(entry.timer);
+      entry.reject(Error("Computer Use 已急停"));
+    }
+    this.pending.clear();
+    await w?.close().catch(() => {});
+    await p?.stop({ force: true }).catch(() => {});
+    this.emit();
+  }
+}
+
+export const computerUse = new ComputerUseManager();
