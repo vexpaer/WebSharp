@@ -52,7 +52,16 @@ export async function runtime(extension = "a".repeat(32)) {
     };
     await Promise.all([...hosts].map(terminate));
     await terminate(server);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    try {
+      rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 25,
+        retryDelay: 200,
+      });
+    } catch {
+      /* Ignore transient Windows EBUSY on OS-managed sandbox dirs */
+    }
   };
   async function ready() {
     for (let i = 0; i < 50; i++) {

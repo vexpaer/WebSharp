@@ -24,6 +24,9 @@ jobs:
         with:
           node-version: "22"
       - run: npm install -g pnpm@11.5.0
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev
       - name: Install Rust toolchain (Unix)
         if: runner.os != 'Windows'
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy

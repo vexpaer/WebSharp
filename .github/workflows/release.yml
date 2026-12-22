@@ -56,6 +56,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev
       - run: npm install -g pnpm@11.5.0
       - run: rustup toolchain install stable --profile minimal
       - run: pnpm install --frozen-lockfile
