@@ -6,7 +6,6 @@ version="0.2.0"
 serde_json="1"
 uuid={version="1",features=["v4"]}
 rusqlite={version="0.37", features=["bundled"]}
-windows-sys={version="0.61",features=["Win32_Foundation","Win32_System_JobObjects","Win32_System_Pipes","Win32_System_Threading","Win32_System_IO","Win32_Security","Win32_Security_Isolation","Win32_Storage_FileSystem","Win32_Security_Authorization","Win32_System_Console"]}
 portable-pty="0.9"
 tungstenite="0.28"
 sysinfo="0.37"
@@ -27,3 +26,9 @@ tokio={version="1",features=["rt-multi-thread","net","sync","time","io-util","ma
 tokio-tungstenite="0.28"
 futures-util="0.3"
 zip={version="2",default-features=false,features=["deflate"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys={version="0.61",features=["Win32_Foundation","Win32_System_JobObjects","Win32_System_Pipes","Win32_System_Threading","Win32_System_IO","Win32_Security","Win32_Security_Isolation","Win32_Storage_FileSystem","Win32_Security_Authorization","Win32_System_Console"]}
+
+[target.'cfg(unix)'.dependencies]
+libc="0.2"

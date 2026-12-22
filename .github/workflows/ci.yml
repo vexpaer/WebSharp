@@ -1,0 +1,49 @@
+name: Cross-Platform Conformance
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (Ubuntu 24.04)
+            os: ubuntu-24.04
+          - name: macOS (Apple Silicon)
+            os: macos-15
+          - name: Windows (GNU)
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g pnpm@11.5.0
+      - name: Install Rust toolchain (Unix)
+        if: runner.os != 'Windows'
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Install Rust toolchain (Windows GNU)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          "RUSTUP_TOOLCHAIN=1.96.0-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
+          "C:\mingw64\bin" >> $env:GITHUB_PATH
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:web
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: pnpm test
+      - name: Validate Unix installer & packaging scripts
+        if: runner.os != 'Windows'
+        run: |
+          bash -n installer/install-unix.sh
+          bash -n installer/uninstall-unix.sh
+          bash -n installer/linux-package.sh
+          bash -n installer/macos-package.sh

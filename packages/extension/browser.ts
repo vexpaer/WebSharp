@@ -1,28 +1,44 @@
 import { siteKey } from "./site";
 
-const firefox = chrome.runtime.getURL("").startsWith("moz-extension:");
+const extensionUrl = chrome.runtime.getURL("");
+const firefox = extensionUrl.startsWith("moz-extension:");
+const safari = extensionUrl.startsWith("safari-web-extension:");
+const usesIsolatedDocToken = firefox || safari;
+
+export const browserEngine: "firefox" | "safari" | "chromium" = firefox
+  ? "firefox"
+  : safari
+    ? "safari"
+    : "chromium";
+
 export async function protectStorage() {
-  if (!firefox)
+  if (typeof chrome.storage?.local?.setAccessLevel === "function") {
     await chrome.storage.local.setAccessLevel({
       accessLevel: "TRUSTED_CONTEXTS",
     });
+  }
 }
 
 export function bridgeName() {
   const scope = globalThis as typeof globalThis & { positronDoc?: string };
-  return firefox
+  return usesIsolatedDocToken
     ? "positron.web:" + (scope.positronDoc ??= crypto.randomUUID())
     : "positron.web";
 }
 
 export function openConsent(windowId: number) {
-  return chrome.action.openPopup(firefox ? undefined : { windowId });
+  if (typeof chrome.action?.openPopup !== "function") {
+    return Promise.reject(Error("CONSENT_POPUP_UNAVAILABLE"));
+  }
+  return chrome.action.openPopup(
+    usesIsolatedDocToken ? undefined : { windowId },
+  );
 }
 
 export async function current(tabId: number) {
-  // Firefox lacks Chromium's documentLifecycle. Probe the top frame's
-  // isolated world on each request, including after the consent prompt.
-  if (firefox) {
+  // Firefox and Safari lack Chromium's documentLifecycle/documentId. Probe the
+  // top frame's isolated world on each request, including after consent.
+  if (usesIsolatedDocToken) {
     const [probe] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: () => {
@@ -57,19 +73,21 @@ export type Frame = { origin: string; tabId: number; doc: string };
 export function senderFrame(port: chrome.runtime.Port): Frame | undefined {
   const sender = port.sender,
     tab = sender?.tab,
-    doc = firefox
+    doc = usesIsolatedDocToken
       ? /^positron\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
       : sender?.documentId,
     origin = siteKey(sender?.url);
   if (
-    (!firefox && port.name !== "positron.web") ||
+    (!usesIsolatedDocToken && port.name !== "positron.web") ||
     sender?.id !== chrome.runtime.id ||
     !tab?.id ||
     tab.incognito ||
     sender.frameId !== 0 ||
     !doc ||
     !origin ||
-    (!firefox && !origin.startsWith("file:") && sender.origin !== origin)
+    (!usesIsolatedDocToken &&
+      !origin.startsWith("file:") &&
+      sender.origin !== origin)
   ) {
     return;
   }

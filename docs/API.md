@@ -82,3 +82,29 @@ Positron 不维护中心化包注册表或依赖树，仅提供内容寻址只�
 - `rt.artifact.ensure({ url, sha256, format?: "raw" | "zip", filename?, proxy? })`：先检查全局共享缓存，命中同 SHA-256 时直接登记当前应用引用并返回 `{ ref: { root: "artifact:<sha256>", path }, sha256, format, bytes, cached: true }`（零网络请求、无需重复触发网络确认）。未命中时在全局锁之外执行 HTTPS/回环下载，支持 HTTP `Range` 断点续传（`206 Partial Content`），落盘后强制校验完整文件 SHA-256（不匹配立即丢弃并返回 `HASH_MISMATCH`）。`format: "zip"` 解压时防御 Zip-Slip 路径穿越、符号链接与 Zip Bomb（文件数与解压体积上限）。
 - 制品目录默认只读、按 SHA-256 全局跨应用去重共享，并在全局 4 GiB 容量阈值上对无活跃引用的制品执行 LRU 回收。
 - `rt.artifact.list()` 返回当前应用引用的所有制品；`rt.artifact.remove(sha256)` 解除当前应用引用，仅当所有应用均不再引用时才物理清理底层只读目录。
+
+## 全浏览器 × 全系统兼容矩阵（5 浏览器 × 5 系统）
+
+Positron 跨平台微内核与扩展矩阵遵循「一套冻结协议 + 诚实能力声明（`session.has(capability)`）」原则，支持全部 5 大浏览器与 5 大操作系统：
+
+| 操作系统    | 浏览器接入方式                                                         | 默认内核沙箱                                          | 控制面传输                                   | 本地文件选区与安装                                                                    |
+| ----------- | ---------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Windows** | Chrome / Edge / Opera（MV3）· Firefox（XPI）                           | **AppContainer** + NTFS DACL + Job Object             | Named Pipe（`\\.\pipe\...`）                 | `BY_HANDLE_FILE_INFORMATION` + `installer/Install.ps1`                                |
+| **macOS**   | Chrome / Edge / Opera · Firefox · **Safari（Swift XPC 容器）**         | **Seatbelt / App Sandbox（SBPL）** + 进程组           | `0600` Unix Domain Socket                    | Security-Scoped Bookmarks + `O_NOFOLLOW` + `installer/macos-package.sh`               |
+| **Linux**   | Chrome / Chromium / Edge / Opera · Firefox                             | **Landlock LSM**（`pre_exec` 异步信号安全）+ 进程组   | `0600` Unix Domain Socket                    | `O_NOFOLLOW` inode 校验 + `installer/linux-package.sh`（`.deb`/tarball）              |
+| **Android** | **Firefox Android（XPI）** · Chrome/Edge/Opera（**Companion 本地桥**） | Android App Sandbox（禁用 `root: "host"`）            | JNI 共享 Rust 核心 / `ws://127.0.0.1` 配对桥 | Storage Access Framework（SAF `selection:<id>`）+ `artifact`（NDK）+ 可选桌面加密中继 |
+| **iOS**     | **Safari Web Extension（Swift + App Group）**                          | iOS App Sandbox（禁用 `root: "host"` 与本地任意进程） | C-ABI 共享 Rust 核心 + 加密桌面中继          | Document Picker Bookmarks（`selection:<id>`）+ 桌面加密中继解锁完整能力               |
+
+针对不支持浏览器扩展的移动端 Chromium 浏览器（Android Chrome / Edge / Opera），`@positron/sdk` 原生支持可选 `companion` 配对参数（严格限制回环 `ws://127.0.0.1` 或 `wss://`，拒绝明文远程地址），网页业务逻辑无需任何修改：
+
+```ts
+const rt = await Positron.connect({
+  companion: {
+    url: "ws://127.0.0.1:45679/companion",
+    token: pairedToken,
+  },
+});
+if (rt.has("proc.start")) {
+  // 已配对桌面中继时自动可用
+}
+```

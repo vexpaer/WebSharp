@@ -927,3 +927,171 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
     },
   );
 });
+
+test("Phase 4: 5-browser extension matrix builds Chromium, Firefox Desktop+Android (.xpi), Safari, and deterministic IDs", () => {
+  const chromium = JSON.parse(
+    readFileSync("dist/extension/manifest.json", "utf8"),
+  );
+  assert.equal(chromium.manifest_version, 3);
+  assert.equal(chromium.background.service_worker, "worker.js");
+  assert.doesNotMatch(chromium.description, /\bWindows\b/);
+
+  const firefox = JSON.parse(
+    readFileSync("dist/firefox/manifest.json", "utf8"),
+  );
+  assert.equal(
+    firefox.browser_specific_settings.gecko.id,
+    "positron@dev.positron.runtime",
+  );
+  assert.equal(
+    firefox.browser_specific_settings.gecko_android.strict_min_version,
+    "140.0",
+  );
+  const xpi = readFileSync("dist/positron-firefox.xpi");
+  assert.equal(xpi[0], 0x50); // 'P'
+  assert.equal(xpi[1], 0x4b); // 'K'
+  assert.ok(xpi.byteLength > 1000);
+
+  const safari = JSON.parse(readFileSync("dist/safari/manifest.json", "utf8"));
+  assert.equal(safari.manifest_version, 3);
+  assert.equal(safari.background.service_worker, "worker.js");
+  assert.equal(safari.options_ui.page, "dashboard.html");
+  assert.ok(readFileSync("dist/safari/worker.js", "utf8").length > 0);
+  assert.ok(readFileSync("dist/safari/bridge.js", "utf8").length > 0);
+
+  const ids = JSON.parse(readFileSync("dist/extension-ids.json", "utf8"));
+  for (const browser of ["chrome", "edge", "opera"]) {
+    assert.match(ids[browser].extensionId, /^[a-p]{32}$/);
+    assert.equal(
+      ids[browser].origin,
+      `chrome-extension://${ids[browser].extensionId}/`,
+    );
+  }
+  assert.equal(ids.firefox.addonId, "positron@dev.positron.runtime");
+  assert.equal(ids.safari.bundleId, "dev.positron.runtime.SafariExtension");
+});
+
+test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero app changes on extensionless mobile browsers", async () => {
+  const prevWS = globalThis.WebSocket;
+  let seenAuth = null;
+  let closedCount = 0;
+
+  class MockCompanionWebSocket {
+    static OPEN = 1;
+    readyState = 0;
+    constructor(url) {
+      assert.equal(url, "ws://127.0.0.1:45679/companion");
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.type === "companion.auth") {
+        seenAuth = msg;
+        return;
+      }
+      const reply = (result) =>
+        queueMicrotask(() =>
+          this.onmessage?.({
+            data: JSON.stringify({
+              bridge: "positron.response",
+              id: msg.id,
+              ok: true,
+              result,
+            }),
+          }),
+        );
+      const mobileCaps = [
+        "session.probe",
+        "session.open",
+        "session.info",
+        "session.close",
+        "fs.open",
+        "fs.readAt",
+        "fs.writeAt",
+        "fs.close",
+        "artifact.ensure",
+        "network.open",
+      ];
+      if (msg.op === "session.probe") {
+        return reply({
+          available: true,
+          extensionInstalled: false,
+          hostConnected: true,
+          protocolVersion: 2,
+          runtimeVersion: "0.2.0",
+          platform: "android",
+          mode: "basic",
+          sandboxMode: "sandbox",
+          relayConnected: false,
+          identity: { mode: "https" },
+          capabilities: mobileCaps,
+        });
+      }
+      if (msg.op === "session.open") return reply("sid-android-1");
+      if (msg.op === "session.info") {
+        return reply({
+          origin: "https://mobile-app.example",
+          mode: "basic",
+          sandboxMode: "sandbox",
+          relayConnected: false,
+          protocolVersion: 2,
+          runtimeVersion: "0.2.0",
+          platform: "android",
+          identity: { mode: "https" },
+          capabilities: mobileCaps,
+        });
+      }
+      if (msg.op === "session.close") return reply(null);
+    }
+    close() {
+      if (this.readyState !== 3) {
+        this.readyState = 3;
+        closedCount++;
+        this.onclose?.();
+      }
+    }
+  }
+
+  globalThis.WebSocket = MockCompanionWebSocket;
+  try {
+    await withMockWindow("https://mobile-app.example/", null, async () => {
+      // Non-loopback plaintext ws:// companion URLs MUST be rejected
+      const badProbe = await currentSdk.probe({
+        companion: { url: "ws://evil.example/companion", token: "tok" },
+      });
+      assert.equal(badProbe.available, false);
+      assert.equal(badProbe.reason, "INVALID_ARGUMENT");
+
+      const companion = {
+        url: "ws://127.0.0.1:45679/companion",
+        token: "paired-mobile-token-123",
+      };
+      const probed = await currentSdk.probe({ companion });
+      assert.equal(probed.available, true);
+      assert.equal(probed.platform, "android");
+      assert.equal(probed.sandboxMode, "sandbox");
+      assert.equal(probed.relayConnected, false);
+      assert.deepEqual(seenAuth, {
+        type: "companion.auth",
+        token: "paired-mobile-token-123",
+        origin: "https://mobile-app.example",
+      });
+
+      const rt = await currentSdk.connect({ companion });
+      const info = await rt.info();
+      assert.equal(info.platform, "android");
+      assert.equal(info.sandboxMode, "sandbox");
+      assert.equal(rt.has("fs.open"), true);
+      assert.equal(rt.has("artifact.ensure"), true);
+      assert.equal(rt.has("terminal.open"), false);
+      await rt.disconnect();
+      assert.ok(closedCount >= 2);
+    });
+  } finally {
+    if (prevWS === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWS;
+  }
+});

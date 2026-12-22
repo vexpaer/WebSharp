@@ -9,6 +9,8 @@ import type {
   FileHandle,
   PathRef,
   CallOptions,
+  CompanionConfig,
+  ConnectOptions,
   LaunchOptions,
   Service,
   ServiceInfo,
@@ -74,8 +76,145 @@ function isSupportedDocument() {
   return false;
 }
 
+type ControlTransport = {
+  send(msg: Record<string, unknown>): void;
+  subscribe(fn: (msg: any) => void): () => void;
+  close(): void;
+};
+
+function resolveCompanion(
+  explicit?: CompanionConfig,
+): CompanionConfig | undefined {
+  if (explicit) return explicit;
+  const g = globalThis as typeof globalThis & {
+    __POSITRON_COMPANION__?: CompanionConfig;
+  };
+  return g.__POSITRON_COMPANION__;
+}
+
+function validateCompanionUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new PositronError("INVALID_ARGUMENT");
+  }
+  const loopback =
+    u.hostname === "127.0.0.1" ||
+    u.hostname === "localhost" ||
+    u.hostname === "[::1]";
+  if (u.protocol === "wss:" || (u.protocol === "ws:" && loopback)) {
+    return u.href;
+  }
+  throw new PositronError("INVALID_ARGUMENT");
+}
+
+function createWindowTransport(
+  origin: string,
+  local: boolean,
+): ControlTransport {
+  return {
+    send(msg) {
+      window.postMessage(msg, local ? "/" : origin);
+    },
+    subscribe(fn) {
+      const listener = (e: MessageEvent) => {
+        if (
+          e.source === window &&
+          (local
+            ? ["null", "file://"].includes(e.origin)
+            : e.origin === origin) &&
+          e.data &&
+          typeof e.data === "object"
+        ) {
+          fn(e.data);
+        }
+      };
+      addEventListener("message", listener);
+      return () => removeEventListener("message", listener);
+    },
+    close() {},
+  };
+}
+
+function createCompanionTransport(
+  cfg: CompanionConfig,
+  origin: string,
+): ControlTransport {
+  const url = validateCompanionUrl(cfg.url);
+  if (!cfg.token || typeof cfg.token !== "string") {
+    throw new PositronError("INVALID_ARGUMENT");
+  }
+  const subscribers = new Set<(msg: any) => void>();
+  const queued: string[] = [];
+  let ws: WebSocket | undefined;
+  let open = false;
+  let closed = false;
+
+  const ensureSocket = () => {
+    if (ws || closed) return;
+    ws = new WebSocket(url);
+    ws.onopen = () => {
+      open = true;
+      ws?.send(
+        JSON.stringify({ type: "companion.auth", token: cfg.token, origin }),
+      );
+      while (queued.length > 0 && ws?.readyState === WebSocket.OPEN) {
+        ws.send(queued.shift()!);
+      }
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      try {
+        const parsed = JSON.parse(ev.data);
+        for (const fn of Array.from(subscribers)) fn(parsed);
+      } catch {
+        /* Ignore malformed control frames. */
+      }
+    };
+    ws.onclose = () => {
+      open = false;
+      ws = undefined;
+      if (!closed) {
+        for (const fn of Array.from(subscribers)) {
+          fn({ bridge: "positron.state", refresh: false });
+        }
+      }
+    };
+    ws.onerror = () => {
+      /* onclose follows immediately */
+    };
+  };
+
+  return {
+    send(msg) {
+      if (closed) return;
+      ensureSocket();
+      const raw = JSON.stringify(msg);
+      if (open && ws?.readyState === WebSocket.OPEN) ws.send(raw);
+      else queued.push(raw);
+    },
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => subscribers.delete(fn);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      queued.length = 0;
+      subscribers.clear();
+      try {
+        ws?.close();
+      } catch {
+        /* Ignore close errors. */
+      }
+      ws = undefined;
+    },
+  };
+}
+
 /** Fast, side-effect-free readiness check that never triggers a permission popup. */
-export function probe(options: CallOptions = {}): Promise<ProbeResult> {
+export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
   if (!isSupportedDocument()) {
     return Promise.resolve({
       available: false,
@@ -84,24 +223,37 @@ export function probe(options: CallOptions = {}): Promise<ProbeResult> {
       reason: "UNSUPPORTED_CONTEXT",
     });
   }
+  const origin = location.origin;
+  const local = location.protocol === "file:";
+  const companion = resolveCompanion(options.companion);
+  let transport: ControlTransport;
+  try {
+    transport = companion
+      ? createCompanionTransport(companion, origin)
+      : createWindowTransport(origin, local);
+  } catch (e) {
+    return Promise.resolve({
+      available: false,
+      extensionInstalled: false,
+      hostConnected: false,
+      reason: (e as { code?: string }).code ?? "INVALID_ARGUMENT",
+    });
+  }
   return new Promise((resolve) => {
-    const id = crypto.randomUUID(),
-      origin = location.origin,
-      local = location.protocol === "file:";
+    const id = crypto.randomUUID();
     let settled = false;
+    let unsubscribe = () => {};
     const finish = (result: ProbeResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      removeEventListener("message", listener);
+      unsubscribe();
+      transport.close();
       options.signal?.removeEventListener("abort", abort);
       resolve(result);
     };
     const abort = () => {
-      window.postMessage(
-        { bridge: "positron.cancel", id },
-        local ? "/" : origin,
-      );
+      transport.send({ bridge: "positron.cancel", id });
       finish({
         available: false,
         extensionInstalled: false,
@@ -115,23 +267,15 @@ export function probe(options: CallOptions = {}): Promise<ProbeResult> {
           available: false,
           extensionInstalled: false,
           hostConnected: false,
-          reason: "EXTENSION_NOT_INSTALLED",
+          reason: companion ? "HOST_MISSING" : "EXTENSION_NOT_INSTALLED",
         }),
       options.timeoutMs ?? 800,
     );
-    function listener(e: MessageEvent) {
-      const m = e.data;
-      if (
-        e.source === window &&
-        (local
-          ? ["null", "file://"].includes(e.origin)
-          : e.origin === origin) &&
-        m?.id === id &&
-        m.bridge === "positron.response"
-      ) {
+    unsubscribe = transport.subscribe((m) => {
+      if (m?.id === id && m.bridge === "positron.response") {
         if (m.ok && m.result && typeof m.result === "object") {
           finish({
-            extensionInstalled: true,
+            extensionInstalled: !companion,
             hostConnected: Boolean(m.result.hostConnected ?? true),
             ...m.result,
             available: Boolean(m.result.available),
@@ -140,32 +284,28 @@ export function probe(options: CallOptions = {}): Promise<ProbeResult> {
           const code = m.error?.code ?? "INTERNAL";
           finish({
             available: false,
-            extensionInstalled: true,
+            extensionInstalled: !companion,
             hostConnected: false,
             reason: code === "DENIED" ? "NOT_SUPPORTED" : code,
           });
         }
       }
-    }
+    });
     if (options.signal?.aborted) return abort();
     options.signal?.addEventListener("abort", abort, { once: true });
-    addEventListener("message", listener);
-    window.postMessage(
-      {
-        bridge: "positron.request",
-        v: schema.properties.v.const,
-        type: "request",
-        id,
-        op: "session.probe",
-        params: {},
-        sessionId: "",
-      },
-      local ? "/" : origin,
-    );
+    transport.send({
+      bridge: "positron.request",
+      v: schema.properties.v.const,
+      type: "request",
+      id,
+      op: "session.probe",
+      params: {},
+      sessionId: "",
+    });
   });
 }
 
-export async function connect(options: CallOptions = {}): Promise<Session> {
+export async function connect(options: ConnectOptions = {}): Promise<Session> {
   if (!isSupportedDocument()) throw new PositronError("NOT_CONNECTED");
   let sessionId = "";
   let knownCapabilities = new Set<string>(defaultCapabilities);
@@ -191,37 +331,37 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
   }
   const localDoc = location.protocol === "file:";
   const docOrigin = location.origin;
-  const stateListener = (e: MessageEvent) => {
-    if (
-      e.source === window &&
-      (localDoc
-        ? ["null", "file://"].includes(e.origin)
-        : e.origin === docOrigin) &&
-      e.data?.bridge === "positron.state"
-    ) {
-      const refresh = e.data.refresh === true;
+  const companion = resolveCompanion(options.companion);
+  const transport = companion
+    ? createCompanionTransport(companion, docOrigin)
+    : createWindowTransport(docOrigin, localDoc);
+
+  let unsubState = () => {};
+  unsubState = transport.subscribe((m) => {
+    if (m?.bridge === "positron.state") {
+      const refresh = m.refresh === true;
       emit("state", { refresh });
       emit("revoked", { refresh });
       if (!closed) {
         closed = true;
         mux.close();
-        removeEventListener("message", stateListener);
+        unsubState();
+        transport.close();
         emit("close", { reason: "REVOKED" });
       }
     }
-  };
+  });
   function rpc<T>(
     op: string,
     params: unknown = {},
     call: LaunchOptions = {},
   ): Promise<T> {
     return new Promise((resolve, reject) => {
-      const id = crypto.randomUUID(),
-        origin = location.origin,
-        local = location.protocol === "file:";
+      const id = crypto.randomUUID();
+      let unsub = () => {};
       const done = (code?: string, value?: T) => {
         clearTimeout(timer);
-        removeEventListener("message", listener);
+        unsub();
         call.signal?.removeEventListener("abort", abort);
         if (code)
           reject(
@@ -235,11 +375,7 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           );
         else resolve(value!);
       };
-      const cancel = () =>
-        window.postMessage(
-          { bridge: "positron.cancel", id },
-          local ? "/" : origin,
-        );
+      const cancel = () => transport.send({ bridge: "positron.cancel", id });
       const abort = () => {
         cancel();
         done("CANCELLED");
@@ -267,15 +403,8 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
                 ? 300000
                 : 10000),
       );
-      function listener(e: MessageEvent) {
-        const m = e.data;
-        if (
-          e.source === window &&
-          (local
-            ? ["null", "file://"].includes(e.origin)
-            : e.origin === origin) &&
-          m?.id === id
-        ) {
+      unsub = transport.subscribe((m) => {
+        if (m?.id === id) {
           if (m.bridge === "positron.pending" && call.timeoutMs === undefined) {
             clearTimeout(timer);
             timer = setTimeout(
@@ -290,30 +419,31 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
           if (m.bridge === "positron.response")
             done(m.ok ? undefined : (m.error?.code ?? "INTERNAL"), m.result);
         }
-      }
+      });
       if (call.signal?.aborted) return abort();
       call.signal?.addEventListener("abort", abort, { once: true });
-      addEventListener("message", listener);
-      window.postMessage(
-        {
-          bridge: "positron.request",
-          v: schema.properties.v.const,
-          type: "request",
-          id,
-          op,
-          params,
-          sessionId,
-          operationKey: call.operationKey,
-        },
-        local ? "/" : origin,
-      );
+      transport.send({
+        bridge: "positron.request",
+        v: schema.properties.v.const,
+        type: "request",
+        id,
+        op,
+        params,
+        sessionId,
+        operationKey: call.operationKey,
+      });
     });
   }
   const mux = new MuxClient(() => rpc<Ticket>("session.mux.open"));
   const activeMux = () =>
     knownCapabilities.has("session.mux.open") ? mux : undefined;
-  sessionId = await rpc<string>("session.open", {}, options);
-  addEventListener("message", stateListener);
+  try {
+    sessionId = await rpc<string>("session.open", {}, options);
+  } catch (err) {
+    unsubState();
+    transport.close();
+    throw err;
+  }
   try {
     const initial = await rpc<SessionInfo>("session.info", {}, options);
     if (Array.isArray(initial?.capabilities))
@@ -564,7 +694,8 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
         mux.close();
         if (!closed) {
           closed = true;
-          removeEventListener("message", stateListener);
+          unsubState();
+          transport.close();
           emit("close", { reason: "DISCONNECTED" });
         }
       }

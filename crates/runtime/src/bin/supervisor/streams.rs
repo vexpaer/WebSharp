@@ -48,6 +48,7 @@ pub struct Ticket {
     pub expires: Instant,
     pub resource: Resource,
     pub session: String,
+    pub _quota: Arc<()>,
 }
 
 pub struct MuxTicket {
@@ -57,28 +58,37 @@ pub struct MuxTicket {
     pub session: String,
 }
 
+pub struct StreamGrant {
+    pub scope: Arc<permissions::Scope>,
+    pub _live: Arc<()>,
+}
+
 #[derive(Default)]
 pub struct QuotaState {
-    streams_by_app: Map<Vec<Weak<permissions::Scope>>>,
-    watchers_by_app: Map<Vec<Weak<permissions::Scope>>>,
+    streams_by_app: Map<Vec<(Weak<()>, Weak<()>)>>,
+    watchers_by_app: Map<Vec<(Weak<()>, Weak<()>)>>,
 }
 
 impl QuotaState {
+    fn is_live(slot: &(Weak<()>, Weak<()>)) -> bool {
+        slot.0.strong_count() > 0 && slot.1.strong_count() > 0
+    }
+
     pub fn check_and_track(
         &mut self,
         app: &str,
-        tokens: &[Weak<permissions::Scope>],
+        tokens: &[(Weak<()>, Weak<()>)],
         is_watch: bool,
     ) -> Result<()> {
         let app_streams = self.streams_by_app.entry(app.to_owned()).or_default();
-        app_streams.retain(|w| w.strong_count() > 0);
+        app_streams.retain(Self::is_live);
         ensure!(
             app_streams.len() + tokens.len() <= MAX_STREAMS_PER_APP,
             "RESOURCE_EXHAUSTED"
         );
         if is_watch {
             let app_watchers = self.watchers_by_app.entry(app.to_owned()).or_default();
-            app_watchers.retain(|w| w.strong_count() > 0);
+            app_watchers.retain(Self::is_live);
             ensure!(
                 app_watchers.len() + tokens.len() <= MAX_WATCHERS_PER_APP,
                 "RESOURCE_EXHAUSTED"
@@ -91,11 +101,11 @@ impl QuotaState {
 
     pub fn prune(&mut self) {
         self.streams_by_app.retain(|_, list| {
-            list.retain(|w| w.strong_count() > 0);
+            list.retain(Self::is_live);
             !list.is_empty()
         });
         self.watchers_by_app.retain(|_, list| {
-            list.retain(|w| w.strong_count() > 0);
+            list.retain(Self::is_live);
             !list.is_empty()
         });
     }
@@ -142,7 +152,7 @@ impl State {
     pub fn revoke_streams(&mut self, conn: &str, affected: impl Fn(permissions::Scope) -> bool) {
         let _commit_guard = self.data.commit_lock.write().unwrap();
         if let Some(grants) = self.streams.get_mut(conn) {
-            grants.retain(|grant| !affected(**grant));
+            grants.retain(|grant| !affected(*grant.scope));
             if grants.is_empty() {
                 self.streams.remove(conn);
             }
@@ -164,8 +174,11 @@ impl State {
         let grant = Arc::new(scope);
         let weak = Arc::downgrade(&grant);
         let grants = self.streams.entry(conn.into()).or_default();
-        grants.retain(|g| Arc::weak_count(g) > 0);
-        grants.push(grant);
+        grants.retain(|g| Arc::weak_count(&g.scope) > 0);
+        grants.push(StreamGrant {
+            scope: grant,
+            _live: Arc::new(()),
+        });
         weak
     }
 
@@ -230,32 +243,45 @@ impl State {
             .any(|r| matches!(r, Resource::Watch { .. }));
 
         let grants = self.streams.entry(conn.into()).or_default();
-        grants.retain(|grant| Arc::weak_count(grant) > 0);
+        grants.retain(|grant| Arc::weak_count(&grant.scope) > 0);
         ensure!(grants.len() + N <= MAX_STREAMS, "RESOURCE_EXHAUSTED");
 
-        let new_grants: Vec<Arc<permissions::Scope>> = (0..N).map(|_| Arc::new(scope)).collect();
-        let weaks: Vec<Weak<permissions::Scope>> = new_grants.iter().map(Arc::downgrade).collect();
+        let new_grants: Vec<StreamGrant> = (0..N)
+            .map(|_| StreamGrant {
+                scope: Arc::new(scope),
+                _live: Arc::new(()),
+            })
+            .collect();
+        let quota_guards: Vec<Arc<()>> = (0..N).map(|_| Arc::new(())).collect();
+        let quota_weaks: Vec<(Weak<()>, Weak<()>)> = quota_guards
+            .iter()
+            .zip(new_grants.iter())
+            .map(|(q, g)| (Arc::downgrade(q), Arc::downgrade(&g._live)))
+            .collect();
         self.data
             .quotas
             .lock()
             .unwrap()
-            .check_and_track(&app, &weaks, is_watch)?;
+            .check_and_track(&app, &quota_weaks, is_watch)?;
 
         let expires = Instant::now() + Duration::from_secs(30);
         let mut tickets_guard = self.data.tickets.lock().unwrap();
         let wake = tickets_guard.is_empty();
         let mut grant_iter = new_grants.into_iter();
+        let mut quota_iter = quota_guards.into_iter();
         let result = resources.map(|resource| {
             let key = id();
             let grant = grant_iter.next().unwrap();
+            let quota_guard = quota_iter.next().unwrap();
             tickets_guard.insert(
                 key.clone(),
                 Ticket {
-                    access: Arc::downgrade(&grant),
+                    access: Arc::downgrade(&grant.scope),
                     origin: origin.clone(),
                     expires,
                     resource,
                     session: session_id.clone(),
+                    _quota: quota_guard,
                 },
             );
             grants.push(grant);
@@ -555,9 +581,11 @@ async fn handle_pb1(
     let out_tx_finish = out_tx.clone();
     let access = t.access.clone();
     let resource = t.resource;
+    let _quota = t._quota;
     let commit_lock = data.commit_lock.clone();
 
     let (pos, result) = tokio::task::spawn_blocking(move || {
+        let _quota = _quota;
         let mut bridge = Pb1Bridge {
             out_tx,
             in_rx,
@@ -1000,6 +1028,7 @@ async fn handle_pb2_mux(
                         let commit_lock_s = data.commit_lock.clone();
 
                         tokio::task::spawn_blocking(move || {
+                            let _quota = ticket._quota;
                             let mut bridge = Pb2Bridge {
                                 stream_id,
                                 out_tx: out_s.clone(),

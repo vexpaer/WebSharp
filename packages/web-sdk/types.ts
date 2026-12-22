@@ -8,9 +8,19 @@ export type JobState =
 export type Lifetime = "persistent" | "session";
 export type Offset = string; // non-negative decimal integer
 export type Env = Record<string, string | null>; // null deletes inherited key
+export interface CompanionConfig {
+  /** Loopback `ws://127.0.0.1:<port>/companion` or `wss://` relay endpoint. */
+  url: string;
+  /** User-paired authentication token issued by the Positron Companion app. */
+  token: string;
+}
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+}
+export interface ConnectOptions extends CallOptions {
+  /** Optional mobile Companion bridge for browsers without extension support (e.g., Android Chrome/Edge/Opera). */
+  companion?: CompanionConfig;
 }
 export interface LaunchOptions extends CallOptions {
   operationKey?: string;
@@ -209,6 +219,8 @@ export interface SessionInfo {
   mode: "full" | "basic";
   /** OS kernel isolation level (`"sandbox"` by default; only toggleable in Dashboard). */
   sandboxMode?: SandboxMode;
+  /** True when a mobile container is actively paired to a desktop Positron relay. */
+  relayConnected?: boolean;
   /** Operations implemented by the runtime. Each request still needs authorization. */
   capabilities: string[];
   protocolVersion?: number;
@@ -226,6 +238,7 @@ export interface ProbeResult {
   platform?: string;
   mode?: "full" | "basic" | "blocked";
   sandboxMode?: SandboxMode;
+  relayConnected?: boolean;
   identity?: AppIdentity;
   capabilities?: string[];
   reason?: string;

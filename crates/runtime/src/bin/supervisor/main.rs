@@ -16,11 +16,11 @@ mod gpu;
 mod jobs;
 mod network;
 mod ops;
+mod os;
 mod output;
 mod permissions;
 mod selection;
 mod streams;
-mod windows;
 type Map<T> = HashMap<String, T>;
 type Shared = Arc<Mutex<State>>;
 fn id() -> String {
@@ -44,10 +44,10 @@ struct State {
     session_tokens: Map<Arc<()>>,
     jobs: Map<jobs::Job>,
     data: streams::DataPlane,
-    streams: Map<Vec<Arc<permissions::Scope>>>,
+    streams: Map<Vec<streams::StreamGrant>>,
     port: u16,
     selections: Map<Vec<selection::Selection>>,
-    gpu: Option<gpu::Nvml>,
+    gpu: Option<gpu::GpuProbe>,
     system: sysinfo::System,
     sampled: Instant,
     snapshot: V,
@@ -57,15 +57,17 @@ struct State {
 }
 fn main() -> Result<()> {
     let c = positron::config()?;
-    let _lock = windows::lock()?;
+    let _lock = os::lock()?;
     let db = Connection::open(home().join("state/positron.sqlite"))?;
     let (state, tcp) = initialize(db)?;
     let data = state.data.clone();
     let st = Arc::new(Mutex::new(state));
     streams::serve(tcp, data);
     jobs::monitor(st.clone());
+    let endpoint = positron::control_endpoint(&c)?;
+    let listener = os::ControlListener::bind(&endpoint)?;
     loop {
-        let mut p = windows::listen(s(&c, "pipe")?)?;
+        let mut p = listener.accept()?;
         let st = st.clone();
         let secret = c["secret"].clone();
         thread::spawn(move || {
@@ -75,7 +77,7 @@ fn main() -> Result<()> {
         });
     }
 }
-fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
+fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> Result<()> {
     ensure!(read(p)?["auth"] == *secret);
     send(p, &json!(true))?;
     let mut profile = String::new();
@@ -92,7 +94,7 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     "BUSY"
                 );
                 send(p, &json!({"ok":true}))?;
-                windows::flush(p);
+                os::flush(p);
                 std::process::exit(0)
             }
             if q["op"] == "hello" {
@@ -248,7 +250,7 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         streams: Map::new(),
         port: tcp.local_addr()?.port(),
         selections: Map::new(),
-        gpu: gpu::Nvml::load(),
+        gpu: gpu::GpuProbe::load(),
         system: sysinfo::System::new(),
         sampled: Instant::now() - Duration::from_secs(2),
         snapshot: V::Null,

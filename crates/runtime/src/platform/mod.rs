@@ -7,7 +7,10 @@ use anyhow::{bail, Result};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub mod linux;
+pub mod macos;
+#[cfg(unix)]
 pub mod unix;
 #[cfg(windows)]
 pub mod windows;
@@ -199,5 +202,40 @@ mod tests {
             ),
             "C:\\Tools\\app.exe --flag \"my file.txt\""
         );
+    }
+
+    #[test]
+    fn generates_least_privilege_macos_seatbelt_profile() {
+        let spec = SandboxSpec {
+            app_key: "p|https://studio.example".into(),
+            mode: SandboxMode::Sandbox,
+            app_dir: PathBuf::from("/Users/dev/Library/Application Support/Positron/apps/a/data"),
+            cache_dir: PathBuf::from(
+                "/Users/dev/Library/Application Support/Positron/apps/a/cache",
+            ),
+            artifacts_dir: PathBuf::from(
+                "/Users/dev/Library/Application Support/Positron/artifacts",
+            ),
+            selections: vec![SandboxGrant {
+                path: PathBuf::from("/Users/dev/Projects/My \"Demo\""),
+                writable: false,
+            }],
+            allow_network: false,
+        };
+        let sbpl = macos::build_seatbelt_profile(&spec, std::path::Path::new("/usr/bin/env"));
+        assert!(sbpl.contains("(deny default)"));
+        assert!(sbpl.contains("(allow file-read* file-write* (subpath \"/Users/dev/Library/Application Support/Positron/apps/a/data\"))"));
+        assert!(sbpl.contains("(allow file-read* (subpath \"/Users/dev/Library/Application Support/Positron/artifacts\"))"));
+        assert!(
+            sbpl.contains("(allow file-read* (subpath \"/Users/dev/Projects/My \\\"Demo\\\"\"))")
+        );
+        assert!(sbpl.contains("(deny network*)"));
+        assert!(!sbpl.contains("(allow network-outbound"));
+
+        let mut net_spec = spec;
+        net_spec.allow_network = true;
+        let sbpl_net =
+            macos::build_seatbelt_profile(&net_spec, std::path::Path::new("/usr/bin/env"));
+        assert!(sbpl_net.contains("(allow network-outbound"));
     }
 }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Positron",
   "version": "0.2.0",
-  "description": "Connect a trusted local HTML file or HTTPS site to your Windows runtime.",
+  "description": "Connect a trusted local HTML file or HTTPS site to your local Positron runtime.",
   "permissions": [
     "nativeMessaging",
     "storage",

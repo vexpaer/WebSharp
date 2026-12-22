@@ -75,7 +75,7 @@ impl State {
             let gpu = self
                 .gpu
                 .as_ref()
-                .and_then(gpu::Nvml::sample)
+                .and_then(gpu::GpuProbe::sample)
                 .unwrap_or_default();
             self.snapshot = json!({"timestamp":now(),"sampleIntervalMs":self.sampled.elapsed().as_millis() as u64,"cpu":{"logicalCores":self.system.cpus().len(),"usage":if self.snapshot.is_null(){None}else{Some(self.system.global_cpu_usage())}},"memory":{"usedBytes":used.to_string(),"totalBytes":total.to_string()},"gpu":gpu,"gpuStatus":if gpu.is_empty(){"unknown"}else{"available"}});
             self.sampled = Instant::now();
@@ -267,7 +267,7 @@ impl State {
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
             "environment.inspect" => Ok(
-                json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
+                json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","zsh","sh","wsl","python3","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
             ),
             "proc.start" | "process.spawn" | "process.shell" | "terminal.open"
             | "service.launch" => {
@@ -461,7 +461,7 @@ impl State {
                 if flag(p, "replace") {
                     fs::rename(src, dst)?
                 } else {
-                    windows::move_new(&src, &dst)?;
+                    os::move_new(&src, &dst)?;
                 }
                 Ok(V::Null)
             }

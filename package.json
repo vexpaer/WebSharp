@@ -11,6 +11,8 @@
     "build:web": "tsc && node build.mjs",
     "test:e2e": "node tests/integration.mjs && node tests/management.mjs && node tests/extension.mjs && node tests/browser.mjs && node tests/local-html.mjs",
     "package:windows": "pwsh -File installer/package.ps1",
+    "package:linux": "bash installer/linux-package.sh",
+    "package:macos": "bash installer/macos-package.sh",
     "benchmark:editors": "node benchmarks/editors.mjs",
     "benchmark": "node benchmarks/run.mjs"
   },

@@ -186,10 +186,7 @@ fn resolve_site(origin: &str, allow_signed_key: bool) -> Result<ResolvedSite> {
             })
         }
         "file" => {
-            ensure!(
-                origin == url.as_str() && windows::local_document(&url),
-                "DENIED"
-            );
+            ensure!(origin == url.as_str() && os::local_document(&url), "DENIED");
             let path = positron::identity::file_url_to_path(&url)?;
             match positron::identity::inspect_local_file(&path) {
                 Ok(id @ positron::identity::LocalIdentity::Signed { .. }) => Ok(ResolvedSite {
@@ -1107,7 +1104,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("positron-signed-{}", id()));
         fs::create_dir_all(&dir)?;
         let key_json = positron::identity::generate_keypair_json();
-        let priv_key = key_json["privateKey"].as_str().unwrap();
+        let priv_key = key_json["secretKey"].as_str().unwrap();
 
         let v1_path = dir.join("agent-v1.html");
         let v2_path = dir.join("agent-v2.html");

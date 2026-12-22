@@ -1,19 +1,31 @@
 //! A site may remember the kind of access it can request through the picker.
 //! Only a native selection gives one document access to an actual item.
 use super::*;
-use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-use std::path::{Component, Path, Prefix};
-use windows_sys::Win32::Storage::FileSystem::*;
+use std::path::{Component, Path};
+
+#[cfg(windows)]
+type FileIdentity = (u32, u32, u32);
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+
+struct InspectedMeta {
+    is_dir: bool,
+    identity: FileIdentity,
+    nlink: u64,
+}
 
 pub struct Selection {
     pub id: String,
     pub path: PathBuf,
     pub access: String,
     directory: bool,
-    identity: (u32, u32, u32),
+    identity: FileIdentity,
 }
 
-fn inspect(path: &Path) -> Result<(File, BY_HANDLE_FILE_INFORMATION)> {
+#[cfg(windows)]
+fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::*;
     let file = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -29,15 +41,42 @@ fn inspect(path: &Path) -> Result<(File, BY_HANDLE_FILE_INFORMATION)> {
         info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0,
         "DENIED"
     );
-    Ok((file, info))
+    Ok((
+        file,
+        InspectedMeta {
+            is_dir: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
+            identity: (
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            ),
+            nlink: info.nNumberOfLinks as u64,
+        },
+    ))
 }
 
-fn identity(info: &BY_HANDLE_FILE_INFORMATION) -> (u32, u32, u32) {
-    (
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-    )
+#[cfg(unix)]
+fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let lmeta = fs::symlink_metadata(path)?;
+    ensure!(!lmeta.file_type().is_symlink(), "DENIED");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    let fmeta = file.metadata()?;
+    ensure!(
+        (fmeta.dev(), fmeta.ino()) == (lmeta.dev(), lmeta.ino()),
+        "REVOKED"
+    );
+    Ok((
+        file,
+        InspectedMeta {
+            is_dir: fmeta.is_dir(),
+            identity: (fmeta.dev(), fmeta.ino()),
+            nlink: fmeta.nlink(),
+        },
+    ))
 }
 
 // Validate before prompting. Only these two fields may become a saved scope.
@@ -78,22 +117,20 @@ impl Selection {
     }
 
     pub fn new(path: PathBuf, directory: bool, access: &str) -> Result<Self> {
+        #[cfg(windows)]
         ensure!(
-            matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))),
+            matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))),
             "DENIED"
         );
         ensure!(path.is_absolute() && path.parent().is_some(), "DENIED");
         let (_, info) = inspect(&path)?;
-        ensure!(
-            directory == (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0),
-            "DENIED"
-        );
+        ensure!(directory == info.is_dir, "DENIED");
         let anchor = if directory {
             path.as_path()
         } else {
             path.parent().unwrap()
         };
-        let identity = identity(&inspect(anchor)?.1);
+        let identity = inspect(anchor)?.1.identity;
         Ok(Self {
             id: id(),
             path,
@@ -117,7 +154,7 @@ impl Selection {
     }
 
     // Keep directory handles alive through the operation (including write
-    // commit). Never follow a junction or infer scope from a string prefix.
+    // commit). Never follow a junction/symlink or infer scope from a string prefix.
     pub fn cover(&self, op: &str, p: &V) -> Result<Option<Vec<File>>> {
         let Some(raw) = p["ref"]["path"].as_str() else {
             return Ok(None);
@@ -169,18 +206,22 @@ impl Selection {
             return Ok(None);
         }
         let raw = path.to_string_lossy();
-        ensure!(
-            !raw.contains('\0') && (raw.len() < 2 || !raw[2..].contains(':')),
-            "DENIED"
-        );
+        ensure!(!raw.contains('\0'), "DENIED");
+        #[cfg(windows)]
+        ensure!(raw.len() < 2 || !raw[2..].contains(':'), "DENIED");
         let mut held = Vec::new();
         let mut found = false;
         for part in path.components() {
             match part {
                 Component::Prefix(_) | Component::RootDir => continue,
                 Component::Normal(name) => {
-                    let name = name.to_string_lossy();
-                    ensure!(!name.ends_with(['.', ' ']), "DENIED");
+                    #[cfg(windows)]
+                    {
+                        let name = name.to_string_lossy();
+                        ensure!(!name.ends_with(['.', ' ']), "DENIED");
+                    }
+                    #[cfg(not(windows))]
+                    let _ = name;
                 }
                 _ => bail!("DENIED"),
             }
@@ -195,13 +236,17 @@ impl Selection {
             if dir.parent().is_none() && dir != anchor {
                 continue;
             }
+            // On Unix (e.g., macOS /var -> /private/var), system prefixes above
+            // the selected anchor may be OS-managed symlinks; anchor itself and
+            // every directory beneath it are strictly verified with O_NOFOLLOW.
+            #[cfg(unix)]
+            if !dir.starts_with(anchor) {
+                continue;
+            }
             let (handle, info) = inspect(dir)?;
-            ensure!(
-                info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-                "DENIED"
-            );
+            ensure!(info.is_dir, "DENIED");
             if dir == anchor {
-                ensure!(identity(&info) == self.identity, "REVOKED");
+                ensure!(info.identity == self.identity, "REVOKED");
                 found = true;
             }
             held.push(handle);
@@ -209,7 +254,7 @@ impl Selection {
         if path == anchor {
             ensure!(op == "fs.list" || op == "fs.stat", "DENIED");
             let (handle, info) = inspect(path)?;
-            ensure!(identity(&info) == self.identity, "REVOKED");
+            ensure!(info.identity == self.identity, "REVOKED");
             held.push(handle);
         } else {
             ensure!(found, "DENIED");
@@ -221,8 +266,8 @@ impl Selection {
                 && !path.exists();
             if !is_create {
                 let (handle, info) = inspect(path)?;
-                if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
-                    ensure!(info.nNumberOfLinks == 1, "DENIED");
+                if !info.is_dir {
+                    ensure!(info.nlink == 1, "DENIED");
                 }
                 if op != "fs.write.open" {
                     held.push(handle);

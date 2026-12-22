@@ -1,6 +1,7 @@
 pub mod artifact;
 pub mod handles;
 pub mod identity;
+pub mod mobile;
 pub mod net_policy;
 pub mod pathref;
 pub mod pb2;
@@ -8,7 +9,6 @@ pub mod platform;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value as V};
 use std::{
-    fs::File,
     io::{Read, Write},
     path::PathBuf,
 };
@@ -34,20 +34,67 @@ pub fn home() -> PathBuf {
         .unwrap()
         .to_owned()
 }
+pub fn supervisor_executable() -> PathBuf {
+    #[cfg(windows)]
+    {
+        home().join("bin/supervisor.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        home().join("bin/supervisor")
+    }
+}
 pub fn config() -> Result<V> {
     Ok(serde_json::from_slice(&std::fs::read(
         home().join("config/install.json"),
     )?)?)
 }
+
 #[cfg(windows)]
-pub fn pipe(c: &V) -> Result<File> {
+pub type ControlStream = std::fs::File;
+#[cfg(unix)]
+pub type ControlStream = std::os::unix::net::UnixStream;
+
+/// Resolves the control IPC endpoint from `install.json` (`pipe` on Windows,
+/// `socket` or `pipe` on Unix).
+pub fn control_endpoint(c: &V) -> Result<String> {
+    #[cfg(unix)]
+    if let Some(sock) = c["socket"].as_str().filter(|s| !s.is_empty()) {
+        return Ok(sock.to_owned());
+    }
+    if let Some(pipe) = c["pipe"].as_str().filter(|s| !s.is_empty()) {
+        return Ok(pipe.to_owned());
+    }
+    #[cfg(unix)]
+    {
+        Ok(home()
+            .join("state/supervisor.sock")
+            .to_string_lossy()
+            .into_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        Err(anyhow::anyhow!("INVALID_ARGUMENT"))
+    }
+}
+
+#[cfg(windows)]
+pub fn pipe(c: &V) -> Result<ControlStream> {
     use std::os::windows::fs::OpenOptionsExt;
+    let endpoint = control_endpoint(c)?;
     Ok(std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .security_qos_flags(0x100000)
-        .open(c["pipe"].as_str().unwrap())?)
+        .open(endpoint)?)
 }
+
+#[cfg(unix)]
+pub fn pipe(c: &V) -> Result<ControlStream> {
+    let endpoint = control_endpoint(c)?;
+    Ok(std::os::unix::net::UnixStream::connect(endpoint)?)
+}
+
 pub fn read(r: &mut impl Read) -> Result<V> {
     let mut b = [0; 4];
     r.read_exact(&mut b)?;
@@ -65,7 +112,7 @@ pub fn send(w: &mut impl Write, v: &V) -> Result<()> {
     w.flush()?;
     Ok(())
 }
-pub fn auth(p: &mut File, c: &V) -> Result<()> {
+pub fn auth(p: &mut ControlStream, c: &V) -> Result<()> {
     send(p, &json!({"auth":c["secret"]}))?;
     ensure!(read(p)? == true, "DENIED");
     Ok(())

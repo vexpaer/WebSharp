@@ -12,12 +12,19 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
             .as_array()
             .is_some_and(|list| list.iter().any(|v| v == first));
     }
+    if first == "--safari" {
+        return c["safari"] == true
+            && args
+                .get(1)
+                .is_some_and(|id| id == "dev.positron.runtime.SafariExtension");
+    }
     c["firefox"] == true
         && Path::new(first) == manifest
         && args
             .get(1)
             .is_some_and(|id| id == "positron@dev.positron.runtime")
 }
+
 fn main() -> Result<()> {
     let c = config()?;
     ensure!(
@@ -28,13 +35,13 @@ fn main() -> Result<()> {
         ),
         "DENIED"
     );
-    // Browser startup can race Windows logon. The supervisor's exclusive
-    // lock makes simultaneous starts safe across browsers.
+    // Browser startup can race OS login. The supervisor's exclusive lock makes
+    // simultaneous starts safe across all browsers.
     let mut p = match pipe(&c) {
         Ok(p) => p,
         Err(_) if c["autoStart"] == true => {
             use std::process::{Command, Stdio};
-            Command::new(home().join("bin/supervisor.exe"))
+            Command::new(supervisor_executable())
                 .current_dir(home().join("bin"))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -63,12 +70,18 @@ fn main() -> Result<()> {
 fn checks_browser_identity() {
     let path = Path::new("host.json");
     let ff = ["host.json".into(), "positron@dev.positron.runtime".into()];
-    let c = serde_json::json!({"origins":["chrome-extension://a/"],"firefox":true});
+    let sf = [
+        "--safari".into(),
+        "dev.positron.runtime.SafariExtension".into(),
+    ];
+    let c = serde_json::json!({"origins":["chrome-extension://a/"],"firefox":true,"safari":true});
     assert!(permitted(&c, &ff, path));
     assert!(!permitted(&c, &ff, Path::new("other.json")));
     assert!(!permitted(&c, &ff[..1], path));
     assert!(!permitted(&Value::Null, &ff, path));
     assert!(permitted(&c, &["chrome-extension://a/".into()], path));
     assert!(!permitted(&c, &["chrome-extension://b/".into()], path));
+    assert!(permitted(&c, &sf, path));
+    assert!(!permitted(&c, &["--safari".into(), "wrong".into()], path));
     assert!(!permitted(&c, &[], path));
 }
