@@ -830,3 +830,12 @@ header small::before,
     background: Canvas;
   }
 }
+.identity-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.identity-warn {
+  border-left: 3px solid #d97706;
+  padding-left: 10px;
+}

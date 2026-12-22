@@ -15,12 +15,13 @@ import {
   type Category,
   type Translate,
 } from "./categories";
-import type { FileSelection } from "../web-sdk/types";
+import type { AppIdentity, FileSelection } from "../web-sdk/types";
 
 type Intent = {
   category: Category;
   canRemember: boolean;
   background?: boolean;
+  identity?: AppIdentity;
   origin: string;
   op: string;
   params: {
@@ -198,7 +199,10 @@ function description({ op, params, background }: Intent, t: Translate) {
   const task: Record<string, string> = {
     "job.list": t("View tasks?", "允许查看任务列表吗？"),
     "service.list": t("View services?", "允许查看服务列表吗？"),
-    "job.wait": t("Wait for this task to finish?", "允许等待任务结束并查看结果吗？"),
+    "job.wait": t(
+      "Wait for this task to finish?",
+      "允许等待任务结束并查看结果吗？",
+    ),
     "job.output.open": t("Read task output?", "允许读取任务输出吗？"),
     "job.stop": t("Stop a task?", "允许结束任务吗？"),
     "service.stop": t("Stop a service?", "允许停止服务吗？"),
@@ -263,7 +267,7 @@ export function Consent() {
         <h1>Positron</h1>
       </main>
     );
-  const { op, origin, params } = intent;
+  const { op, origin, params, identity } = intent;
   const { title, warning, target, Icon } = description(intent, t);
   const p = op === "service.launch" ? (params.process ?? {}) : params;
   const shell =
@@ -289,12 +293,46 @@ export function Consent() {
           <Icon size={22} strokeWidth={1.7} />
         </div>
         <div>
-          <b dir="ltr">{displaySite(origin).replace(/^https:\/\//, "")}</b>
+          <b dir="ltr">
+            {identity?.mode === "signed"
+              ? `${identity.appId} (${identity.fingerprint.slice(0, 8)}…)`
+              : displaySite(origin).replace(/^https:\/\//, "")}
+          </b>
+          {identity && identity.mode !== "https" && (
+            <small className="identity-meta">
+              {identity.mode === "signed"
+                ? t("Signed local app", "已签名本地应用")
+                : identity.mode === "unsigned" && identity.sha256
+                  ? t(
+                      "Unsigned local file · SHA-256 " +
+                        identity.sha256.slice(0, 8),
+                      "未签名本地文件 · SHA-256 " + identity.sha256.slice(0, 8),
+                    )
+                  : t("Unsigned local file", "未签名本地文件")}
+            </small>
+          )}
           <h1 tabIndex={-1} ref={focusTitle}>
             {title}
           </h1>
         </div>
       </div>
+      {identity?.mode === "unsigned" && identity.contentChanged && (
+        <p className="warning identity-warn">
+          {t(
+            "This local HTML file has changed since you last granted permissions. Previous automatic approvals are paused until you confirm again.",
+            "此本地 HTML 文件的内容自上次授权后已发生变化，原有自动授权已暂停，请重新确认。",
+          )}
+        </p>
+      )}
+      {(identity?.mode === "signed" || identity?.mode === "unsigned") &&
+        identity.hasRemoteScripts && (
+          <p className="warning">
+            {t(
+              "Note: this local file loads external scripts from the network.",
+              "注意：此本地文件加载了来自网络的外部脚本。",
+            )}
+          </p>
+        )}
       {target && (
         <div dir="ltr" className="location">
           {clean(target)}

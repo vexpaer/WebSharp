@@ -1,7 +1,8 @@
+pub mod identity;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value as V};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{Read, Write},
     path::PathBuf,
 };
@@ -32,9 +33,10 @@ pub fn config() -> Result<V> {
         home().join("config/install.json"),
     )?)?)
 }
+#[cfg(windows)]
 pub fn pipe(c: &V) -> Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
-    Ok(OpenOptions::new()
+    Ok(std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .security_qos_flags(0x100000)

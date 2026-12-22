@@ -1,17 +1,19 @@
 # 0.2.0 接口与限制
 
-开发版统一使用[操作表](../contracts/request.schema.json)声明的控制协议版本 2。版本不符时返回 `VERSION_MISMATCH`，扩展、运行时和 SDK 需要一起构建。
+开发版统一使用[操作表](../contracts/request.schema.json)声明的控制协议版本 2（对外遵循 Additive-Only 演进，仅追加字段与操作）。版本不符时返回 `VERSION_MISMATCH`。
 
 每个会话最多同时持有 64 个数据通道。尚未使用的票据也计入上限，双向服务通道占两个名额。超出上限返回 `RESOURCE_EXHAUSTED`，不会只分配双向通道中的一端。
 
 需要持续传输原生进程标准输入时，使用 `const writer = (await job.openStdin(signal)).getWriter()`。依次等待 `writer.write(bytes)`、`writer.close()` 和 `job.closeStdin()`。前者关闭当前数据通道，最后一步才向子进程发送 EOF。该通道应由一个写入者独占。
 
-自动连接可调用 `autoConnect((session, mode) => { /* 更新页面 */ })`。会话失效时回调收到 `undefined` 和空字符串，返回函数用于取消订阅。请求 ID 用于关联响应，跨连接重复启动只按显式 `operationKey` 去重。
+发现运行时推荐先调用无副作用的 `await probe()`：不弹窗、默认 800ms 快速返回 `{ available, extensionInstalled, hostConnected, protocolVersion, runtimeVersion, platform, mode, identity, capabilities, reason }`。自动连接可调用 `autoConnect((session, mode) => { /* 更新页面 */ })`。会话支持同步能力探测 `session.has(capability)` 与官方生命周期订阅 `session.on("state" | "close" | "revoked", fn)`。请求 ID 用于关联响应，跨连接重复启动只按显式 `operationKey` 去重。
 
 完整类型见 [types.ts](../packages/web-sdk/types.ts)。以下为当前实现边界。
 
-- connect 支持顶层 HTTPS 和 Windows 本地 HTML。file: 的授权键为不含查询和片段的文件 URL，授权可持久化，调用时检查浏览器当前文档 ID。数据通道为本地会话单独检查一次性票据、会话 ID 和有效期，浏览器发出的 null 或 file:// 不作为授权标识。NOT_CONNECTED 表示检查扩展、站点权限和服务状态，SESSION_EXPIRED 后显式重新连接。断线不重放写入。COMMIT_UNKNOWN 后先核对任务或目标文件。发现与握手默认 5 秒，一般调用 10 秒。默认超时在出现授权窗口时延长，明确指定的 timeoutMs 保持不变。
-- `session.info()` 返回 origin、mode 和 capabilities。mode 为 basic 或 full。capabilities 列出运行时实现的公开操作，列入清单不代表已获许可。没有现有许可时自动建立 basic 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、fs.remove 和 fs.move 等不接受始终允许。
+- `connect` / `probe` 支持顶层 HTTPS 以及 Windows / POSIX 本地 `file:///` HTML 文档。本地文件采用双模式身份（全部在 Rust Supervisor 直接读取磁盘字节校验，不信任页面输入）：
+  - **无签名模式（默认）**：按磁盘文件 SHA-256 哈希绑定授权。同路径同哈希静默复用；移动文件但哈希不变时自动迁移复用已有授权；同路径文件内容变化时阻止静默继承（`full` 降级为 `basic`、暂停旧 `always` 规则，并在 `identity.contentChanged` 与授权面板提示重新确认）。
+  - **签名模式（开发者可选）**：开发者可用 `positron keygen` / `positron sign <file.html> --key <key.json> --app <appId>` / `positron verify <file.html>` 在 HTML 末尾追加单行 Ed25519 注释签名。校验通过后授权键与路径和版本解耦（`signed:<fingerprint>:<appId>`），移动文件或升级新版无需重复授权；文件被篡改时直接拒绝（`SIGNATURE_INVALID`）。
+- `session.info()` 返回 `origin`、`mode`、`capabilities` 以及 `protocolVersion`、`runtimeVersion`、`platform`、`identity`。`mode` 为 `basic` 或 `full`。`capabilities` 列出运行时实现的公开操作，列入清单不代表已获许可。没有现有许可时自动建立 `basic` 会话，连接和仅本次均不创建持久许可。阻止状态仍拒绝连接。需要另行确认时使用浏览器工具栏面板。网页不能设置授权决定。持久规则按来源、操作和参数摘要匹配，忽略终端行列数和列表分页参数。每个来源最多 256 条规则，管理中心按类别重置。拒绝后返回 DENIED，关闭提示返回 CANCELLED。可否记住允许由本机运行时统一决定。process.shell、process.spawn、service.launch、fs.remove 和 fs.move 等不接受始终允许。
 - 扩展管理页可通过 grant.policy 设置单个来源和类别的权限。普通网页和 SDK 不暴露此接口。deny 阻止访问，ask 恢复按需询问，设置会清除该类别已记住的决定。files 另有 selected，仅允许选择器及已选项目内的受限操作。system 的 metrics 仅自动放行 system.snapshot，tasks 的 list 仅自动放行本站的任务与服务清单。terminal 和 programs 不支持整类自动放行。完全访问或已阻止的网站要先切回 basic。
 - 管理页使用 grant.release 移除一个选择。移除会使该页正在传输的文件流、目录游标和监视失效，其他选中项可重新发起访问。关闭文件类会移除本站所有页面的选择。修改权限会作废该来源未决的授权提示，扩展重试时回传运行时签发的 revision，旧决定得到 REVOKED。关闭程序或终端访问会中断其数据通道，需在「进程」里单独停止已运行的任务。
 - fs.select 和 terminal.open 要求前台顶层页面近期的用户操作。请在按钮事件中直接调用，避免先等待其他授权。USER_GESTURE_REQUIRED 或 INACTIVE_TAB 表示需要用户重新发起。basic 下每个会话最多保留 64 个选中项，刷新、断开或在管理中心结束此页访问时释放，同源的其他标签页不继承。

@@ -86,13 +86,71 @@ export type NetworkOptions = {
   signal?: AbortSignal;
 } & ({ method?: "GET"; body?: never } | { method: "POST"; body: string });
 
+export type AppIdentity =
+  | { mode: "https" }
+  | {
+      mode: "unsigned";
+      sha256?: string;
+      hasRemoteScripts?: boolean;
+      contentChanged?: boolean;
+      previousSha256?: string;
+      migratedFrom?: string;
+    }
+  | {
+      mode: "signed";
+      appId: string;
+      pubKey?: string;
+      fingerprint: string;
+      sha256?: string;
+      fileSha256?: string;
+      hasRemoteScripts?: boolean;
+    }
+  | {
+      mode: "invalid_signature";
+      appId?: string | null;
+      sha256?: string;
+      reason?: string;
+    };
+
+export interface SessionInfo {
+  origin: string;
+  mode: "full" | "basic";
+  /** Operations implemented by the runtime. Each request still needs authorization. */
+  capabilities: string[];
+  protocolVersion?: number;
+  runtimeVersion?: string;
+  platform?: string;
+  identity?: AppIdentity;
+}
+
+export interface ProbeResult {
+  available: boolean;
+  extensionInstalled: boolean;
+  hostConnected: boolean;
+  protocolVersion?: number;
+  runtimeVersion?: string;
+  platform?: string;
+  mode?: "full" | "basic" | "blocked";
+  identity?: AppIdentity;
+  capabilities?: string[];
+  reason?: string;
+}
+
+export type SessionEventMap = {
+  state: { refresh: boolean };
+  close: { reason?: string };
+  revoked: { refresh: boolean };
+};
+
 export interface Session {
-  info(): Promise<{
-    origin: string;
-    mode: "full" | "basic";
-    /** Operations implemented by the runtime. Each request still needs authorization. */
-    capabilities: string[];
-  }>;
+  info(): Promise<SessionInfo>;
+  /** Synchronously checks whether an operation is supported by the connected runtime. */
+  has(capability: string): boolean;
+  /** Subscribes to session lifecycle events (`state`, `close`, `revoked`). Returns an unsubscribe function. */
+  on<K extends keyof SessionEventMap>(
+    event: K,
+    listener: (payload: SessionEventMap[K]) => void,
+  ): () => void;
   disconnect(): Promise<void>;
   network: {
     /** Native HTTPS or loopback HTTP. Each method and URL is separately authorized. */

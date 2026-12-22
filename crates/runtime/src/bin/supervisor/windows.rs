@@ -75,13 +75,5 @@ pub fn move_new(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     Ok(())
 }
 pub fn local_document(url: &url::Url) -> bool {
-    let path = url.path().to_ascii_lowercase();
-    let bytes = path.as_bytes();
-    url.host().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
-        && bytes.get(2..4) == Some(b":/")
-        && (path.ends_with(".html") || path.ends_with(".htm"))
-        && !["%00", "%2f", "%5c"].iter().any(|s| path.contains(s))
+    positron::identity::is_valid_local_document(url)
 }

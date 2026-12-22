@@ -6,13 +6,14 @@ import {
   type Frame,
 } from "./browser";
 import { operations, protocolVersion } from "./protocol";
-import { siteKey } from "./site";
+import { grantKey } from "./site";
 type Args = Record<string, unknown>;
 type Challenge = {
   background?: boolean;
   canRemember: boolean;
   category: string;
   revision: string;
+  identity?: Record<string, unknown>;
 };
 const uuid = () => crypto.randomUUID();
 const credentials = (async () => {
@@ -77,7 +78,11 @@ function native() {
   const ready = credentials
     .then((c) => send("hello", {}, c))
     .then((r) => {
-      if (r.protocol !== protocolVersion) throw Error("VERSION_MISMATCH");
+      const supported =
+        typeof r.minProtocol === "number" && typeof r.maxProtocol === "number"
+          ? protocolVersion >= r.minProtocol && protocolVersion <= r.maxProtocol
+          : r.protocol === protocolVersion;
+      if (!supported) throw Error("VERSION_MISMATCH");
     });
   void ready.catch(() => {});
   return {
@@ -107,7 +112,7 @@ type Prompt = {
 const prompts = new Map<string, Prompt>();
 const peers = new Map<
   string,
-  { origin: string; reset: (refresh: boolean) => void }
+  { origin: string; grantOrigin?: string; reset: (refresh: boolean) => void }
 >();
 let health = "error",
   jobsActive = false,
@@ -306,6 +311,7 @@ function connectPanel(port: chrome.runtime.Port) {
     canRemember: p.challenge.canRemember,
     category: p.challenge.category,
     background: p.challenge.background,
+    identity: p.challenge.identity,
   });
 }
 chrome.runtime.onConnect.addListener((port) => {
@@ -328,12 +334,21 @@ chrome.runtime.onConnect.addListener((port) => {
     opening = undefined;
     if (!closed) port.postMessage({ bridge: "positron.state", refresh });
   }
-  peers.set(doc, { origin, reset });
+  const peer = { origin, grantOrigin: undefined as string | undefined, reset };
+  peers.set(doc, peer);
   port.onDisconnect.addListener(() => {
     closed = true;
     reset(false);
     peers.delete(doc);
   });
+  function rememberIdentity(info: any) {
+    const id = info?.identity;
+    if (id?.mode === "signed" && id.fingerprint && id.appId) {
+      peer.grantOrigin = `signed:${id.fingerprint}:${id.appId}`;
+    } else if (id) {
+      peer.grantOrigin = origin;
+    }
+  }
   async function open() {
     if (host?.dead) {
       host = undefined;
@@ -341,7 +356,7 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     if (sessionId && host) {
       try {
-        await host.call("session.info", {}, { sessionId });
+        rememberIdentity(await host.call("session.info", {}, { sessionId }));
         return sessionId;
       } catch {
         host.end();
@@ -351,6 +366,12 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     host ??= native();
     const id = await host.call("session.open", {}, frame);
+    if (origin.startsWith("file:")) {
+      void host
+        .call("session.info", {}, { sessionId: id })
+        .then(rememberIdentity)
+        .catch(() => {});
+    }
     statusChanged();
     return id;
   }
@@ -379,6 +400,36 @@ chrome.runtime.onConnect.addListener((port) => {
       if (m.v !== protocolVersion) throw Error("VERSION_MISMATCH");
       if (!spec) throw Error("DENIED");
       await valid();
+      if (m.op === "session.probe") {
+        try {
+          const result = await admin(
+            "session.probe",
+            {},
+            { origin: frame.origin },
+          );
+          rememberIdentity(result);
+          reply({
+            ok: true,
+            result: {
+              extensionInstalled: true,
+              hostConnected: true,
+              ...result,
+            },
+          });
+        } catch (e) {
+          const code = (e as Error).message;
+          reply({
+            ok: true,
+            result: {
+              available: false,
+              extensionInstalled: true,
+              hostConnected: false,
+              reason: code,
+            },
+          });
+        }
+        return;
+      }
       if (m.op === "session.open") {
         opening ??= open()
           .catch((e) => {
@@ -465,6 +516,7 @@ chrome.runtime.onConnect.addListener((port) => {
           throw Error("SESSION_EXPIRED");
         result = await invoke(decision, challenge.revision);
       }
+      if (m.op === "session.info") rememberIdentity(result);
       if (m.op === "session.close") {
         host.end();
         host = undefined;
@@ -495,7 +547,7 @@ async function ui(m: any) {
     return;
   }
   if (["revoke", "mode", "policy", "release"].includes(m.op)) {
-    if (!m.origin || siteKey(m.origin) !== m.origin) throw Error("DENIED");
+    if (!m.origin || grantKey(m.origin) !== m.origin) throw Error("DENIED");
     const frame = { origin: m.origin };
     if (m.op === "policy" || m.op === "release") {
       if (m.op === "policy")
@@ -505,16 +557,25 @@ async function ui(m: any) {
           frame,
         );
       else await admin("grant.release", { id: m.id }, frame);
-      for (const prompt of prompts.values())
-        if (prompt.frame.origin === m.origin) prompt.finish("cancel");
+      for (const prompt of prompts.values()) {
+        const peer = peers.get(prompt.frame.doc);
+        if (prompt.frame.origin === m.origin || peer?.grantOrigin === m.origin)
+          prompt.finish("cancel");
+      }
       return;
     }
+    let resolvedGrantOrigin = m.origin;
     if (m.op === "mode") {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
-      await admin("grant.approve", { mode: m.mode }, frame);
+      const saved = await admin("grant.approve", { mode: m.mode }, frame);
+      if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
     } else await admin("grant.revoke", { stop: !!m.stop }, frame);
     for (const peer of peers.values())
-      if (peer.origin === m.origin)
+      if (
+        peer.origin === m.origin ||
+        peer.grantOrigin === m.origin ||
+        peer.grantOrigin === resolvedGrantOrigin
+      )
         peer.reset(m.op === "mode" && m.mode !== "blocked");
     return;
   }

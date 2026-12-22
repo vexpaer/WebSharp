@@ -1,6 +1,9 @@
 import schema from "../../contracts/request.schema.json";
 import type {
   Session,
+  SessionInfo,
+  SessionEventMap,
+  ProbeResult,
   JobInfo,
   Terminal,
   CallOptions,
@@ -19,14 +22,170 @@ import {
 export type * from "./types";
 export { PositronError };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const defaultCapabilities = schema.properties.op.oneOf.map((o) => o.const);
+
+function isSupportedLocalPath(pathname: string) {
+  if (/%(?:00|2f|5c)/i.test(pathname)) return false;
+  if (!/\.html?$/i.test(pathname)) return false;
+  if (pathname.split("/").includes("..")) return false;
+  const isWindowsDrive = /^\/[a-z]:\/.+$/i.test(pathname);
+  const isPosixAbs =
+    pathname.startsWith("/") &&
+    !pathname.startsWith("//") &&
+    pathname.length > 6 &&
+    pathname[2] !== ":";
+  return isWindowsDrive || isPosixAbs;
+}
+
+function isSupportedDocument() {
+  if (typeof window === "undefined" || self !== top) return false;
+  if (location.protocol === "https:") return true;
+  if (location.protocol === "file:") {
+    try {
+      const url = new URL(location.href);
+      return !url.host && isSupportedLocalPath(url.pathname);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** Fast, side-effect-free readiness check that never triggers a permission popup. */
+export function probe(options: CallOptions = {}): Promise<ProbeResult> {
+  if (!isSupportedDocument()) {
+    return Promise.resolve({
+      available: false,
+      extensionInstalled: false,
+      hostConnected: false,
+      reason: "UNSUPPORTED_CONTEXT",
+    });
+  }
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID(),
+      origin = location.origin,
+      local = location.protocol === "file:";
+    let settled = false;
+    const finish = (result: ProbeResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      removeEventListener("message", listener);
+      options.signal?.removeEventListener("abort", abort);
+      resolve(result);
+    };
+    const abort = () => {
+      window.postMessage(
+        { bridge: "positron.cancel", id },
+        local ? "/" : origin,
+      );
+      finish({
+        available: false,
+        extensionInstalled: false,
+        hostConnected: false,
+        reason: "CANCELLED",
+      });
+    };
+    const timer = setTimeout(
+      () =>
+        finish({
+          available: false,
+          extensionInstalled: false,
+          hostConnected: false,
+          reason: "EXTENSION_NOT_INSTALLED",
+        }),
+      options.timeoutMs ?? 800,
+    );
+    function listener(e: MessageEvent) {
+      const m = e.data;
+      if (
+        e.source === window &&
+        (local
+          ? ["null", "file://"].includes(e.origin)
+          : e.origin === origin) &&
+        m?.id === id &&
+        m.bridge === "positron.response"
+      ) {
+        if (m.ok && m.result && typeof m.result === "object") {
+          finish({
+            extensionInstalled: true,
+            hostConnected: Boolean(m.result.hostConnected ?? true),
+            ...m.result,
+            available: Boolean(m.result.available),
+          });
+        } else {
+          const code = m.error?.code ?? "INTERNAL";
+          finish({
+            available: false,
+            extensionInstalled: true,
+            hostConnected: false,
+            reason: code === "DENIED" ? "NOT_SUPPORTED" : code,
+          });
+        }
+      }
+    }
+    if (options.signal?.aborted) return abort();
+    options.signal?.addEventListener("abort", abort, { once: true });
+    addEventListener("message", listener);
+    window.postMessage(
+      {
+        bridge: "positron.request",
+        v: schema.properties.v.const,
+        type: "request",
+        id,
+        op: "session.probe",
+        params: {},
+        sessionId: "",
+      },
+      local ? "/" : origin,
+    );
+  });
+}
+
 export async function connect(options: CallOptions = {}): Promise<Session> {
-  if (
-    typeof window === "undefined" ||
-    self !== top ||
-    !["https:", "file:"].includes(location.protocol)
-  )
-    throw new PositronError("NOT_CONNECTED");
+  if (!isSupportedDocument()) throw new PositronError("NOT_CONNECTED");
   let sessionId = "";
+  let knownCapabilities = new Set<string>(defaultCapabilities);
+  let closed = false;
+  const listeners: {
+    [K in keyof SessionEventMap]: Set<(payload: SessionEventMap[K]) => void>;
+  } = {
+    state: new Set(),
+    close: new Set(),
+    revoked: new Set(),
+  };
+  function emit<K extends keyof SessionEventMap>(
+    event: K,
+    payload: SessionEventMap[K],
+  ) {
+    for (const fn of Array.from(listeners[event])) {
+      try {
+        fn(payload);
+      } catch {
+        /* Isolate subscriber errors. */
+      }
+    }
+  }
+  const localDoc = location.protocol === "file:";
+  const docOrigin = location.origin;
+  const stateListener = (e: MessageEvent) => {
+    if (
+      e.source === window &&
+      (localDoc
+        ? ["null", "file://"].includes(e.origin)
+        : e.origin === docOrigin) &&
+      e.data?.bridge === "positron.state"
+    ) {
+      const refresh = e.data.refresh === true;
+      emit("state", { refresh });
+      emit("revoked", { refresh });
+      if (!closed) {
+        closed = true;
+        removeEventListener("message", stateListener);
+        emit("close", { reason: "REVOKED" });
+      }
+    }
+  };
   function rpc<T>(
     op: string,
     params: unknown = {},
@@ -112,6 +271,14 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     });
   }
   sessionId = await rpc<string>("session.open", {}, options);
+  addEventListener("message", stateListener);
+  try {
+    const initial = await rpc<SessionInfo>("session.info", {}, options);
+    if (Array.isArray(initial?.capabilities))
+      knownCapabilities = new Set(initial.capabilities);
+  } catch {
+    /* Keep schema capability fallback if connected to a minimal mock bridge. */
+  }
   async function* packets(ticket: Ticket, signal?: AbortSignal) {
     const reader = (await readable(ticket, signal)).getReader();
     try {
@@ -214,8 +381,30 @@ export async function connect(options: CallOptions = {}): Promise<Session> {
     };
   }
   return {
-    info: () => rpc("session.info"),
-    disconnect: () => rpc("session.close"),
+    async info() {
+      const info = await rpc<SessionInfo>("session.info");
+      if (Array.isArray(info?.capabilities))
+        knownCapabilities = new Set(info.capabilities);
+      return info;
+    },
+    has: (capability: string) => knownCapabilities.has(capability),
+    on(event, listener) {
+      listeners[event].add(listener);
+      return () => {
+        listeners[event].delete(listener);
+      };
+    },
+    async disconnect() {
+      try {
+        await rpc("session.close");
+      } finally {
+        if (!closed) {
+          closed = true;
+          removeEventListener("message", stateListener);
+          emit("close", { reason: "DISCONNECTED" });
+        }
+      }
+    },
     network: {
       async fetch(url, options = {}) {
         const { method = "GET", body = "", bearer = "", signal } = options;

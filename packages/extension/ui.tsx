@@ -6,7 +6,7 @@ import {
   type Status,
 } from "./permissions";
 import { useEffect, useRef, useState } from "react";
-import { displaySite, siteKey } from "./site";
+import { displaySite, grantKey, siteKey } from "./site";
 import { createRoot } from "react-dom/client";
 import {
   Settings,
@@ -23,7 +23,7 @@ const popup = location.pathname === "/popup.html",
   [key, encodedSite] = location.hash.slice(1).split("/");
 function initialSite() {
   try {
-    return siteKey(decodeURIComponent(encodedSite ?? ""));
+    return grantKey(decodeURIComponent(encodedSite ?? ""));
   } catch {
     return "";
   }
@@ -218,34 +218,51 @@ function App() {
       {alert}
       {popup ? (
         <>
-          {controls &&
-            (origin ? (
-              <SitePermissions origin={origin} compact {...controls} />
-            ) : (
-              <section className="nothing">
-                <Globe />
-                <b>{t("No website selected", "当前页面没有可管理的网站")}</b>
-                <small>
-                  {t(
-                    "Open an HTTPS site or a local HTML file to see its permissions.",
-                    "打开 HTTPS 网页或本地 HTML 文件即可查看对应权限。",
-                  )}
-                </small>
-              </section>
-            ))}
-          <footer className="row">
-            <button className="text-button" onClick={viewJobs}>
-              <Activity size={17} />
-              {t("Processes", "进程")} · {active.length}
-            </button>
-            <button
-              className="primary"
-              onClick={() => dashboard("Permissions", origin)}
-            >
-              {t("Permission center", "权限管理中心")}
-              <ArrowUpRight size={17} />
-            </button>
-          </footer>
+          {(() => {
+            const effectiveOrigin =
+              (origin && status?.identities?.[origin]?.grantOrigin) ||
+              (origin &&
+                status?.grants.find((g) => g.lastOrigin === origin)?.origin) ||
+              origin;
+            return (
+              <>
+                {controls &&
+                  (effectiveOrigin ? (
+                    <SitePermissions
+                      origin={effectiveOrigin}
+                      compact
+                      {...controls}
+                    />
+                  ) : (
+                    <section className="nothing">
+                      <Globe />
+                      <b>
+                        {t("No website selected", "当前页面没有可管理的网站")}
+                      </b>
+                      <small>
+                        {t(
+                          "Open an HTTPS site or a local HTML file to see its permissions.",
+                          "打开 HTTPS 网页或本地 HTML 文件即可查看对应权限。",
+                        )}
+                      </small>
+                    </section>
+                  ))}
+                <footer className="row">
+                  <button className="text-button" onClick={viewJobs}>
+                    <Activity size={17} />
+                    {t("Processes", "进程")} · {active.length}
+                  </button>
+                  <button
+                    className="primary"
+                    onClick={() => dashboard("Permissions", effectiveOrigin)}
+                  >
+                    {t("Permission center", "权限管理中心")}
+                    <ArrowUpRight size={17} />
+                  </button>
+                </footer>
+              </>
+            );
+          })()}
         </>
       ) : (
         <>

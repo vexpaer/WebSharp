@@ -9,7 +9,7 @@ import {
   LockKeyhole,
   ArrowUpRight,
 } from "lucide-react";
-import { displaySite, siteKey } from "./site";
+import { displaySite, grantKey } from "./site";
 import {
   categories,
   groups,
@@ -18,12 +18,19 @@ import {
   type Category,
   type Translate,
 } from "./categories";
-import type { FileSelection, JobInfo, SystemSnapshot } from "../web-sdk/types";
+import type {
+  AppIdentity,
+  FileSelection,
+  JobInfo,
+  SystemSnapshot,
+} from "../web-sdk/types";
 
 type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
 type Grant = {
   origin: string;
   mode: "basic" | "blocked" | "full";
+  identity?: AppIdentity;
+  lastOrigin?: string;
   rules?: Record<
     string,
     {
@@ -41,6 +48,7 @@ export type Status = {
   snapshot: SystemSnapshot;
   version: string;
   origins: string[];
+  identities?: Record<string, { grantOrigin: string; identity?: AppIdentity }>;
   grants: Grant[];
   selections: {
     id: string;
@@ -382,6 +390,21 @@ function SitePermissions(
       return;
     change("mode", { origin, mode: next });
   };
+  const activeIdentity = Object.values(status.identities ?? {}).find(
+    (entry) => entry.grantOrigin === origin,
+  )?.identity;
+  const identity = activeIdentity ?? grant?.identity;
+  const identityLabel =
+    identity?.mode === "signed"
+      ? t("Signed local app", "已签名本地应用")
+      : identity?.mode === "unsigned"
+        ? identity.sha256
+          ? t(
+              "Unsigned · " + identity.sha256.slice(0, 8),
+              "未签名 · " + identity.sha256.slice(0, 8),
+            )
+          : t("Unsigned local file", "未签名本地文件")
+        : "";
   return (
     <section className="site-permissions">
       <div className="site-heading">
@@ -391,6 +414,7 @@ function SitePermissions(
             {status.origins.includes(origin)
               ? t("Connected", "已连接")
               : t("Website", "网站")}
+            {identityLabel ? " · " + identityLabel : ""}
             {mode !== "basic" ? " · " + siteMode(mode, t) : ""}
           </small>
         </span>
@@ -409,6 +433,16 @@ function SitePermissions(
           </select>
         )}
       </div>
+      {identity?.mode === "unsigned" && identity.contentChanged && (
+        <div className="notice identity-warn">
+          <p>
+            {t(
+              "This local HTML file changed on disk. Automatic permissions are paused until you re-confirm.",
+              "此本地 HTML 文件已在磁盘上变更，自动授权已暂停，请重新确认后再继续。",
+            )}
+          </p>
+        </div>
+      )}
       {mode !== "basic" ? (
         <div className="notice">
           <p>
@@ -513,7 +547,7 @@ export function Permissions(props: Controls & { initial: string }) {
   const matches = sites.filter((origin) =>
     displaySite(origin).toLowerCase().includes(search.toLowerCase().trim()),
   );
-  const address = siteKey(search.trim());
+  const address = grantKey(search.trim());
   const selectSite = (origin: string) => {
     choose(origin);
     setView("sites");

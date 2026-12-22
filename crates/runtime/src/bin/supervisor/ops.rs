@@ -74,15 +74,26 @@ impl State {
             let origins: std::collections::BTreeSet<_> = self
                 .sessions
                 .values()
-                .filter(|v| v["app"].as_str().is_some_and(|a| a.starts_with(&prefix)))
-                .map(|v| v["origin"].as_str().unwrap_or(""))
+                .filter_map(|v| v["app"].as_str().and_then(|a| a.strip_prefix(&prefix)))
                 .collect();
+            let mut identities = serde_json::Map::new();
+            for ss in self.sessions.values() {
+                if let Some(grant_origin) = ss["app"].as_str().and_then(|a| a.strip_prefix(&prefix))
+                {
+                    if let Some(page_origin) = ss["origin"].as_str() {
+                        identities.insert(
+                            page_origin.to_owned(),
+                            json!({"grantOrigin": grant_origin, "identity": ss["identity"]}),
+                        );
+                    }
+                }
+            }
             let mut selections = Vec::new();
             for (conn, items) in &self.selections {
                 if let Some(session) = self.sessions.get(conn) {
-                    if s(session, "app")?.starts_with(&prefix) {
+                    if let Some(grant_origin) = s(session, "app")?.strip_prefix(&prefix) {
                         for item in items {
-                            selections.push(json!({"id":item.id,"origin":session["origin"],"doc":session["doc"],"path":item.path,"access":item.access}));
+                            selections.push(json!({"id":item.id,"origin":grant_origin,"doc":session["doc"],"path":item.path,"access":item.access}));
                         }
                     }
                 }
@@ -100,7 +111,7 @@ impl State {
                 })
                 .collect();
             return Ok(
-                json!({"origins":origins,"selections":selections,"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
+                json!({"origins":origins,"identities":identities,"selections":selections,"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
             );
         }
         if op == "admin.stop" || op == "admin.logs" {
@@ -123,7 +134,12 @@ impl State {
         }
         if matches!(
             op,
-            "grant.approve" | "grant.revoke" | "session.open" | "grant.policy" | "grant.release"
+            "grant.approve"
+                | "grant.revoke"
+                | "session.open"
+                | "session.probe"
+                | "grant.policy"
+                | "grant.release"
         ) {
             return self.manage_site(conn, &prefix, q);
         }
@@ -154,9 +170,15 @@ impl State {
         let handles = self.authorize(conn, q)?;
         let owner = s(&session, "sessionId")?;
         if op == "session.info" {
-            return Ok(
-                json!({"origin":session["origin"],"mode":session["mode"],"capabilities":permissions::capabilities().collect::<Vec<_>>()}),
-            );
+            return Ok(json!({
+                "origin": session["origin"],
+                "mode": session["mode"],
+                "capabilities": permissions::capabilities().collect::<Vec<_>>(),
+                "protocolVersion": protocol_version(),
+                "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                "platform": std::env::consts::OS,
+                "identity": session["identity"],
+            }));
         }
         if op == "session.close" {
             self.close(conn);
@@ -166,7 +188,7 @@ impl State {
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
             "environment.inspect" => Ok(
-                json!({"platform":"windows","arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
+                json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","wsl","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
             ),
             "process.spawn" | "process.shell" | "terminal.open" | "service.launch" => {
                 if let Some(key) = q["operationKey"].as_str() {

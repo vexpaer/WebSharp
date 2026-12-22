@@ -33,6 +33,7 @@
     },
     "op": {
       "oneOf": [
+        {"const": "session.probe", "x-permission": "session"},
         {"const": "session.open", "x-permission": "session"},
         {"const": "session.info", "x-permission": "session"},
         {"const": "session.close", "x-permission": "session", "x-updates-status": true},

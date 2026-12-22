@@ -133,6 +133,90 @@ fn new_grant(origin: &str, mode: &str) -> V {
     json!({"origin":origin,"mode":mode,"createdAt":now()})
 }
 
+struct ResolvedSite {
+    grant_origin: String,
+    identity: V,
+    invalid_signature: bool,
+}
+
+fn parse_signed_origin(origin: &str) -> Option<(&str, &str)> {
+    let rest = origin.strip_prefix("signed:")?;
+    let (fp, app_id) = rest.split_once(':')?;
+    if fp.len() == 16
+        && fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && positron::identity::valid_app_id(app_id)
+    {
+        Some((fp, app_id))
+    } else {
+        None
+    }
+}
+
+fn clean_identity(identity: &V) -> V {
+    let mut out = identity.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.remove("contentChanged");
+        obj.remove("previousSha256");
+        obj.remove("migratedFrom");
+    }
+    out
+}
+
+fn resolve_site(origin: &str, allow_signed_key: bool) -> Result<ResolvedSite> {
+    if origin.starts_with("signed:") {
+        ensure!(allow_signed_key, "DENIED");
+        let (fp, app_id) = parse_signed_origin(origin).ok_or(anyhow::anyhow!("DENIED"))?;
+        return Ok(ResolvedSite {
+            grant_origin: origin.to_owned(),
+            identity: json!({"mode":"signed","fingerprint":fp,"appId":app_id}),
+            invalid_signature: false,
+        });
+    }
+    let url = url::Url::parse(origin).map_err(|_| anyhow::anyhow!("DENIED"))?;
+    match url.scheme() {
+        "https" => {
+            ensure!(url.origin().ascii_serialization() == origin, "DENIED");
+            Ok(ResolvedSite {
+                grant_origin: origin.to_owned(),
+                identity: json!({"mode":"https"}),
+                invalid_signature: false,
+            })
+        }
+        "file" => {
+            ensure!(
+                origin == url.as_str() && windows::local_document(&url),
+                "DENIED"
+            );
+            let path = positron::identity::file_url_to_path(&url)?;
+            match positron::identity::inspect_local_file(&path) {
+                Ok(id @ positron::identity::LocalIdentity::Signed { .. }) => Ok(ResolvedSite {
+                    grant_origin: id.signed_grant_origin().unwrap(),
+                    identity: id.to_json(),
+                    invalid_signature: false,
+                }),
+                Ok(id @ positron::identity::LocalIdentity::Unsigned { .. }) => Ok(ResolvedSite {
+                    grant_origin: origin.to_owned(),
+                    identity: id.to_json(),
+                    invalid_signature: false,
+                }),
+                Ok(id @ positron::identity::LocalIdentity::InvalidSignature { .. }) => {
+                    Ok(ResolvedSite {
+                        grant_origin: origin.to_owned(),
+                        identity: id.to_json(),
+                        invalid_signature: true,
+                    })
+                }
+                Err(_) => Ok(ResolvedSite {
+                    grant_origin: origin.to_owned(),
+                    identity: json!({"mode":"unsigned"}),
+                    invalid_signature: false,
+                }),
+            }
+        }
+        _ => bail!("DENIED"),
+    }
+}
+
 impl State {
     pub fn close(&mut self, conn: &str) {
         self.selections.remove(conn);
@@ -177,22 +261,88 @@ impl State {
         Ok(())
     }
 
+    fn resolve_effective_grant(
+        &mut self,
+        prefix: &str,
+        app: &str,
+        origin: &str,
+        site: &mut ResolvedSite,
+        persist: bool,
+    ) -> Result<Option<V>> {
+        if site.identity["mode"] == "signed" {
+            if let Some(mut g) = self.grants.get(app).cloned() {
+                if persist
+                    && (g["lastOrigin"] != origin
+                        || g["identity"]["sha256"] != site.identity["sha256"])
+                {
+                    g["identity"] = clean_identity(&site.identity);
+                    if origin.starts_with("file:") {
+                        g["lastOrigin"] = origin.into();
+                    }
+                    self.save_grant(app, g.clone())?;
+                }
+                return Ok(Some(g));
+            }
+            return Ok(None);
+        }
+        if site.identity["mode"] == "unsigned" {
+            let current_sha = site.identity["sha256"].as_str().map(str::to_owned);
+            if let Some(mut g) = self.grants.get(app).cloned() {
+                if let Some(cur) = current_sha {
+                    match g["identity"]["sha256"].as_str().map(str::to_owned) {
+                        Some(old) if old == cur => {}
+                        Some(old) => {
+                            site.identity["contentChanged"] = true.into();
+                            site.identity["previousSha256"] = old.into();
+                        }
+                        None => {
+                            if persist {
+                                g["identity"] = clean_identity(&site.identity);
+                                self.save_grant(app, g.clone())?;
+                            }
+                        }
+                    }
+                }
+                return Ok(Some(g));
+            }
+            if let Some(cur) = current_sha {
+                let matched = self
+                    .grants
+                    .iter()
+                    .find(|(k, g)| {
+                        k.starts_with(prefix)
+                            && k[prefix.len()..].starts_with("file://")
+                            && g["identity"]["mode"] == "unsigned"
+                            && g["identity"]["sha256"].as_str() == Some(cur.as_str())
+                    })
+                    .map(|(_, g)| g.clone());
+                if let Some(old_grant) = matched {
+                    let mut migrated = old_grant.clone();
+                    migrated["origin"] = origin.into();
+                    migrated["identity"] = clean_identity(&site.identity);
+                    migrated["migratedFrom"] = old_grant["origin"].clone();
+                    site.identity["migratedFrom"] = old_grant["origin"].clone();
+                    if persist {
+                        self.save_grant(app, migrated.clone())?;
+                    }
+                    return Ok(Some(migrated));
+                }
+            }
+            return Ok(None);
+        }
+        Ok(self.grants.get(app).cloned())
+    }
+
     pub fn manage_site(&mut self, conn: &str, prefix: &str, q: &V) -> Result<V> {
         let op = s(q, "op")?;
         let p = &q["params"];
         let origin = s(q, "origin")?;
-        let url = url::Url::parse(origin)?;
-        ensure!(
-            match url.scheme() {
-                "file" => origin == url.as_str() && windows::local_document(&url),
-                "https" => url.origin().ascii_serialization() == origin,
-                _ => false,
-            },
-            "DENIED"
-        );
-        let app = format!("{prefix}{origin}");
+        let allow_signed_key = !matches!(op, "session.open" | "session.probe");
+        let mut site = resolve_site(origin, allow_signed_key)?;
+        let app = format!("{prefix}{}", site.grant_origin);
         if op == "grant.policy" {
-            return self.set_policy(&app, origin, p);
+            ensure!(!site.invalid_signature, "SIGNATURE_INVALID");
+            return self.set_policy(&app, &site.grant_origin, &site.identity, origin, p);
         }
         if op == "grant.release" {
             return self.release_item(&app, p);
@@ -202,34 +352,124 @@ impl State {
             return Ok(V::Null);
         }
         if op == "grant.approve" {
+            ensure!(!site.invalid_signature, "SIGNATURE_INVALID");
             let mode = s(p, "mode")?;
             ensure!(
                 matches!(mode, "basic" | "full" | "blocked")
                     && p.as_object().is_some_and(|fields| fields.len() == 1),
                 "INVALID_ARGUMENT"
             );
-            let mut grant = new_grant(origin, mode);
+            let mut grant = new_grant(&site.grant_origin, mode);
+            grant["identity"] = clean_identity(&site.identity);
+            if site.identity["mode"] == "signed" && origin.starts_with("file:") {
+                grant["lastOrigin"] = origin.into();
+            }
             if mode != "blocked" {
                 if let Some(saved) = self.grants.get(&app) {
-                    grant["rules"] = saved["rules"].clone();
+                    let unsigned_changed = site.identity["mode"] == "unsigned"
+                        && site.identity["sha256"].is_string()
+                        && saved["identity"]["sha256"].is_string()
+                        && saved["identity"]["sha256"] != site.identity["sha256"];
                     grant["policies"] = saved["policies"].clone();
+                    if unsigned_changed {
+                        if let Some(rules) = saved["rules"].as_object() {
+                            let kept: serde_json::Map<String, V> = rules
+                                .iter()
+                                .filter(|(_, r)| r["decision"] == "deny")
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect();
+                            if !kept.is_empty() {
+                                grant["rules"] = V::Object(kept);
+                            }
+                        }
+                    } else {
+                        grant["rules"] = saved["rules"].clone();
+                    }
+                    if grant["lastOrigin"].is_null() && saved["lastOrigin"].is_string() {
+                        grant["lastOrigin"] = saved["lastOrigin"].clone();
+                    }
+                    if grant["identity"]["pubKey"].is_null()
+                        && saved["identity"]["mode"] == "signed"
+                    {
+                        grant["identity"] = saved["identity"].clone();
+                    }
                 }
             }
             self.save_grant(&app, grant.clone())?;
             self.disconnect_app(&app);
             return Ok(grant);
         }
+        if op == "session.probe" {
+            if site.invalid_signature {
+                return Ok(json!({
+                    "available": false,
+                    "reason": "SIGNATURE_INVALID",
+                    "protocolVersion": protocol_version(),
+                    "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                    "platform": std::env::consts::OS,
+                    "identity": site.identity,
+                }));
+            }
+            let grant = self.resolve_effective_grant(prefix, &app, origin, &mut site, false)?;
+            let raw_mode = grant
+                .as_ref()
+                .and_then(|g| g["mode"].as_str())
+                .unwrap_or("basic");
+            let changed = flag(&site.identity, "contentChanged");
+            let effective_mode = if raw_mode == "full" && changed {
+                "basic"
+            } else {
+                raw_mode
+            };
+            let caps: Vec<_> = capabilities().collect();
+            if effective_mode == "blocked" {
+                return Ok(json!({
+                    "available": false,
+                    "reason": "DENIED",
+                    "mode": "blocked",
+                    "protocolVersion": protocol_version(),
+                    "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                    "platform": std::env::consts::OS,
+                    "identity": site.identity,
+                    "capabilities": caps,
+                }));
+            }
+            return Ok(json!({
+                "available": true,
+                "mode": effective_mode,
+                "protocolVersion": protocol_version(),
+                "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                "platform": std::env::consts::OS,
+                "identity": site.identity,
+                "capabilities": caps,
+            }));
+        }
         ensure!(op == "session.open", "NOT_SUPPORTED");
+        ensure!(!site.invalid_signature, "SIGNATURE_INVALID");
         let doc = s(q, "doc")?;
         ensure!(!doc.is_empty(), "DENIED");
         ensure!(!self.sessions.contains_key(conn), "CONFLICT");
-        let mode = match self.grants.get(&app) {
+        let grant = self.resolve_effective_grant(prefix, &app, origin, &mut site, true)?;
+        let raw_mode = match grant.as_ref() {
             Some(g) => s(g, "mode")?,
             None => "basic",
         };
-        ensure!(matches!(mode, "basic" | "full"), "DENIED");
-        let session = json!({"app":app,"origin":origin,"mode":mode,"doc":doc,
-                "sessionId":id(),"revision":id()});
+        ensure!(matches!(raw_mode, "basic" | "full"), "DENIED");
+        let mode = if raw_mode == "full" && flag(&site.identity, "contentChanged") {
+            "basic"
+        } else {
+            raw_mode
+        };
+        let session = json!({
+            "app": app,
+            "origin": origin,
+            "grantOrigin": site.grant_origin,
+            "mode": mode,
+            "doc": doc,
+            "identity": site.identity,
+            "sessionId": id(),
+            "revision": id(),
+        });
         self.sessions.insert(conn.into(), session.clone());
         Ok(session["sessionId"].clone())
     }
@@ -280,7 +520,14 @@ impl State {
         Ok(V::Null)
     }
 
-    pub fn set_policy(&mut self, app: &str, origin: &str, p: &V) -> Result<V> {
+    pub fn set_policy(
+        &mut self,
+        app: &str,
+        grant_origin: &str,
+        identity: &V,
+        page_origin: &str,
+        p: &V,
+    ) -> Result<V> {
         let group = s(p, "category")?;
         let policy = s(p, "policy")?;
         ensure!(
@@ -305,7 +552,13 @@ impl State {
                 ),
             "INVALID_ARGUMENT"
         );
-        let mut next = self.basic_grant(app, origin)?;
+        let mut next = self.basic_grant(app, grant_origin)?;
+        if next["identity"].is_null() {
+            next["identity"] = clean_identity(identity);
+        }
+        if identity["mode"] == "signed" && page_origin.starts_with("file:") {
+            next["lastOrigin"] = page_origin.into();
+        }
         // Check under the supervisor lock. A dashboard snapshot can be stale or paginated.
         let stop_background = group == "background" && policy == "deny";
         let active_background = |job: &jobs::Job| {
@@ -367,6 +620,7 @@ impl State {
         if session["mode"] == "full" || group == "session" {
             return Ok(Vec::new());
         }
+        let content_changed = flag(&session["identity"], "contentChanged");
         let app = s(session, "app")?;
         let grant = self.grants.get(app).unwrap_or(&V::Null);
         if !q["decision"].is_null() {
@@ -398,7 +652,8 @@ impl State {
         if background(op, p) {
             ensure!(policies["background"] != "deny", "DENIED");
         }
-        let remembered = remembered_access(grant, op, p)?;
+        // Still enforce remembered "deny" rules even when content changed; only skip silent "always" reuse.
+        let remembered = remembered_access(grant, op, p)? && !content_changed;
         if group == "files" && op != "fs.select" {
             if let Some(items) = self.selections.get(conn) {
                 for item in items {
@@ -409,8 +664,9 @@ impl State {
             }
             ensure!(policy != "selected", "DENIED");
         }
-        if (policy == "metrics" && op == "system.snapshot")
-            || (policy == "list" && matches!(op, "job.list" | "service.list"))
+        if (!content_changed
+            && ((policy == "metrics" && op == "system.snapshot")
+                || (policy == "list" && matches!(op, "job.list" | "service.list"))))
             || remembered
         {
             return Ok(Vec::new());
@@ -434,7 +690,40 @@ impl State {
     fn remember_decision(&mut self, conn: &str, q: &V) -> Result<()> {
         let session = &self.sessions[conn];
         let app = s(session, "app")?.to_owned();
-        let mut next = self.basic_grant(&app, s(session, "origin")?)?;
+        let page_origin = s(session, "origin")?.to_owned();
+        let grant_origin = session["grantOrigin"]
+            .as_str()
+            .unwrap_or(&page_origin)
+            .to_owned();
+        let session_identity = session["identity"].clone();
+        let content_changed = flag(&session_identity, "contentChanged");
+        let mut next = if content_changed {
+            let mut g = self
+                .grants
+                .get(&app)
+                .cloned()
+                .unwrap_or_else(|| new_grant(&grant_origin, "basic"));
+            ensure!(g["mode"] != "blocked", "DENIED");
+            g["mode"] = "basic".into();
+            g
+        } else {
+            self.basic_grant(&app, &grant_origin)?
+        };
+        if content_changed && q["decision"] == "always" {
+            // Re-trusting a modified unsigned file must never resurrect stale "always" rules.
+            if let Some(rules) = next["rules"].as_object_mut() {
+                rules.retain(|_, r| r["decision"] == "deny");
+            }
+            next["identity"] = clean_identity(&session_identity);
+            if let Some(ss) = self.sessions.get_mut(conn) {
+                ss["identity"] = clean_identity(&session_identity);
+            }
+        } else if !content_changed {
+            next["identity"] = clean_identity(&session_identity);
+            if session_identity["mode"] == "signed" && page_origin.starts_with("file:") {
+                next["lastOrigin"] = page_origin.into();
+            }
+        }
         let op = s(q, "op")?;
         let p = &q["params"];
         let mut rule =
@@ -618,5 +907,165 @@ mod tests {
         };
         assert_eq!(list("a", "1"), list("a", "2"));
         assert_ne!(list("a", "1"), list("b", "1"));
+    }
+
+    #[test]
+    fn unsigned_file_identity_migrates_by_hash_and_downgrades_on_change() -> Result<()> {
+        let (mut st, _) = initialize(Connection::open_in_memory()?)?;
+        let dir = std::env::temp_dir().join(format!("positron-unsigned-{}", id()));
+        fs::create_dir_all(&dir)?;
+        let file_a = dir.join("app-a.html");
+        let file_b = dir.join("app-b.html");
+        let html_v1 = b"<!doctype html><html><body>v1</body></html>";
+        fs::write(&file_a, html_v1)?;
+        fs::write(&file_b, html_v1)?;
+        let origin_a = url::Url::from_file_path(&file_a).unwrap().to_string();
+        let origin_b = url::Url::from_file_path(&file_b).unwrap().to_string();
+
+        // Probe is read-only and creates no grants
+        let probe = st.request(
+            "p1",
+            "test",
+            &json!({"op":"session.probe","origin":origin_a,"params":{}}),
+        )?;
+        assert_eq!(probe["available"], true);
+        assert_eq!(probe["mode"], "basic");
+        assert_eq!(probe["identity"]["mode"], "unsigned");
+        assert!(st.grants.is_empty());
+
+        // Approve full access on file_a
+        st.request(
+            "ui",
+            "test",
+            &json!({"op":"grant.approve","origin":origin_a,"params":{"mode":"full"}}),
+        )?;
+
+        // Moving the identical file to file_b silently migrates the unsigned grant by SHA-256
+        let sid_b = st.request(
+            "b1",
+            "test",
+            &json!({"op":"session.open","origin":origin_b,"doc":"doc-b"}),
+        )?;
+        let info_b = st.request(
+            "b1",
+            "test",
+            &json!({"op":"session.info","sessionId":sid_b,"params":{}}),
+        )?;
+        assert_eq!(info_b["mode"], "full");
+        assert_eq!(info_b["identity"]["migratedFrom"], origin_a);
+
+        // Modifying file_a on disk downgrades full -> basic and marks contentChanged
+        fs::write(
+            &file_a,
+            b"<!doctype html><html><body>v1-modified</body></html>",
+        )?;
+        let probe_changed = st.request(
+            "p2",
+            "test",
+            &json!({"op":"session.probe","origin":origin_a,"params":{}}),
+        )?;
+        assert_eq!(probe_changed["mode"], "basic");
+        assert_eq!(probe_changed["identity"]["contentChanged"], true);
+
+        let sid_a = st.request(
+            "a1",
+            "test",
+            &json!({"op":"session.open","origin":origin_a,"doc":"doc-a"}),
+        )?;
+        let info_a = st.request(
+            "a1",
+            "test",
+            &json!({"op":"session.info","sessionId":sid_a,"params":{}}),
+        )?;
+        assert_eq!(info_a["mode"], "basic");
+        assert_eq!(info_a["identity"]["contentChanged"], true);
+        assert_eq!(
+            st.request(
+                "a1",
+                "test",
+                &json!({"op":"system.snapshot","sessionId":sid_a,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn signed_file_inherits_grants_across_paths_and_versions_and_rejects_tampering() -> Result<()> {
+        let (mut st, _) = initialize(Connection::open_in_memory()?)?;
+        let dir = std::env::temp_dir().join(format!("positron-signed-{}", id()));
+        fs::create_dir_all(&dir)?;
+        let key_json = positron::identity::generate_keypair_json();
+        let priv_key = key_json["privateKey"].as_str().unwrap();
+
+        let v1_path = dir.join("agent-v1.html");
+        let v2_path = dir.join("agent-v2.html");
+        let v1_signed = positron::identity::sign_html_bytes(
+            b"<!doctype html><html><body>Agent v1</body></html>",
+            priv_key,
+            "dev.positron.agent",
+        )?;
+        let v2_signed = positron::identity::sign_html_bytes(
+            b"<!doctype html><html><body>Agent v2 upgraded</body></html>",
+            priv_key,
+            "dev.positron.agent",
+        )?;
+        fs::write(&v1_path, &v1_signed)?;
+        fs::write(&v2_path, &v2_signed)?;
+
+        let origin_v1 = url::Url::from_file_path(&v1_path).unwrap().to_string();
+        let origin_v2 = url::Url::from_file_path(&v2_path).unwrap().to_string();
+
+        // Grant full access to v1
+        let grant = st.request(
+            "ui",
+            "test",
+            &json!({"op":"grant.approve","origin":origin_v1,"params":{"mode":"full"}}),
+        )?;
+        assert!(grant["origin"].as_str().unwrap().starts_with("signed:"));
+
+        // Opening upgraded v2 at a different path seamlessly inherits full access
+        let sid_v2 = st.request(
+            "s2",
+            "test",
+            &json!({"op":"session.open","origin":origin_v2,"doc":"doc-v2"}),
+        )?;
+        let info_v2 = st.request(
+            "s2",
+            "test",
+            &json!({"op":"session.info","sessionId":sid_v2,"params":{}}),
+        )?;
+        assert_eq!(info_v2["mode"], "full");
+        assert_eq!(info_v2["identity"]["mode"], "signed");
+        assert_eq!(info_v2["identity"]["appId"], "dev.positron.agent");
+
+        // Tampering with 1 byte immediately rejects session.open and flags session.probe
+        let mut tampered = v2_signed.clone();
+        tampered[15] ^= 0x01;
+        fs::write(&v2_path, &tampered)?;
+        let probe_bad = st.request(
+            "p3",
+            "test",
+            &json!({"op":"session.probe","origin":origin_v2,"params":{}}),
+        )?;
+        assert_eq!(probe_bad["available"], false);
+        assert_eq!(probe_bad["reason"], "SIGNATURE_INVALID");
+        assert_eq!(
+            st.request(
+                "s3",
+                "test",
+                &json!({"op":"session.open","origin":origin_v2,"doc":"doc-bad"})
+            )
+            .unwrap_err()
+            .to_string(),
+            "SIGNATURE_INVALID"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

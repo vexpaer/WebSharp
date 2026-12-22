@@ -20,3 +20,6 @@ ureq={version="3.6",default-features=false,features=["native-tls-no-default"]}
 notify="8"
 libloading="0.8"
 sha2="0.10"
+base64="0.22"
+ed25519-dalek={version="2",features=["rand_core"]}
+rand_core={version="0.6",features=["getrandom"]}

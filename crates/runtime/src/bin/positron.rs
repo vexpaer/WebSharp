@@ -1,6 +1,10 @@
 use positron::*;
 use serde_json::json;
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = identity::run_cli(&args) {
+        std::process::exit(code);
+    }
     let check = (|| -> anyhow::Result<_> {
         let c = config()?;
         let mut p = pipe(&c)?;

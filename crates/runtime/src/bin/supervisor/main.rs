@@ -80,6 +80,7 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
     while let Ok(q) = read(p) {
         let req = &q["id"];
         let mut revision = V::Null;
+        let mut identity = V::Null;
         let result = (|| -> Result<V> {
             ensure!(q["v"] == protocol_version(), "VERSION_MISMATCH");
             let mut state = st.lock().unwrap();
@@ -114,14 +115,23 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     );
                     profile = key.into();
                 }
-                return Ok(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"protocol":protocol_version(),"connectionId":conn,"maxControlBytes":positron::MAX,"port":state.port}),
-                );
+                return Ok(json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "protocol": protocol_version(),
+                    "minProtocol": protocol_version(),
+                    "maxProtocol": protocol_version(),
+                    "platform": std::env::consts::OS,
+                    "capabilities": permissions::capabilities().collect::<Vec<_>>(),
+                    "connectionId": conn,
+                    "maxControlBytes": positron::MAX,
+                    "port": state.port
+                }));
             }
             ensure!(!profile.is_empty(), "DENIED");
             ensure!((1..=128).contains(&s(&q, "id")?.len()), "INVALID_ARGUMENT");
             if let Some(ss) = state.sessions.get(conn) {
                 revision = ss["revision"].clone();
+                identity = ss["identity"].clone();
             }
             if q["op"] == "fs.select" {
                 state.authorize(conn, &q)?;
@@ -166,6 +176,9 @@ fn run(p: &mut File, st: &Shared, secret: &V, conn: &str) -> Result<()> {
                     reply["error"]["category"] = permissions::category(op)?.into();
                     reply["error"]["background"] = permissions::background(op, &q["params"]).into();
                     reply["error"]["revision"] = revision;
+                    if !identity.is_null() {
+                        reply["error"]["identity"] = identity;
+                    }
                 }
             }
         }
