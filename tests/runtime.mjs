@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import {
+  existsSync,
   readFileSync,
   mkdtempSync,
   mkdirSync,
@@ -45,7 +46,13 @@ export async function runtime(extension = "a".repeat(32)) {
     if (pathKey)
       env[pathKey] = env[pathKey]
         .split(delimiter)
-        .filter((dir) => !resolve(dir).toLowerCase().startsWith(user))
+        .filter(
+          (dir) =>
+            !(
+              resolve(dir).toLowerCase().startsWith(user) &&
+              existsSync(join(dir, "pwsh.exe"))
+            ),
+        )
         .join(delimiter);
   }
   const launch = () =>

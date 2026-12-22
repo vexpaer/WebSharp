@@ -4,7 +4,13 @@ import { runtime, uuid } from "./runtime.mjs";
 import { chromium } from "playwright";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readdirSync, statSync, copyFileSync, mkdirSync } from "node:fs";
+import {
+  readdirSync,
+  statSync,
+  copyFileSync,
+  mkdirSync,
+  existsSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
@@ -13,6 +19,7 @@ const rt = await runtime(),
   browser = await chromium.launch({ channel: "chromium" });
 const firstTerminalPrompt = Promise.withResolvers();
 let cancelFirstTerminal = true;
+let videoDir;
 const click = (p, name) =>
   p.getByRole("button", { name, exact: true }).first().click();
 async function app(name) {
@@ -52,6 +59,22 @@ async function app(name) {
       return { ok: false, error: { code: "CANCELLED" }, id: q.id };
     }
     if (q.op === "fs.select") {
+      if (name === "video") {
+        // A mocked picker does not install a Windows ACL. Keep the real
+        // encoder sandboxed by choosing a directory under this app's root.
+        const folder = uuid();
+        const made = await host.call(
+          "fs.mkdir",
+          { ref: { root: "app", path: folder } },
+          { ...ctx, sessionId: q.sessionId },
+        );
+        assert(made.ok, JSON.stringify(made.error));
+        videoDir = readdirSync(join(rt.root, "apps"))
+          .map((id) => join(rt.root, "apps", id, "data", folder))
+          .find((dir) => existsSync(dir));
+        assert(videoDir);
+        return { ok: true, result: { path: videoDir }, id: q.id };
+      }
       const path =
         q.params.kind === "file"
           ? join(
@@ -246,8 +269,8 @@ try {
     const toast = await page.locator(".toast").innerText({ timeout: 150000 });
     assert.match(toast, /已保存/);
     const out = join(
-      rt.root,
-      readdirSync(rt.root).find((f) => f.endsWith(".mp4")),
+      videoDir,
+      readdirSync(videoDir).find((f) => f.endsWith(".mp4")),
     );
     mkdirSync("dist/qa", { recursive: true });
     copyFileSync(out, "dist/qa/film-native.mp4");
@@ -260,7 +283,7 @@ try {
     );
     assert.equal(media.streams[0].nb_frames, "360");
     assert.equal(media.streams[1].codec_name, "aac");
-    assert.ok(!readdirSync(rt.root).some((f) => f.startsWith("Positron-")));
+    assert.ok(!readdirSync(videoDir).some((f) => f.startsWith("Positron-")));
     console.log(
       "PASS native 12 s H264/AAC export, 360 frames, no render folder left",
     );
