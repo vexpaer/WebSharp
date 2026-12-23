@@ -10,6 +10,11 @@ import {
   computerUse,
   computerUseTools,
   isComputerUseTool,
+  isDangerousComputerAction,
+  isReadOnlyComputerAction,
+  normalizeComputerActions,
+  summarizeComputerActions,
+  type CuClickMarker,
 } from "./agentComputerUse";
 import { L } from "./i18n";
 
@@ -337,8 +342,22 @@ export function needsApproval(
   ) {
     return true;
   }
+  if (
+    guardDangerous &&
+    permission !== "full" &&
+    isComputerUseTool(name) &&
+    isDangerousComputerAction(name, args)
+  ) {
+    return true;
+  }
   if (permission === "full") return false;
   if (sessionAllowed.has(name)) return false;
+  if (isComputerUseTool(name)) {
+    // Observation (screenshot / ui_tree / list_windows / wait) flows smoothly in auto mode;
+    // in ask mode, mutating desktop actions ask once unless session-approved.
+    if (permission === "auto") return false;
+    return !isReadOnlyComputerAction(name, args);
+  }
   if (permission === "ask") return true;
   if (name === "shell") return true;
   if (["list", "read", "search", "edit", "write"].includes(name)) {
@@ -550,49 +569,155 @@ export async function executeTool(
   signal.throwIfAborted();
 
   if (isComputerUseTool(name)) {
-    const op = name.replace(/^computer_/, "");
+    const norm = normalizeComputerActions(name, args);
+    const actionSummary = summarizeComputerActions(norm.actions);
     onStream?.(
       L(
-        "正在调用常驻原生 Computer Use 引擎…",
-        "Calling resident native Computer Use worker…",
+        `正在执行桌面操作：${actionSummary}`,
+        `Running desktop action: ${actionSummary}`,
       ),
     );
     const res = await computerUse.invoke(
       rt,
       sandboxMode,
       platform,
-      op,
-      args,
+      "batch",
+      {
+        actions: norm.actions,
+        auto_screenshot: norm.autoScreenshot,
+        max_width: norm.maxWidth,
+        quality: norm.quality,
+        monitor: norm.monitor,
+      },
       signal,
-      Math.min(timeoutMs, 30000),
+      Math.min(timeoutMs, 35000),
     );
-    if (name === "computer_screenshot") {
-      const mime = String(res.mime || "image/jpeg");
-      const dataUrl = `data:${mime};base64,${res.dataBase64}`;
-      const summary = L(
-        `已截取桌面画面 ${res.width}x${res.height}（物理分辨率 ${res.screenWidth}x${res.screenHeight}，坐标映射比例 ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)}）`,
-        `Captured desktop ${res.width}x${res.height} (physical ${res.screenWidth}x${res.screenHeight}, scale ${Number(res.scaleX || 1).toFixed(2)}x${Number(res.scaleY || 1).toFixed(2)})`,
-      );
-      return {
-        content: summary,
-        meta: {
-          kind: "tool",
-          toolName: name,
-          args,
-          ok: true,
-          durationMs: performance.now() - started,
-          imageDataUrl: dataUrl,
-        },
-      };
+
+    const stepResults: any[] = Array.isArray(res.results) ? res.results : [];
+    const failedStep = stepResults.find((r) => r && r.ok === false);
+    const allOk = res.ok !== false && !failedStep;
+
+    // Pick final screenshot: auto post-action screenshot OR last explicit screenshot in batch
+    let finalShot: any = res.screenshot && res.screenshot.dataBase64 ? res.screenshot : null;
+    if (!finalShot) {
+      for (let i = stepResults.length - 1; i >= 0; i--) {
+        if (stepResults[i]?.dataBase64) {
+          finalShot = stepResults[i];
+          break;
+        }
+      }
     }
+
+    // Extract last pointer coordinates for click reticle overlay in the UI
+    let clickMarker: CuClickMarker | undefined;
+    for (let i = norm.actions.length - 1; i >= 0; i--) {
+      const a = norm.actions[i];
+      if (
+        (a.type === "click" ||
+          a.type === "double_click" ||
+          a.type === "triple_click" ||
+          a.type === "right_click" ||
+          a.type === "middle_click" ||
+          a.type === "move" ||
+          a.type === "drag") &&
+        a.x !== undefined &&
+        a.y !== undefined
+      ) {
+        const refW =
+          Number(finalShot?.width) ||
+          computerUse.latestSnapshot?.width ||
+          1280;
+        const refH =
+          Number(finalShot?.height) ||
+          computerUse.latestSnapshot?.height ||
+          720;
+        const tx = a.type === "drag" ? (a.end_x ?? a.endX ?? a.x) : a.x;
+        const ty = a.type === "drag" ? (a.end_y ?? a.endY ?? a.y) : a.y;
+        clickMarker = {
+          x: Number(tx),
+          y: Number(ty),
+          width: refW,
+          height: refH,
+          label: a.type,
+        };
+        break;
+      }
+    }
+
+    const dataUrl = finalShot
+      ? computerUse.recordSnapshot(finalShot, {
+          marker: clickMarker,
+          lastAction: actionSummary,
+        })
+      : undefined;
+
+    // Strip raw base64 from text payload fed to LLM (image goes through Vision channel)
+    const cleanResults = stepResults.map((r) => {
+      if (!r || typeof r !== "object") return r;
+      if (!("dataBase64" in r)) return r;
+      const { dataBase64: _drop, ...rest } = r;
+      return rest;
+    });
+
+    const lines: string[] = [];
+    if (failedStep) {
+      lines.push(
+        L(
+          `桌面操作出错：${String(failedStep.error || "未知错误")}`,
+          `Desktop action failed: ${String(failedStep.error || "Unknown error")}`,
+        ),
+      );
+    } else {
+      lines.push(
+        L(`已执行：${actionSummary}`, `Executed: ${actionSummary}`),
+      );
+    }
+
+    if (finalShot) {
+      const activeWin = finalShot.activeWindow
+        ? ` | ${L("当前窗口", "Active")}: ${finalShot.activeWindow}`
+        : "";
+      const curStr =
+        finalShot.cursor && finalShot.cursor.x >= 0
+          ? ` | ${L("光标", "Cursor")}: (${finalShot.cursor.x}, ${finalShot.cursor.y})`
+          : "";
+      lines.push(
+        L(
+          `桌面画面 ${finalShot.width}×${finalShot.height}（捕获区域 ${finalShot.captureWidth || finalShot.screenWidth}×${finalShot.captureHeight || finalShot.screenHeight}，比例 ${Number(finalShot.scaleX || 1).toFixed(2)}×${Number(finalShot.scaleY || 1).toFixed(2)}）${activeWin}${curStr}`,
+          `Screen ${finalShot.width}×${finalShot.height} (capture ${finalShot.captureWidth || finalShot.screenWidth}×${finalShot.captureHeight || finalShot.screenHeight}, scale ${Number(finalShot.scaleX || 1).toFixed(2)}×${Number(finalShot.scaleY || 1).toFixed(2)})${activeWin}${curStr}`,
+        ),
+      );
+    }
+
+    // Include structured data for non-screenshot queries (windows, ui_tree, clipboard)
+    const richPayloads = cleanResults.filter(
+      (r) =>
+        r &&
+        (Array.isArray(r.windows) ||
+          Array.isArray(r.nodes) ||
+          typeof r.text === "string" ||
+          r.ok === false),
+    );
+    if (richPayloads.length > 0) {
+      lines.push(
+        JSON.stringify(
+          richPayloads.length === 1 ? richPayloads[0] : richPayloads,
+          null,
+          2,
+        ),
+      );
+    }
+
     return {
-      content: JSON.stringify(res, null, 2),
+      content: lines.join("\n"),
       meta: {
         kind: "tool",
         toolName: name,
         args,
-        ok: res.ok !== false,
+        ok: allOk,
         durationMs: performance.now() - started,
+        imageDataUrl: dataUrl,
+        clickMarker,
       },
     };
   }

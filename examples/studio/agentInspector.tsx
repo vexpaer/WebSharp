@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { Session } from "@positron/sdk";
 import {
   FileDiff,
@@ -15,6 +15,12 @@ import {
   MessageSquare,
   Minimize2,
   FileText,
+  FileCode2,
+  FileImage,
+  FileVideo,
+  FileAudio,
+  FileArchive,
+  FileSpreadsheet,
   Folder,
   RefreshCw,
   Plus,
@@ -23,7 +29,13 @@ import {
   OctagonX,
   Target,
   ChevronLeft,
+  ChevronRight,
   Settings2,
+  ExternalLink,
+  Download,
+  Maximize2,
+  Search,
+  Power,
 } from "lucide-react";
 import {
   type ContextBreakdown,
@@ -35,9 +47,50 @@ import {
   baseName,
   formatDuration,
 } from "./agentTypes";
-import { DiffView, MarkdownView, StreamingText } from "./agentComponents";
+import {
+  CuScreenshotPreview,
+  DiffView,
+  MarkdownView,
+  StreamingText,
+} from "./agentComponents";
+import { type CuSnapshotMeta } from "./agentComputerUse";
+import {
+  type FilePreviewData,
+  classifyFileIcon,
+  formatFileSize,
+  loadWorkspaceFilePreview,
+  revokePreviewUrl,
+} from "./agentFilePreview";
 import { Icon } from "./common";
 import { useLang } from "./i18n";
+
+type DirEntry = {
+  name: string;
+  kind: "file" | "directory" | "other";
+  size?: number;
+};
+
+function FileKindIcon({ name }: { name: string }) {
+  const kind = classifyFileIcon(name);
+  switch (kind) {
+    case "pdf":
+      return <FileText className="actIcon fileIconPdf" />;
+    case "image":
+      return <FileImage className="actIcon fileIconMedia" />;
+    case "video":
+      return <FileVideo className="actIcon fileIconMedia" />;
+    case "audio":
+      return <FileAudio className="actIcon fileIconMedia" />;
+    case "office":
+      return <FileSpreadsheet className="actIcon fileIconOffice" />;
+    case "archive":
+      return <FileArchive className="actIcon fileIconArchive" />;
+    case "code":
+      return <FileCode2 className="actIcon fileIconCode" />;
+    default:
+      return <FileText className="actIcon" />;
+  }
+}
 
 export function RightInspectorSidebar({
   open,
@@ -65,8 +118,12 @@ export function RightInspectorSidebar({
   wsFiles,
   onInsertMention,
   goal,
+  cuMode,
   cuRunning,
+  cuSnapshot,
+  cuChecking,
   sandboxMode,
+  onToggleCuMode,
   onTestScreenshot,
   onStopComputerUse,
 }: {
@@ -95,22 +152,92 @@ export function RightInspectorSidebar({
   wsFiles: { name: string; kind: "file" | "directory" | "other" }[];
   onInsertMention: (fileName: string) => void;
   goal?: string;
+  cuMode: boolean;
   cuRunning: boolean;
+  cuSnapshot: CuSnapshotMeta | null;
+  cuChecking?: boolean;
   sandboxMode: string;
+  onToggleCuMode: () => void;
   onTestScreenshot: () => void;
   onStopComputerUse: () => void;
 }) {
   const { t } = useLang();
   const [reverting, setReverting] = useState(false);
-  const [previewFile, setPreviewFile] = useState<{
-    name: string;
-    content: string;
-  } | null>(null);
+  const [previewFile, setPreviewFile] = useState<FilePreviewData | null>(null);
+  const [previewView, setPreviewView] = useState<"rendered" | "source">(
+    "rendered",
+  );
+  const [previewSheet, setPreviewSheet] = useState(0);
+  const [previewWrap, setPreviewWrap] = useState(false);
+  const [imgMeta, setImgMeta] = useState<{ w: number; h: number } | null>(null);
   const [loadingFile, setLoadingFile] = useState(false);
+  const [subPath, setSubPath] = useState<string[]>([]);
+  const [dirItems, setDirItems] = useState<DirEntry[]>([]);
+  const [loadingDir, setLoadingDir] = useState(false);
+  const [fileFilter, setFileFilter] = useState("");
+  const previewRef = useRef<FilePreviewData | null>(null);
+  previewRef.current = previewFile;
+
+  const setSafePreview = (next: FilePreviewData | null) => {
+    setPreviewFile((prev) => {
+      if (prev && prev !== next) revokePreviewUrl(prev);
+      return next;
+    });
+    setPreviewView("rendered");
+    setPreviewSheet(0);
+    setImgMeta(null);
+  };
 
   useEffect(() => {
-    setPreviewFile(null);
+    setSafePreview(null);
+    setSubPath([]);
+    setFileFilter("");
   }, [cwd]);
+
+  useEffect(() => {
+    return () => revokePreviewUrl(previewRef.current);
+  }, []);
+
+  const sep = cwd.includes("\\") ? "\\" : "/";
+  const currentDirPath = cwd
+    ? subPath.length
+      ? cwd.replace(/[\\/]+$/, "") + sep + subPath.join(sep)
+      : cwd
+    : "";
+
+  const loadDirectory = async (pathToLoad: string) => {
+    if (!rt || !pathToLoad) return;
+    setLoadingDir(true);
+    try {
+      const res = await rt.fs.list({ path: pathToLoad }, { limit: 400 });
+      const sorted = [...res.items].sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      setDirItems(
+        sorted.map((x) => ({
+          name: x.name,
+          kind: x.kind,
+          size: x.size !== undefined ? Number(x.size) : undefined,
+        })),
+      );
+    } catch {
+      setDirItems([]);
+    } finally {
+      setLoadingDir(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!rt || !currentDirPath) {
+      setDirItems([]);
+      return;
+    }
+    if (subPath.length === 0 && wsFiles.length > 0) {
+      setDirItems(wsFiles);
+    }
+    void loadDirectory(currentDirPath);
+  }, [rt, currentDirPath]);
 
   if (!open) return null;
 
@@ -135,7 +262,7 @@ export function RightInspectorSidebar({
     const startW = width;
     const onMove = (ev: PointerEvent) => {
       const delta = startX - ev.clientX;
-      onResize(Math.max(320, Math.min(680, startW + delta)));
+      onResize(Math.max(320, Math.min(860, startW + delta)));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
@@ -146,24 +273,25 @@ export function RightInspectorSidebar({
   }
 
   async function openPreview(fileName: string) {
-    if (!rt || !cwd) return;
+    if (!rt || !currentDirPath) return;
     setLoadingFile(true);
     try {
-      const sep = cwd.includes("\\") ? "\\" : "/";
-      const full = cwd.replace(/[\\/]+$/, "") + sep + fileName;
-      const text = await new Response(
-        await rt.fs.read({ path: full }, { length: "65536" }),
-      ).text();
-      setPreviewFile({ name: fileName, content: text });
-    } catch (err) {
-      setPreviewFile({
-        name: fileName,
-        content: err instanceof Error ? err.message : String(err),
-      });
+      const full = currentDirPath.replace(/[\\/]+$/, "") + sep + fileName;
+      const relPath = subPath.length
+        ? [...subPath, fileName].join("/")
+        : fileName;
+      const data = await loadWorkspaceFilePreview(rt, full, fileName, relPath);
+      setSafePreview(data);
     } finally {
       setLoadingFile(false);
     }
   }
+
+  const shownFiles = fileFilter.trim()
+    ? dirItems.filter((f) =>
+        f.name.toLowerCase().includes(fileFilter.trim().toLowerCase()),
+      )
+    : dirItems;
 
   // Claude Code style 100-dot grid allocation
   const DOT_COUNT = 100;
@@ -845,7 +973,7 @@ export function RightInspectorSidebar({
         </div>
       )}
 
-      {/* TAB 4: WORKSPACE FILES & SESSION TOOLS */}
+      {/* TAB 4: WORKSPACE FILES & CODEX COMPUTER USE MONITOR */}
       {tab === "files" && (
         <div className="inspectorBody scroll fill">
           {goal && (
@@ -866,30 +994,49 @@ export function RightInspectorSidebar({
             <div className="inspectorCardHead">
               <span className="line">
                 <Monitor className="actIcon" />
-                <span className="cardTitle">Computer Use</span>
+                <span className="cardTitle">Computer Use (/cu)</span>
               </span>
               <span
                 className={
                   "sandboxBadge" +
-                  (sandboxMode === "unsandboxed" ? " ok" : " warn")
+                  (sandboxMode === "unsandboxed"
+                    ? cuMode || cuRunning
+                      ? " ok"
+                      : ""
+                    : " warn")
                 }
               >
                 {sandboxMode === "unsandboxed"
                   ? cuRunning
-                    ? t("运行中", "Running")
-                    : t("已就绪", "Ready")
+                    ? t("运行中", "Active")
+                    : cuMode
+                      ? t("已开启", "Enabled")
+                      : t("已就绪", "Ready")
                   : t("沙箱受限", "Sandboxed")}
               </span>
             </div>
             <div className="line wrapRow">
               <button
                 type="button"
-                className="ghostBtn"
+                className={cuMode ? "ghostBtn cuToggleOn" : "ghostBtn"}
                 disabled={!rt || sandboxMode !== "unsandboxed"}
+                onClick={onToggleCuMode}
+              >
+                <Power />
+                {cuMode
+                  ? t("关闭 /cu 模式", "Disable /cu")
+                  : t("开启 /cu 模式", "Enable /cu")}
+              </button>
+              <button
+                type="button"
+                className="ghostBtn"
+                disabled={!rt || sandboxMode !== "unsandboxed" || cuChecking}
                 onClick={onTestScreenshot}
               >
                 <Camera />
-                {t("截屏自测", "Test Screenshot")}
+                {cuChecking
+                  ? t("捕获中…", "Capturing…")
+                  : t("刷新画面", "Snapshot")}
               </button>
               {cuRunning && (
                 <button
@@ -902,6 +1049,28 @@ export function RightInspectorSidebar({
                 </button>
               )}
             </div>
+            {cuSnapshot && (
+              <div className="cuMonitorBox">
+                <CuScreenshotPreview
+                  src={cuSnapshot.dataUrl}
+                  marker={cuSnapshot.marker}
+                  compact
+                />
+                <div className="cuMonitorMeta muted">
+                  <span>
+                    {cuSnapshot.width}×{cuSnapshot.height}
+                    {cuSnapshot.monitors && cuSnapshot.monitors.length > 1
+                      ? ` · ${cuSnapshot.monitors.length} ${t("屏", "displays")}`
+                      : ""}
+                  </span>
+                  {cuSnapshot.activeWindow && (
+                    <span className="cuMonitorWin" title={cuSnapshot.activeWindow}>
+                      {cuSnapshot.activeWindow}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="inspectorCard fill">
@@ -909,7 +1078,19 @@ export function RightInspectorSidebar({
               <span className="cardTitle">
                 {cwd ? baseName(cwd) : t("工作区文件", "Workspace Files")}
               </span>
-              <span className="muted">{wsFiles.length}</span>
+              <span className="line" style={{ gap: 6 }}>
+                <span className="muted">{shownFiles.length}</span>
+                {cwd && rt && (
+                  <button
+                    type="button"
+                    className="miniBtn"
+                    title={t("刷新目录", "Refresh folder")}
+                    onClick={() => void loadDirectory(currentDirPath)}
+                  >
+                    <RefreshCw className={loadingDir ? "spin" : ""} />
+                  </button>
+                )}
+              </span>
             </div>
             {!cwd ? (
               <small className="muted">
@@ -920,62 +1101,519 @@ export function RightInspectorSidebar({
               </small>
             ) : previewFile ? (
               <div className="filePreviewBox">
-                <div className="line">
+                <div className="filePreviewBar">
                   <button
                     type="button"
                     className="backBtn"
-                    onClick={() => setPreviewFile(null)}
+                    onClick={() => setSafePreview(null)}
                   >
                     <ChevronLeft />
-                    <span>{previewFile.name}</span>
+                    <span className="filePreviewName" title={previewFile.relPath}>
+                      {previewFile.name}
+                    </span>
                   </button>
                   <span className="fill" />
+                  {"size" in previewFile && previewFile.size !== undefined && (
+                    <span className="fileMetaTag">
+                      {formatFileSize(previewFile.size)}
+                    </span>
+                  )}
+                  {(previewFile.kind === "pdf" ||
+                    previewFile.kind === "office" ||
+                    previewFile.kind === "csv") && (
+                    <button
+                      type="button"
+                      className="miniBtn"
+                      title={
+                        width < 640
+                          ? t("加宽侧边栏阅读", "Widen sidebar")
+                          : t("恢复侧边栏宽度", "Restore width")
+                      }
+                      onClick={() => onResize(width < 640 ? 680 : 410)}
+                    >
+                      <Maximize2 />
+                    </button>
+                  )}
+                  {"blobUrl" in previewFile && previewFile.blobUrl && (
+                    <>
+                      <a
+                        className="miniBtn"
+                        href={previewFile.blobUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={t("在新标签页打开", "Open in new tab")}
+                      >
+                        <ExternalLink />
+                      </a>
+                      <a
+                        className="miniBtn"
+                        href={previewFile.blobUrl}
+                        download={previewFile.name}
+                        title={t("下载副本", "Download copy")}
+                      >
+                        <Download />
+                      </a>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="miniBtn"
-                    onClick={() => onInsertMention(previewFile.name)}
+                    title={t("插入 @引用", "Insert @mention")}
+                    onClick={() => onInsertMention(previewFile.relPath)}
                   >
-                    <Plus /> @{previewFile.name}
+                    <Plus /> @
                   </button>
                 </div>
-                <pre className="filePreviewCode">{previewFile.content}</pre>
-              </div>
-            ) : loadingFile ? (
-              <div className="line muted">
-                <RefreshCw className="actIcon spin" />
-                <span>{t("读取中…", "Loading…")}</span>
-              </div>
-            ) : (
-              <div className="wsFileList">
-                {wsFiles.map((f) => (
-                  <div key={f.name} className="wsFileRow">
+
+                {/* Format-specific view toggles */}
+                {(previewFile.kind === "markdown" ||
+                  previewFile.kind === "html" ||
+                  previewFile.kind === "csv" ||
+                  previewFile.kind === "json" ||
+                  (previewFile.kind === "image" && previewFile.svgText)) && (
+                  <div className="filePreviewTabs">
                     <button
                       type="button"
-                      className="wsFileName fill"
-                      onClick={() =>
-                        f.kind === "file"
-                          ? void openPreview(f.name)
-                          : onInsertMention(f.name)
-                      }
+                      className={previewView === "rendered" ? "active" : ""}
+                      onClick={() => setPreviewView("rendered")}
                     >
-                      {f.kind === "directory" ? (
-                        <Folder className="actIcon" />
-                      ) : (
-                        <FileText className="actIcon" />
-                      )}
-                      <span>{f.name}</span>
+                      {previewFile.kind === "csv"
+                        ? t("表格视图", "Table")
+                        : previewFile.kind === "json"
+                          ? t("格式化", "Formatted")
+                          : t("预览", "Preview")}
+                    </button>
+                    <button
+                      type="button"
+                      className={previewView === "source" ? "active" : ""}
+                      onClick={() => setPreviewView("source")}
+                    >
+                      {t("源码", "Source")}
+                    </button>
+                    <span className="fill" />
+                    {"text" in previewFile && (
+                      <button
+                        type="button"
+                        className="miniBtn"
+                        onClick={() =>
+                          void navigator.clipboard.writeText(previewFile.text)
+                        }
+                      >
+                        <Copy /> {t("复制", "Copy")}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {previewFile.kind === "code" && (
+                  <div className="filePreviewTabs">
+                    <span className="muted" style={{ fontSize: 11.5 }}>
+                      {previewFile.lang.toUpperCase()} · {previewFile.lineCount}{" "}
+                      {t("行", "lines")}
+                      {previewFile.truncated
+                        ? ` · ${t("仅显示前 512 KB", "first 512 KB")}`
+                        : ""}
+                    </span>
+                    <span className="fill" />
+                    <button
+                      type="button"
+                      className={previewWrap ? "active" : ""}
+                      onClick={() => setPreviewWrap((w) => !w)}
+                    >
+                      {t("换行", "Wrap")}
                     </button>
                     <button
                       type="button"
                       className="miniBtn"
-                      title={t("插入 @引用", "Insert @mention")}
-                      onClick={() => onInsertMention(f.name)}
+                      onClick={() =>
+                        void navigator.clipboard.writeText(previewFile.text)
+                      }
                     >
-                      @
+                      <Copy />
                     </button>
                   </div>
-                ))}
+                )}
+
+                {/* PDF Preview */}
+                {previewFile.kind === "pdf" && (
+                  <div className="filePreviewPdfWrap">
+                    <iframe
+                      className="filePreviewPdf"
+                      src={previewFile.blobUrl}
+                      title={previewFile.name}
+                    />
+                    <div className="filePreviewHint muted">
+                      {t(
+                        "若浏览器禁用了内嵌 PDF，请点击上方 ↗ 在新标签页打开。",
+                        "If your browser blocks inline PDF frames, click ↗ above to open in a new tab.",
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Image / SVG Preview */}
+                {previewFile.kind === "image" &&
+                  (previewView === "source" && previewFile.svgText ? (
+                    <pre className="filePreviewCode">{previewFile.svgText}</pre>
+                  ) : (
+                    <div className="filePreviewMediaWrap">
+                      <div className="filePreviewChecker">
+                        <img
+                          className="filePreviewImg"
+                          src={previewFile.blobUrl}
+                          alt={previewFile.name}
+                          onLoad={(e) =>
+                            setImgMeta({
+                              w: e.currentTarget.naturalWidth,
+                              h: e.currentTarget.naturalHeight,
+                            })
+                          }
+                        />
+                      </div>
+                      {imgMeta && (
+                        <small className="muted">
+                          {imgMeta.w} × {imgMeta.h} px · {previewFile.mime}
+                        </small>
+                      )}
+                    </div>
+                  ))}
+
+                {/* Video Preview */}
+                {previewFile.kind === "video" && (
+                  <div className="filePreviewMediaWrap">
+                    <video
+                      className="filePreviewVideo"
+                      src={previewFile.blobUrl}
+                      controls
+                      playsInline
+                    />
+                  </div>
+                )}
+
+                {/* Audio Preview */}
+                {previewFile.kind === "audio" && (
+                  <div className="filePreviewMediaWrap">
+                    <audio
+                      className="filePreviewAudio"
+                      src={previewFile.blobUrl}
+                      controls
+                    />
+                  </div>
+                )}
+
+                {/* Markdown Preview */}
+                {previewFile.kind === "markdown" &&
+                  (previewView === "rendered" ? (
+                    <div className="filePreviewDoc">
+                      <MarkdownView content={previewFile.text} />
+                    </div>
+                  ) : (
+                    <pre className="filePreviewCode">{previewFile.text}</pre>
+                  ))}
+
+                {/* HTML Sandboxed Preview */}
+                {previewFile.kind === "html" &&
+                  (previewView === "rendered" ? (
+                    <iframe
+                      className="filePreviewHtml"
+                      sandbox=""
+                      srcDoc={previewFile.text}
+                      title={previewFile.name}
+                    />
+                  ) : (
+                    <pre className="filePreviewCode">{previewFile.text}</pre>
+                  ))}
+
+                {/* CSV / TSV Table Preview */}
+                {previewFile.kind === "csv" &&
+                  (previewView === "rendered" ? (
+                    <div className="filePreviewTableWrap">
+                      <table className="filePreviewTable">
+                        {previewFile.headers.length > 0 && (
+                          <thead>
+                            <tr>
+                              {previewFile.headers.map((h, idx) => (
+                                <th key={idx}>{h}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                        )}
+                        <tbody>
+                          {previewFile.rows.map((r, rIdx) => (
+                            <tr key={rIdx}>
+                              {r.map((cell, cIdx) => (
+                                <td key={cIdx}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <pre className="filePreviewCode">{previewFile.text}</pre>
+                  ))}
+
+                {/* JSON Preview */}
+                {previewFile.kind === "json" && (
+                  <pre className="filePreviewCode">
+                    {previewView === "rendered"
+                      ? previewFile.pretty
+                      : previewFile.text}
+                  </pre>
+                )}
+
+                {/* Office (.docx / .pptx / .xlsx) Preview */}
+                {previewFile.kind === "office" && (
+                  <div className="filePreviewOffice">
+                    {previewFile.sections.length > 1 && (
+                      <div className="filePreviewTabs">
+                        {previewFile.sections.map((sec, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className={previewSheet === idx ? "active" : ""}
+                            onClick={() => setPreviewSheet(idx)}
+                          >
+                            {sec.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {(() => {
+                      const sec =
+                        previewFile.sections[previewSheet] ||
+                        previewFile.sections[0];
+                      if (!sec) return null;
+                      if (sec.table && sec.table.length > 0) {
+                        const [head, ...body] = sec.table;
+                        return (
+                          <div className="filePreviewTableWrap">
+                            <table className="filePreviewTable">
+                              <thead>
+                                <tr>
+                                  {head.map((c, i) => (
+                                    <th key={i}>{c}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {body.map((r, ri) => (
+                                  <tr key={ri}>
+                                    {r.map((c, ci) => (
+                                      <td key={ci}>{c}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="filePreviewDoc">
+                          <div className="muted" style={{ fontSize: 11.5, marginBottom: 6 }}>
+                            {sec.title}
+                          </div>
+                          <pre className="filePreviewTextBody">{sec.body}</pre>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Archive (.zip / .xpi / .jar / .epub) Preview */}
+                {previewFile.kind === "archive" && (
+                  <div className="filePreviewArchive">
+                    <small className="muted">
+                      {t(
+                        `共 ${previewFile.totalCount} 项（显示前 ${previewFile.entries.length} 项）`,
+                        `${previewFile.totalCount} entries (showing ${previewFile.entries.length})`,
+                      )}
+                    </small>
+                    <div className="archiveList">
+                      {previewFile.entries.map((en) => (
+                        <div key={en.name} className="archiveRow">
+                          {en.dir ? (
+                            <Folder className="actIcon" />
+                          ) : (
+                            <FileKindIcon name={en.name} />
+                          )}
+                          <span className="fill archiveName" title={en.name}>
+                            {en.name}
+                          </span>
+                          {!en.dir && (
+                            <span className="muted">{formatFileSize(en.size)}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Code / Plain Text Preview */}
+                {previewFile.kind === "code" && (
+                  <pre
+                    className={
+                      "filePreviewCode" + (previewWrap ? " wrap" : "")
+                    }
+                  >
+                    {previewFile.text}
+                  </pre>
+                )}
+
+                {/* Binary Inspector */}
+                {previewFile.kind === "binary" && (
+                  <div className="filePreviewBinary">
+                    <div className="binaryMetaRow">
+                      <span className="fileMetaTag">{previewFile.signature}</span>
+                      <span className="muted">
+                        {formatFileSize(previewFile.size)}
+                      </span>
+                    </div>
+                    <small className="muted">
+                      {t(
+                        "二进制文件无法作为纯文本显示，以下为头部 Hex / ASCII 摘要：",
+                        "Binary file cannot render as plain text. Header Hex / ASCII preview:",
+                      )}
+                    </small>
+                    <pre className="filePreviewCode hexDump">
+                      {previewFile.hexDump}
+                    </pre>
+                  </div>
+                )}
+
+                {/* Too Large Guard */}
+                {previewFile.kind === "too_large" && (
+                  <div className="filePreviewNotice">
+                    <AlertCircle className="actIcon warn" />
+                    <div>
+                      <div>{previewFile.reason}</div>
+                      <small className="muted">
+                        {t("当前大小：", "File size: ")}{" "}
+                        {formatFileSize(previewFile.size)}
+                      </small>
+                    </div>
+                  </div>
+                )}
+
+                {/* Error */}
+                {previewFile.kind === "error" && (
+                  <div className="filePreviewNotice">
+                    <AlertCircle className="actIcon err" />
+                    <div>{previewFile.message}</div>
+                  </div>
+                )}
               </div>
+            ) : loadingFile ? (
+              <div className="line muted">
+                <RefreshCw className="actIcon spin" />
+                <span>{t("读取文件中…", "Loading file…")}</span>
+              </div>
+            ) : (
+              <>
+                {/* Breadcrumb Navigation + Filter */}
+                {subPath.length > 0 && (
+                  <div className="wsBreadcrumbs">
+                    <button
+                      type="button"
+                      className="crumbBtn"
+                      onClick={() => setSubPath([])}
+                    >
+                      {baseName(cwd)}
+                    </button>
+                    {subPath.map((seg, idx) => (
+                      <span key={idx} className="crumbSeg">
+                        <ChevronRight className="crumbSep" />
+                        <button
+                          type="button"
+                          className="crumbBtn"
+                          onClick={() => setSubPath(subPath.slice(0, idx + 1))}
+                        >
+                          {seg}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="wsFilterRow">
+                  <Search className="wsFilterIcon" />
+                  <input
+                    className="wsFilterInput"
+                    value={fileFilter}
+                    onChange={(e) => setFileFilter(e.target.value)}
+                    placeholder={t("筛选文件（支持 PDF / 图片 / 代码 / Office）…", "Filter files (PDF, images, code, Office)…")}
+                  />
+                  {fileFilter && (
+                    <button
+                      type="button"
+                      className="miniBtn"
+                      onClick={() => setFileFilter("")}
+                    >
+                      <X />
+                    </button>
+                  )}
+                </div>
+                <div className="wsFileList">
+                  {subPath.length > 0 && !fileFilter && (
+                    <div className="wsFileRow">
+                      <button
+                        type="button"
+                        className="wsFileName fill"
+                        onClick={() => setSubPath((p) => p.slice(0, -1))}
+                      >
+                        <ChevronLeft className="actIcon" />
+                        <span>..</span>
+                      </button>
+                    </div>
+                  )}
+                  {shownFiles.map((f) => {
+                    const relPath = subPath.length
+                      ? [...subPath, f.name].join("/")
+                      : f.name;
+                    return (
+                      <div key={f.name} className="wsFileRow">
+                        <button
+                          type="button"
+                          className="wsFileName fill"
+                          onClick={() =>
+                            f.kind === "directory"
+                              ? (setFileFilter(""),
+                                setSubPath((p) => [...p, f.name]))
+                              : void openPreview(f.name)
+                          }
+                        >
+                          {f.kind === "directory" ? (
+                            <Folder className="actIcon" />
+                          ) : (
+                            <FileKindIcon name={f.name} />
+                          )}
+                          <span className="wsFileLabel">{f.name}</span>
+                          {f.kind === "file" && f.size !== undefined && (
+                            <span className="wsFileSize">
+                              {formatFileSize(f.size)}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="miniBtn"
+                          title={t("插入 @引用", "Insert @mention")}
+                          onClick={() => onInsertMention(relPath)}
+                        >
+                          @
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {shownFiles.length === 0 && !loadingDir && (
+                    <small className="muted" style={{ padding: "8px 4px" }}>
+                      {fileFilter
+                        ? t("没有匹配的文件", "No matching files")
+                        : t("空目录", "Empty directory")}
+                    </small>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </div>

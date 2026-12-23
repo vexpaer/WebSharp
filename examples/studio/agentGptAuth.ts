@@ -470,7 +470,18 @@ export function buildCodexResponsesPayload(
   const instructionsParts: string[] = [];
   const input: Record<string, unknown>[] = [];
 
-  for (const m of messages) {
+  // Keep only the latest 3 Computer Use screenshots in wire payload to prevent context bloat
+  const visionToolIndices: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "tool" && m.meta?.kind === "tool" && m.meta.imageDataUrl) {
+      visionToolIndices.push(i);
+    }
+  }
+  const activeVisionSet = new Set(visionToolIndices.slice(-3));
+
+  for (let idx = 0; idx < messages.length; idx++) {
+    const m = messages[idx];
     if (m.role === "system") {
       if (m.content) instructionsParts.push(m.content);
       continue;
@@ -509,22 +520,35 @@ export function buildCodexResponsesPayload(
         call_id: m.tool_call_id,
         output: m.content,
       });
-      // If a Computer Use screenshot attached a JPEG data URL, feed it right after as visual context.
+      // Attach live desktop screenshot for the latest 3 Computer Use observations
       if (m.meta?.kind === "tool" && m.meta.imageDataUrl) {
-        input.push({
-          type: "message",
-          role: "user",
-          content: [
-            {
-              type: "input_text",
-              text: "Attached screenshot from computer_screenshot:",
-            },
-            {
-              type: "input_image",
-              image_url: m.meta.imageDataUrl,
-            },
-          ],
-        });
+        if (activeVisionSet.has(idx)) {
+          input.push({
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Latest desktop screenshot from computer tool:",
+              },
+              {
+                type: "input_image",
+                image_url: m.meta.imageDataUrl,
+              },
+            ],
+          });
+        } else {
+          input.push({
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "[Earlier desktop screenshot omitted to keep context compact]",
+              },
+            ],
+          });
+        }
       }
     }
   }

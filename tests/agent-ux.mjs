@@ -117,8 +117,15 @@ try {
   await page.screenshot({ path: "dist/qa/agent-codex-popover.png" });
   await page.keyboard.press("Escape");
 
-  // Verify live /command recognition highlight chip while typing
+  // Verify live /command recognition highlight chip while typing (/swarm & /cu)
   const textarea = page.locator(".composer textarea");
+  await textarea.fill("/cu 打开记事本");
+  await page.locator(".cmdInlineMark").waitFor();
+  assert.match(await page.locator(".cmdInlineMark").innerText(), /\/cu/);
+  assert.match(
+    await page.locator(".recognizedCmdDesc").innerText(),
+    /Codex Computer Use/,
+  );
   await textarea.fill("/swarm hello");
   await page.locator(".cmdInlineMark").waitFor();
   assert.match(await page.locator(".cmdInlineMark").innerText(), /\/swarm/);
@@ -422,7 +429,7 @@ try {
 
   // Verify Computer Use section in Permissions tab
   await page.locator(".settingsNav button", { hasText: "权限与安全" }).click();
-  await page.getByText("桌面键鼠与视觉自动化").waitFor();
+  await page.getByText("桌面接管与视觉自动化").waitFor();
   await page.getByText("OS 沙箱（需切换无沙箱）").waitFor();
 
   await page.locator(".settingsNav button", { hasText: "存储与迁移" }).click();
@@ -460,6 +467,210 @@ try {
   await page.getByText("Live-settings-ok").waitFor();
 
   await page.close();
+
+  // 1b. Verify Right Inspector universal file browser & previewer (subdirectory, PDF, PNG, CSV, Markdown, Binary Hex) + /cu mode toggle
+  const fsPage = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    locale: "zh-CN",
+  });
+  fsPage.setDefaultTimeout(7000);
+  fsPage.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error(e.stack);
+  });
+  await fsPage.addInitScript(() => {
+    if (window !== window.top) return;
+    localStorage.setItem("agent.cwd", "/mock-workspace");
+    const enc = new TextEncoder();
+    // Minimal 1x1 red PNG
+    const pngB64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const b64ToU8 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const elfBytes = new Uint8Array([
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xde, 0xad, 0xbe, 0xef,
+    ]);
+    const pdfBytes = enc.encode(
+      "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+    );
+    const vfs = {
+      "/mock-workspace/docs/report.pdf": pdfBytes,
+      "/mock-workspace/docs/pixel.png": b64ToU8(pngB64),
+      "/mock-workspace/docs/data.csv": enc.encode("Name,Score\nWebSharp,100\nCodex,99\n"),
+      "/mock-workspace/README.md": enc.encode("# Web# Studio\n\nPDF & multi-format preview works!"),
+      "/mock-workspace/app.bin": elfBytes,
+    };
+    const dirs = {
+      "/mock-workspace": [
+        { name: "docs", kind: "directory" },
+        { name: "README.md", kind: "file", size: String(vfs["/mock-workspace/README.md"].length) },
+        { name: "app.bin", kind: "file", size: String(elfBytes.length) },
+      ],
+      "/mock-workspace/docs": [
+        { name: "report.pdf", kind: "file", size: String(pdfBytes.length) },
+        { name: "pixel.png", kind: "file", size: String(vfs["/mock-workspace/docs/pixel.png"].length) },
+        { name: "data.csv", kind: "file", size: String(vfs["/mock-workspace/docs/data.csv"].length) },
+      ],
+    };
+    const tickets = new Map();
+    const mkPb2 = (kind, streamId, payload = new Uint8Array(0), flags = 0) => {
+      const buf = new Uint8Array(24 + payload.length);
+      const v = new DataView(buf.buffer);
+      v.setUint32(0, 0x324250, true);
+      buf[4] = kind;
+      buf[5] = flags;
+      v.setUint32(8, streamId, true);
+      v.setUint32(12, payload.length, true);
+      buf.set(payload, 24);
+      return buf.buffer;
+    };
+    class MockWS {
+      constructor() {
+        this.readyState = 0;
+        this.binaryType = "arraybuffer";
+        this._listeners = {};
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+          (this._listeners.open || []).forEach((fn) => fn({}));
+        }, 0);
+      }
+      addEventListener(type, fn) {
+        (this._listeners[type] ||= []).push(fn);
+      }
+      removeEventListener(type, fn) {
+        this._listeners[type] = (this._listeners[type] || []).filter((f) => f !== fn);
+      }
+      _emit(data) {
+        const ev = { data };
+        this.onmessage?.(ev);
+        (this._listeners.message || []).forEach((fn) => fn(ev));
+      }
+      send(raw) {
+        if (typeof raw === "string") {
+          setTimeout(() => this._emit(mkPb2(2, 0)), 0);
+          return;
+        }
+        const u8 = new Uint8Array(raw instanceof ArrayBuffer ? raw : raw.buffer);
+        const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+        const kind = u8[4];
+        const sid = v.getUint32(8, true);
+        if (kind === 1) {
+          const meta = JSON.parse(new TextDecoder().decode(u8.subarray(24)));
+          const bytes = tickets.get(meta.ticket) || new Uint8Array(0);
+          setTimeout(() => {
+            this._emit(mkPb2(2, sid));
+            this._emit(mkPb2(3, sid, bytes, 1));
+          }, 0);
+        } else if (kind === 8) {
+          this._emit(mkPb2(9, sid, u8.subarray(24)));
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    MockWS.OPEN = 1;
+    window.WebSocket = MockWS;
+
+    window.addEventListener("message", (ev) => {
+      const m = ev.data;
+      if (!m || m.bridge !== "positron.request") return;
+      const reply = (result) =>
+        window.postMessage({ bridge: "positron.response", id: m.id, ok: true, result }, "*");
+      if (m.op === "session.probe") {
+        return reply({
+          available: true,
+          extensionInstalled: true,
+          hostConnected: true,
+          protocolVersion: 2,
+          runtimeVersion: "0.3.2",
+          platform: "linux",
+          mode: "full",
+          sandboxMode: "unsandboxed",
+          capabilities: ["session.open", "session.info", "session.mux.open", "fs.list", "fs.stat", "fs.read.open"],
+        });
+      }
+      if (m.op === "session.open") return reply("mock-sid");
+      if (m.op === "session.info") {
+        return reply({
+          origin: "file://agent.html",
+          mode: "full",
+          sandboxMode: "unsandboxed",
+          platform: "linux",
+          capabilities: ["session.open", "session.info", "session.mux.open", "fs.list", "fs.stat", "fs.read.open"],
+        });
+      }
+      if (m.op === "session.mux.open") {
+        return reply({ url: "ws://127.0.0.1:9/mux", ticket: "mux-t", sessionId: "mock-sid", protocol: "pb2" });
+      }
+      if (m.op === "fs.list") {
+        const p = m.params?.ref?.path || "/mock-workspace";
+        return reply({ items: dirs[p] || [] });
+      }
+      if (m.op === "fs.stat") {
+        const p = m.params?.ref?.path || "";
+        const bytes = vfs[p];
+        return reply({
+          name: p.split("/").pop(),
+          kind: bytes ? "file" : "directory",
+          size: bytes ? String(bytes.length) : "0",
+        });
+      }
+      if (m.op === "fs.read.open") {
+        const p = m.params?.ref?.path || "";
+        const tid = "t-" + Math.random().toString(36).slice(2);
+        tickets.set(tid, vfs[p] || new Uint8Array(0));
+        return reply({ url: "ws://127.0.0.1:9/pb", ticket: tid, sessionId: "mock-sid", protocol: "pb2" });
+      }
+    });
+  });
+
+  await fsPage.goto(
+    pathToFileURL(resolve("release/WebSharp-Studio/agent.html")).href,
+  );
+  await fsPage.locator(".composer textarea").waitFor();
+  // Open right sidebar -> Files tab
+  await fsPage.getByRole("button", { name: "右侧边栏" }).click();
+  await fsPage.locator(".inspectorTabs button", { hasText: "工作区" }).click();
+  await fsPage.locator(".wsFileName", { hasText: "docs" }).waitFor();
+
+  // Navigate into subdirectory docs/ and open PDF!
+  await fsPage.locator(".wsFileName", { hasText: "docs" }).click();
+  await fsPage.locator(".wsBreadcrumbs").getByText("docs").waitFor();
+  await fsPage.locator(".wsFileName", { hasText: "report.pdf" }).click();
+  const pdfFrame = fsPage.locator("iframe.filePreviewPdf");
+  await pdfFrame.waitFor();
+  assert.match(
+    (await pdfFrame.getAttribute("src")) || "",
+    /^blob:/,
+    "PDF preview must render native blob: iframe",
+  );
+  await fsPage.screenshot({ path: "dist/qa/agent-sidebar-pdf.png" });
+
+  // Go back to docs/ and open PNG image
+  await fsPage.locator(".filePreviewBar .backBtn").click();
+  await fsPage.locator(".wsFileName", { hasText: "pixel.png" }).click();
+  const imgEl = fsPage.locator("img.filePreviewImg");
+  await imgEl.waitFor();
+  await fsPage.getByText(/1 × 1 px/).waitFor();
+
+  // Go back to docs/ and open CSV table
+  await fsPage.locator(".filePreviewBar .backBtn").click();
+  await fsPage.locator(".wsFileName", { hasText: "data.csv" }).click();
+  await fsPage.locator("table.filePreviewTable").waitFor();
+  await fsPage.locator("table.filePreviewTable").getByText("WebSharp").waitFor();
+
+  // Navigate back to root via breadcrumb and inspect Markdown & Binary ELF hex dump
+  await fsPage.locator(".filePreviewBar .backBtn").click();
+  await fsPage.locator(".wsBreadcrumbs .crumbBtn").first().click();
+  await fsPage.locator(".wsFileName", { hasText: "README.md" }).click();
+  await fsPage.locator(".filePreviewDoc").getByText("PDF & multi-format preview works!").waitFor();
+  await fsPage.locator(".filePreviewBar .backBtn").click();
+  await fsPage.locator(".wsFileName", { hasText: "app.bin" }).click();
+  await fsPage.locator(".filePreviewBinary").getByText("Linux ELF Binary").waitFor();
+  await fsPage.locator("pre.filePreviewCode.hexDump").waitFor();
+  await fsPage.close();
 
   // 2. Verify automatic English i18n (en-US browser locale) on Agent
   const enPage = await browser.newPage({

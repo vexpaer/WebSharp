@@ -1173,8 +1173,14 @@ test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resi
   }
   const agentHtml = readFileSync("release/WebSharp-Studio/agent.html", "utf8");
   assert.ok(
-    agentHtml.includes("WebSharpCU"),
-    "agent.html must embed Windows C# Computer Use worker",
+    agentHtml.includes("WebSharpCU") &&
+      agentHtml.includes("GdipSaveImageToStream") &&
+      agentHtml.includes("SetProcessDpiAwarenessContext"),
+    "agent.html must embed pure Win32/GDI+ WebSharpCU worker",
+  );
+  assert.ok(
+    !agentHtml.includes("-ReferencedAssemblies"),
+    "agent.html must not pass -ReferencedAssemblies to Add-Type (prevents .NET 11 / PS7 CS1069 type-forwarding errors)",
   );
   assert.ok(
     agentHtml.includes("__WEBSHARP_CU_BOOT__:"),
@@ -1185,12 +1191,20 @@ test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resi
     "agent.html must not pass full worker script via -EncodedCommand",
   );
   assert.ok(
-    agentHtml.includes("computer_screenshot"),
-    "agent.html must include computer_screenshot tool",
+    agentHtml.includes("auto_screenshot") &&
+      agentHtml.includes("computer_screenshot") &&
+      agentHtml.includes("computer_ui_tree"),
+    "agent.html must include unified Codex computer tool and legacy CU aliases",
   );
   assert.ok(
-    agentHtml.includes("computer_ui_tree"),
-    "agent.html must include computer_ui_tree tool",
+    !agentHtml.includes("请输入 /cu shot"),
+    "agent.html must use intuitive /cu mode instead of /cu shot",
+  );
+  assert.ok(
+    agentHtml.includes("filePreviewPdf") &&
+      agentHtml.includes("application/pdf") &&
+      agentHtml.includes("word/document.xml"),
+    "agent.html right sidebar must support PDF and multi-format file previews",
   );
   assert.ok(
     agentHtml.includes("unsandboxed"),
@@ -1342,4 +1356,170 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
   const cleared = await dispatch({ op: "tab.status", tabId: 7 }, popupSender);
   assert.equal(cleared.result.detected, false);
   assert.equal(badges.get(7), "");
+});
+
+test("Codex Computer Use resident worker: pure Win32/GDI+ (zero CS1069) and live stdin bootstrap roundtrip", async () => {
+  const { spawn } = await import("node:child_process");
+  const cuSrc = readFileSync("examples/studio/agentComputerUse.ts", "utf8");
+
+  // Extract WINDOWS_BOOTSTRAP_CMD, WINDOWS_RESIDENT_PS_SCRIPT, UNIX_BOOTSTRAP_CMD, UNIX_RESIDENT_PY_SCRIPT
+  const psScriptMatch = cuSrc.match(
+    /export const WINDOWS_RESIDENT_PS_SCRIPT = String\.raw`([\s\S]*?)`;/,
+  );
+  const pyScriptMatch = cuSrc.match(
+    /export const UNIX_RESIDENT_PY_SCRIPT = String\.raw`([\s\S]*?)`;/,
+  );
+  assert.ok(psScriptMatch, "WINDOWS_RESIDENT_PS_SCRIPT must be present");
+  assert.ok(pyScriptMatch, "UNIX_RESIDENT_PY_SCRIPT must be present");
+  const psScript = psScriptMatch[1];
+  const pyScript = pyScriptMatch[1];
+
+  // Static guarantees preventing .NET 8-11 / PS7 Add-Type CS1069 regressions
+  assert.ok(
+    !psScript.includes("-ReferencedAssemblies"),
+    "Windows C# worker must not pass -ReferencedAssemblies to Add-Type",
+  );
+  assert.ok(
+    !psScript.includes("using System.Drawing") &&
+      !psScript.includes("using System.Windows.Forms") &&
+      !psScript.includes("Dictionary<"),
+    "Windows C# worker must use pure Win32/GDI+ P/Invoke with zero System.Drawing/WinForms/Dictionary dependencies",
+  );
+
+  const runSession = (bin, args, scriptText, requests) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      const msgs = [];
+      let sentReqs = false;
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {}
+        reject(
+          Error(
+            `${bin} CU worker timed out. msgs=${JSON.stringify(msgs)} stderr=${err.slice(-600)}`,
+          ),
+        );
+      }, 25000);
+
+      child.stderr.on("data", (d) => {
+        err += d.toString();
+      });
+      child.stdout.on("data", (d) => {
+        out += d.toString();
+        let nl;
+        while ((nl = out.indexOf("\n")) !== -1) {
+          const line = out.slice(0, nl).trim();
+          out = out.slice(nl + 1);
+          if (!line.startsWith("__WEBSHARP_CU__:")) continue;
+          const msg = JSON.parse(line.slice("__WEBSHARP_CU__:".length));
+          msgs.push(msg);
+          if (msg.fatal) {
+            clearTimeout(timer);
+            try {
+              child.kill();
+            } catch {}
+            reject(Error(`${bin} CU fatal init error: ${msg.error}`));
+            return;
+          }
+          if (msg.ready && !sentReqs) {
+            sentReqs = true;
+            for (const req of requests) {
+              child.stdin.write(JSON.stringify(req) + "\n");
+            }
+            child.stdin.end();
+          }
+        }
+      });
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on("close", () => {
+        clearTimeout(timer);
+        resolve({ msgs, err });
+      });
+
+      const bootLine =
+        "__WEBSHARP_CU_BOOT__:" +
+        Buffer.from(scriptText, "utf8").toString("base64") +
+        "\n";
+      child.stdin.write(bootLine);
+    });
+
+  if (process.platform === "win32") {
+    const winBoot =
+      "$ErrorActionPreference='Stop';if($PSStyle){$PSStyle.OutputRendering='PlainText'};[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);$b=[Console]::In.ReadLine();if($b -and $b.StartsWith('__WEBSHARP_CU_BOOT__:')){iex([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b.Substring(21))))}";
+    assert.ok(winBoot.length < 450, "Windows bootstrap command must stay tiny");
+
+    const shells = [];
+    for (const candidate of ["pwsh", "powershell.exe"]) {
+      const { spawnSync } = await import("node:child_process");
+      const probe = spawnSync(candidate, ["-NoProfile", "-Command", "1"], {
+        stdio: "ignore",
+      });
+      if (probe.status === 0) shells.push(candidate);
+    }
+    assert.ok(shells.length > 0, "Expected at least one PowerShell host on Windows");
+
+    for (const sh of shells) {
+      const { msgs } = await runSession(
+        sh,
+        ["-NoProfile", "-NonInteractive", "-Command", winBoot],
+        psScript,
+        [
+          { id: "p1", op: "ping" },
+          {
+            id: "b1",
+            op: "batch",
+            actions: [{ type: "list_windows" }, { type: "clipboard_read" }],
+            auto_screenshot: false,
+          },
+          { id: "s1", op: "screenshot", max_width: 640, quality: 70 },
+        ],
+      );
+      const readyMsg = msgs.find((m) => m.ready === true);
+      assert.ok(readyMsg, `${sh}: WebSharpCU must compile via Add-Type and emit ready`);
+      const pingMsg = msgs.find((m) => m.id === "p1");
+      assert.equal(pingMsg?.ok, true, `${sh}: ping must succeed`);
+      const batchMsg = msgs.find((m) => m.id === "b1");
+      assert.equal(batchMsg?.ok, true, `${sh}: batch must succeed`);
+      assert.ok(Array.isArray(batchMsg?.results) && batchMsg.results.length === 2);
+      const shotMsg = msgs.find((m) => m.id === "s1");
+      assert.ok(shotMsg, `${sh}: screenshot must return a response`);
+      if (shotMsg.ok) {
+        assert.ok(
+          typeof shotMsg.dataBase64 === "string" && shotMsg.dataBase64.length > 100,
+          `${sh}: screenshot must return valid JPEG base64`,
+        );
+      } else {
+        // In non-interactive Windows CI session 0, BitBlt may legitimately fail; Add-Type/GDI+ init must NOT fail
+        assert.match(String(shotMsg.error || ""), /BitBlt|GetDC/i);
+      }
+    }
+  } else {
+    const unixBoot =
+      "python3 -u -c \"import base64,sys;b=sys.stdin.readline().strip();exec(base64.b64decode(b[21:]).decode('utf-8')) if b.startswith('__WEBSHARP_CU_BOOT__:') else None\"";
+    const { msgs } = await runSession(
+      "bash",
+      ["-c", unixBoot],
+      pyScript,
+      [
+        { id: "p1", op: "ping" },
+        {
+          id: "b1",
+          op: "batch",
+          actions: [{ type: "wait", ms: 25 }],
+          auto_screenshot: false,
+        },
+      ],
+    );
+    assert.ok(msgs.some((m) => m.ready === true), "Unix Python CU worker must emit ready");
+    assert.equal(msgs.find((m) => m.id === "p1")?.ok, true);
+    const b1 = msgs.find((m) => m.id === "b1");
+    assert.equal(b1?.ok, true);
+    assert.equal(b1?.results?.[0]?.action, "wait");
+  }
 });

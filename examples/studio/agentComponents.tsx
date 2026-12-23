@@ -47,7 +47,96 @@ import {
   summarizeWorkEntries,
 } from "./agentTypes";
 import { renderMarkdown } from "./agentMarkdown";
+import { type CuClickMarker } from "./agentComputerUse";
 import { useLang } from "./i18n";
+
+export function CuScreenshotPreview({
+  src,
+  marker,
+  compact,
+}: {
+  src: string;
+  marker?: CuClickMarker;
+  compact?: boolean;
+}) {
+  const { t } = useLang();
+  const [zoomed, setZoomed] = useState(false);
+
+  const markerStyle =
+    marker && marker.width > 0 && marker.height > 0
+      ? {
+          left: `${Math.max(0, Math.min(100, (marker.x / marker.width) * 100))}%`,
+          top: `${Math.max(0, Math.min(100, (marker.y / marker.height) * 100))}%`,
+        }
+      : null;
+
+  return (
+    <>
+      <div
+        className={"cuShotWrap" + (compact ? " compact" : "")}
+        onClick={() => setZoomed(true)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setZoomed(true);
+          }
+        }}
+        title={t("点击放大查看桌面画面", "Click to inspect full screenshot")}
+      >
+        <div className="cuShotFrame">
+          <img
+            className="cuShotImg"
+            src={src}
+            alt={t("桌面截屏预览", "Desktop screenshot preview")}
+          />
+          {markerStyle && (
+            <span
+              className="cuClickReticle"
+              style={markerStyle}
+              aria-hidden="true"
+              title={`${marker?.label || "click"} (${Math.round(marker!.x)}, ${Math.round(marker!.y)})`}
+            />
+          )}
+        </div>
+      </div>
+      {zoomed && (
+        <div
+          className="cuLightbox"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setZoomed(false)}
+        >
+          <div className="cuLightboxInner" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="cuLightboxClose"
+              onClick={() => setZoomed(false)}
+              aria-label={t("关闭预览", "Close preview")}
+            >
+              <X />
+            </button>
+            <div className="cuShotFrame">
+              <img
+                className="cuLightboxImg"
+                src={src}
+                alt={t("桌面截屏大图", "Full desktop screenshot")}
+              />
+              {markerStyle && (
+                <span
+                  className="cuClickReticle"
+                  style={markerStyle}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function ToolIcon({
   name,
@@ -95,6 +184,7 @@ export function ToolIcon({
       return <MousePointerClick className={"actIcon" + errCls} />;
     case "computer_keyboard":
       return <Keyboard className={"actIcon" + errCls} />;
+    case "computer":
     case "computer_windows":
     case "computer_ui_tree":
       return <Monitor className={"actIcon" + errCls} />;
@@ -463,13 +553,10 @@ function StepRow({
           </div>
         )}
         {step.imageDataUrl && (
-          <div className="cuShotWrap">
-            <img
-              className="cuShotImg"
-              src={step.imageDataUrl}
-              alt={t("桌面截屏预览", "Desktop screenshot preview")}
-            />
-          </div>
+          <CuScreenshotPreview
+            src={step.imageDataUrl}
+            marker={step.clickMarker}
+          />
         )}
         {step.diff ? (
           <>

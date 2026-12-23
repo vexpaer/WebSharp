@@ -1,4 +1,9 @@
 import { L } from "./i18n";
+import {
+  type CuClickMarker,
+  normalizeComputerActions,
+  summarizeComputerActions,
+} from "./agentComputerUse";
 
 export type PermissionMode = "ask" | "auto" | "full";
 
@@ -88,6 +93,7 @@ export type ToolMeta = {
   direct?: boolean;
   diff?: DiffInfo;
   imageDataUrl?: string;
+  clickMarker?: CuClickMarker;
   subagentId?: string;
   workerName?: string;
 };
@@ -140,6 +146,7 @@ export type Thread = {
   cwd?: string;
   pinned?: boolean;
   swarmMode?: boolean;
+  cuMode?: boolean;
 };
 
 export type Model = {
@@ -160,6 +167,7 @@ export type LiveStep = {
   diff?: DiffInfo;
   direct?: boolean;
   imageDataUrl?: string;
+  clickMarker?: CuClickMarker;
   subagentId?: string;
   workerName?: string;
 };
@@ -176,6 +184,7 @@ export type TimelineStep = {
   diff?: DiffInfo;
   direct?: boolean;
   imageDataUrl?: string;
+  clickMarker?: CuClickMarker;
   subagentId?: string;
   workerName?: string;
 };
@@ -450,13 +459,27 @@ export function computeContextBreakdown(params: {
   let toolResultTokens = 0;
   let imageCount = 0;
 
-  for (const m of messages) {
+  // Match wire pruning: only the latest 3 Computer Use screenshots are sent as Vision images
+  const visionIdxList: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "tool" && m.meta?.kind === "tool" && m.meta.imageDataUrl) {
+      visionIdxList.push(i);
+    }
+  }
+  const activeVisionSet = new Set(visionIdxList.slice(-3));
+
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
     const est = estimateSingleWireMsg(m);
-    imageCount += est.images;
-    if (est.category === "system") systemTokens += est.tokens;
-    else if (est.category === "user") userTokens += est.tokens;
-    else if (est.category === "assistant") assistantTokens += est.tokens;
-    else toolResultTokens += est.tokens;
+    const keepImg = activeVisionSet.has(i);
+    const adjustedTokens =
+      est.images > 0 && !keepImg ? Math.max(4, est.tokens - 1090) : est.tokens;
+    if (keepImg) imageCount += est.images;
+    if (est.category === "system") systemTokens += adjustedTokens;
+    else if (est.category === "user") userTokens += adjustedTokens;
+    else if (est.category === "assistant") assistantTokens += adjustedTokens;
+    else toolResultTokens += adjustedTokens;
   }
 
   const draftTokens =
@@ -708,6 +731,15 @@ export function describeStep(step: TimelineStep): {
     if (running) return { verb: L("正在搜索", "Searching"), target: pat, isFile: false };
     if (failed) return { verb: L("搜索失败", "Search failed"), target: pat, isFile: false };
     return { verb: L("搜索了", "Searched"), target: pat, isFile: false };
+  }
+
+  if (toolName === "computer") {
+    const { actions } = normalizeComputerActions("computer", args);
+    const target = summarizeComputerActions(actions) || L("桌面", "desktop");
+    if (denied) return { verb: L("已拒绝桌面操作", "Denied computer"), target, isFile: false };
+    if (running) return { verb: L("正在操作桌面", "Computer"), target, isFile: false };
+    if (failed) return { verb: L("桌面操作失败", "Computer failed"), target, isFile: false };
+    return { verb: L("操作了桌面", "Computer"), target, isFile: false };
   }
 
   if (toolName === "computer_screenshot") {
@@ -1083,6 +1115,7 @@ export function buildTimeline(
             diff: meta?.diff,
             direct: meta?.direct,
             imageDataUrl: meta?.imageDataUrl,
+            clickMarker: meta?.clickMarker,
             subagentId: meta?.subagentId,
             workerName: meta?.workerName,
           };
@@ -1101,6 +1134,7 @@ export function buildTimeline(
           diff: live?.diff,
           direct: live?.direct,
           imageDataUrl: live?.imageDataUrl,
+          clickMarker: live?.clickMarker,
           subagentId: live?.subagentId,
           workerName: live?.workerName,
         };
@@ -1158,6 +1192,7 @@ export function buildTimeline(
                 diff: meta?.diff,
                 direct: meta?.direct,
                 imageDataUrl: meta?.imageDataUrl,
+                clickMarker: meta?.clickMarker,
                 subagentId: meta?.subagentId,
                 workerName: meta?.workerName,
               },
@@ -1220,6 +1255,7 @@ export function buildTimeline(
               diff: ls.diff,
               direct: ls.direct,
               imageDataUrl: ls.imageDataUrl,
+              clickMarker: ls.clickMarker,
               subagentId: ls.subagentId,
               workerName: ls.workerName,
             },
@@ -1268,6 +1304,7 @@ export function buildTimeline(
               diff: meta?.diff,
               direct: meta?.direct,
               imageDataUrl: meta?.imageDataUrl,
+              clickMarker: meta?.clickMarker,
               subagentId: meta?.subagentId,
               workerName: meta?.workerName,
             },

@@ -40,6 +40,8 @@ import {
 } from "./agentTypes";
 import { estimateStorageBytes, formatBytes } from "./agentStorage";
 import { GPT_DEFAULT_MODELS, type GptAuthSession } from "./agentGptAuth";
+import { type CuSnapshotMeta } from "./agentComputerUse";
+import { CuScreenshotPreview } from "./agentComponents";
 import { useLang, type LangPref } from "./i18n";
 
 export type SettingsTab = "模型" | "权限" | "外观" | "指令" | "存储" | "命令";
@@ -94,6 +96,8 @@ export function AgentSettingsDialog({
   onGptCancelLogin,
   onGptLogout,
   cuRunning,
+  cuSnapshot,
+  cuChecking,
   onStopComputerUse,
   onTestScreenshot,
   busy,
@@ -147,6 +151,8 @@ export function AgentSettingsDialog({
   onGptCancelLogin: () => void;
   onGptLogout: () => void;
   cuRunning: boolean;
+  cuSnapshot?: CuSnapshotMeta | null;
+  cuChecking?: boolean;
   onStopComputerUse: () => void;
   onTestScreenshot: () => void;
   busy?: boolean;
@@ -611,15 +617,15 @@ export function AgentSettingsDialog({
               <div className="sectionDivider" />
               <div className="sectionTitle">
                 {t(
-                  "原生 Computer Use（单 HTML 常驻内存引擎）",
-                  "Native Computer Use (Resident In-Memory Worker)",
+                  "Codex 风格 Computer Use（纯 Win32/GDI+ 常驻引擎）",
+                  "Codex-Style Computer Use (Resident Native Worker)",
                 )}
               </div>
               <div className="storageCard">
                 <div className="line wrapRow">
                   <Monitor className="actIcon" />
                   <span className="settingItemTitle">
-                    {t("桌面键鼠与视觉自动化", "Desktop Vision & Input Automation")}
+                    {t("桌面接管与视觉自动化", "Desktop Vision & Input Automation")}
                   </span>
                   <span
                     className={
@@ -646,8 +652,8 @@ export function AgentSettingsDialog({
                   />
                   <span>
                     {t(
-                      "启用 Computer Use 工具（截屏、鼠标点击/拖拽、键盘输入、窗口聚焦与 UIA 控件树；经 stdin 引导，首次启动在内存中编译一次，后续毫秒级复用）",
-                      "Enable Computer Use tools (screenshot, mouse, keyboard, windows, UIAutomation tree; stdin-bootstrapped resident worker with millisecond reuse)",
+                      "启用统一 computer 桌面控制工具（对话中输入 /cu 开启或关闭，输入 /cu <任务> 立即接管桌面，/cu off 急停；支持批量动作、自动后置截屏校验、光标渲染、局部放大、热键与剪贴板）",
+                      "Enable unified Codex-style computer tool (use /cu to toggle, /cu <task> to run immediately, /cu off to stop; supports batched actions, auto post-action screenshots, cursor overlay, region zoom, hotkeys & clipboard)",
                     )}
                   </span>
                 </label>
@@ -665,11 +671,13 @@ export function AgentSettingsDialog({
                     <button
                       type="button"
                       className="ghostBtn"
-                      disabled={!isUnsandboxed}
+                      disabled={!isUnsandboxed || cuChecking}
                       onClick={onTestScreenshot}
                     >
                       <Camera />
-                      {t("截屏自测", "Test Screenshot")}
+                      {cuChecking
+                        ? t("正在捕获桌面…", "Capturing desktop…")
+                        : t("验证桌面画面", "Verify Desktop")}
                     </button>
                     {cuRunning && (
                       <button
@@ -681,6 +689,21 @@ export function AgentSettingsDialog({
                         {t("立即急停引擎", "Emergency Stop")}
                       </button>
                     )}
+                  </div>
+                )}
+                {cuSnapshot && (
+                  <div className="cuSettingsPreview">
+                    <CuScreenshotPreview
+                      src={cuSnapshot.dataUrl}
+                      marker={cuSnapshot.marker}
+                      compact
+                    />
+                    <small className="muted">
+                      {cuSnapshot.width}×{cuSnapshot.height}
+                      {cuSnapshot.activeWindow
+                        ? ` · ${cuSnapshot.activeWindow}`
+                        : ""}
+                    </small>
                   </div>
                 )}
               </div>

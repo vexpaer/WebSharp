@@ -3074,3 +3074,492 @@ body.agent .warnNote {
     padding-bottom: 5vh;
   }
 }
+
+/* Codex Computer Use: Click Reticle, Lightbox, Live Monitor & Active Bar */
+body.agent .cuShotWrap {
+  cursor: zoom-in;
+  display: inline-block;
+  max-width: 100%;
+  margin: 4px 0 8px;
+}
+
+body.agent .cuShotWrap.compact {
+  display: block;
+  margin: 0;
+}
+
+body.agent .cuShotWrap.compact .cuShotImg {
+  max-height: 200px;
+  width: 100%;
+}
+
+body.agent .cuShotFrame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+body.agent .cuClickReticle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid #f43f5e;
+  background: rgba(244, 63, 94, 0.22);
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.25);
+  pointer-events: none;
+}
+
+body.agent .cuClickReticle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #f43f5e;
+}
+
+body.agent .cuLightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+body.agent .cuLightboxInner {
+  position: relative;
+  max-width: min(94vw, 1380px);
+  max-height: 90vh;
+}
+
+body.agent .cuLightboxImg {
+  display: block;
+  max-width: min(94vw, 1380px);
+  max-height: 88vh;
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+body.agent .cuLightboxClose {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #1d2028;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+body.agent .cuActiveBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--edge));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+body.agent .cuActiveBar.running {
+  background: var(--del-bg);
+  border-color: color-mix(in srgb, var(--del-fg) 45%, transparent);
+}
+
+body.agent .cuActiveBar .actIcon {
+  color: var(--accent);
+}
+
+body.agent .cuActiveBar.running .actIcon {
+  color: var(--del-fg);
+}
+
+body.agent .cuMonitorBox,
+body.agent .cuSettingsPreview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+body.agent .cuMonitorMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+body.agent .cuMonitorWin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+body.agent .cuToggleOn {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--edge)) !important;
+  color: var(--accent) !important;
+}
+
+/* Universal Right Sidebar File Browser & Multi-Format Viewer */
+body.agent .wsBreadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 2px 6px;
+  font-size: 12px;
+}
+
+body.agent .crumbSeg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+body.agent .crumbSep {
+  width: 12px;
+  height: 12px;
+  color: var(--mute);
+}
+
+body.agent .crumbBtn {
+  padding: 2px 6px;
+  min-height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mute);
+  background: transparent;
+  border: 0;
+}
+
+body.agent .crumbBtn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+body.agent .wsFilterRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+}
+
+body.agent .wsFilterIcon {
+  width: 13px;
+  height: 13px;
+  color: var(--mute);
+  flex-shrink: 0;
+}
+
+body.agent .wsFilterInput {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  min-height: 22px;
+  font-size: 12px;
+  color: var(--text);
+  width: 100%;
+  outline: none;
+}
+
+body.agent .wsFileLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+
+body.agent .wsFileSize {
+  font-size: 11px;
+  color: var(--mute);
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+body.agent .fileIconPdf {
+  color: #ef4444;
+}
+
+body.agent .fileIconMedia {
+  color: #a855f7;
+}
+
+body.agent .fileIconOffice {
+  color: #10b981;
+}
+
+body.agent .fileIconArchive {
+  color: #f59e0b;
+}
+
+body.agent .fileIconCode {
+  color: #3b82f6;
+}
+
+body.agent .filePreviewBar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+body.agent .filePreviewBar a.miniBtn {
+  text-decoration: none;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.agent .filePreviewName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+body.agent .fileMetaTag {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--mute);
+  flex-shrink: 0;
+}
+
+body.agent .filePreviewTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+body.agent .filePreviewTabs button {
+  font-size: 11.5px;
+  font-weight: 400;
+  padding: 3px 9px;
+  min-height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--mute);
+}
+
+body.agent .filePreviewTabs button.active {
+  background: var(--surface-2);
+  border-color: var(--edge-strong);
+  color: var(--text);
+}
+
+body.agent .filePreviewCode.wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.agent .filePreviewCode.hexDump {
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+body.agent .filePreviewPdfWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.agent .filePreviewPdf {
+  width: 100%;
+  height: min(68vh, 640px);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+body.agent .filePreviewHtml {
+  width: 100%;
+  height: min(62vh, 560px);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+body.agent .filePreviewHint {
+  font-size: 11.5px;
+}
+
+body.agent .filePreviewMediaWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+body.agent .filePreviewChecker {
+  width: 100%;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background-image:
+    linear-gradient(45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-2) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  display: grid;
+  place-items: center;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+body.agent .filePreviewImg {
+  max-width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+body.agent .filePreviewVideo {
+  width: 100%;
+  max-height: 56vh;
+  border-radius: 8px;
+  background: #000000;
+}
+
+body.agent .filePreviewAudio {
+  width: 100%;
+}
+
+body.agent .filePreviewDoc {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  max-height: 62vh;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+body.agent .filePreviewTextBody {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+body.agent .filePreviewTableWrap {
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+body.agent .filePreviewTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+body.agent .filePreviewTable th,
+body.agent .filePreviewTable td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--edge);
+  border-right: 1px solid var(--edge);
+  text-align: left;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.agent .filePreviewTable th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  font-weight: 500;
+}
+
+body.agent .filePreviewOffice,
+body.agent .filePreviewArchive,
+body.agent .filePreviewBinary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.agent .archiveList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 54vh;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+}
+
+body.agent .archiveRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 3px 4px;
+}
+
+body.agent .archiveName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.agent .binaryMetaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.agent .filePreviewNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
