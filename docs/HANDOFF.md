@@ -1,9 +1,9 @@
 # Web#（原 Positron）项目交接文档（Handoff）
 
-**Web# 0.3.1 · 修复基线 `bc1585d`**
+**Web# 0.3.2 · 演进基线 `76c2a88`**
 
-**已有常规文档**：[README.md](../README.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[SPEC.md](../SPEC.md)、[DESIGN.md](../DESIGN.md)、[docs/API.md](API.md)、[docs/permissions.md](permissions.md)、[docs/studio.md](studio.md)。  
-**本文档定位**：专门记录**上述文档没有展开、但在设计与开发对话中已经拍板或踩过坑的关键上下文**——包括架构取舍、不可破的兼容红线、Computer Use / GPT OAuth 设计细节、Windows 安装器硬约束、CI/测试排障经验、0.3.1 修复范围与验收方法。
+**已有常规文档**：[README.md](../README.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[FUTURE.md](../FUTURE.md)、[SPEC.md](../SPEC.md)、[DESIGN.md](../DESIGN.md)、[docs/API.md](API.md)、[docs/permissions.md](permissions.md)、[docs/studio.md](studio.md)、[docs/guides/migration.md](guides/migration.md)。  
+**本文档定位**：专门记录**上述文档没有展开、但在设计与开发对话中已经拍板或踩过坑的关键上下文**——包括架构取舍、不可破的兼容红线、Computer Use / GPT OAuth 设计细节、Windows 安装器硬约束、CI/测试排障经验、以及 0.3.1 / 0.3.2 修复范围与验收方法。
 
 ---
 
@@ -127,9 +127,15 @@
 - 子进程只继承三个标准句柄。关闭输入时读到 EOF。PowerShell 格式化表格可能在显式 exit 前来不及刷新，管道模式逐个完成对象格式化。直接启动 powershell.exe 或 pwsh.exe 的标准内联命令也使用这条管道，默认从该引擎的 Modules 目录显式加载 Management 和 Utility 模块。无输出的已连接通道保留空日志段，测试仍校验实际输出内容和退出码。
 - [integration.mjs](../tests/integration.mjs) 覆盖标准 cmdlet、退出码、目录写入、环境覆写和 OAuth 状态。监听成功时用本地模拟回调，拒绝监听时检查错误消息。浏览器和本地 HTML 用例也使用真实 cmdlet。
 
-### 7.2 发布流程
+### 7.2 0.3.1 发布流程
 
 保留旧标签 `v0.3.0`（`65de011`）及其已补齐的资产。0.3.1 先验证 main 同一提交上的 Windows 和 Cross-Platform Conformance，再推送附注标签 `v0.3.1`。用 `--notes-file` 创建中文 Release，由 Release Assets 构建并上传 Windows 六项、Linux 两项和 macOS 一项。以 [Actions](https://github.com/vexpaer/WebSharp/actions) 和 [Release](https://github.com/vexpaer/WebSharp/releases/tag/v0.3.1) 的实际结果为准。
+
+### 7.3 Web# 0.3.2 演进与发布验收
+
+- **扩展三态自动页面检测 + 弹窗 590px 高度约束**：[bridge.ts](../packages/extension/bridge.ts) + [worker.ts](../packages/extension/worker.ts) + [ui.tsx](../packages/extension/ui.tsx) 实现零侵入运行时检测（SDK 加载 / `probe` / `connect` 自动上报 `tab.signal`）、历史授权兜底与可选 `<meta name="websharp">` 提示；普通网页显示平静未启用态，不再误显权限开关。弹窗内状态文案直接复用 `<header> <small>`，避免额外占行导致 `tests/local-html.mjs` 校验 8 个开关在 `max-height: 590px` 内溢出的问题；离线提示卡新增「下载本机 Web# 运行时」直达按钮。
+- **Windows Computer Use 32K 命令上限修复**：[agentComputerUse.ts](../examples/studio/agentComputerUse.ts) 改为经 stdin 分块引导（`__WEBSHARP_CU_BOOT__:`）加载常驻 C# Worker，彻底绕开 Windows `CreateProcess` 32,767 字符限制；[main.rs](../crates/runtime/src/bin/supervisor/main.rs) 保留原始错误详情，不再把底层错误折叠成字面量 `IO_ERROR`。
+- **Web# Studio 与开发者生态**：新增 Illustrator 矢量编辑器与 Prompt Notebook、升级 Agent（无上限步骤、默认折叠思考/汇报过程、工作时可改设置、90ms 平滑淡出、Codex 风格模型/推理强度浮窗、`/swarm` 蜂群与 `subagent` 工具、右侧 Inspector 含 Diff/Subagents/Context、自动中英多语言）；补充 [FUTURE.md](../FUTURE.md)、[迁移指南](guides/migration.md)、[AI Skill](../skills/websharp-dev/SKILL.md) 与最小单文件模板；Studio 独立仓托管于 `vexpaer/websharp-studio`（含 Notion 风格导航页与 `privacy.html` 隐私政策）。
 
 ---
 

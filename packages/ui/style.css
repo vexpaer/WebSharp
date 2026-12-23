@@ -851,33 +851,6 @@ header small::before,
 .sandbox-bar.sandbox-unsandboxed {
   border-color: #d97706;
 }
-.presence-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--muted);
-  width: fit-content;
-}
-.presence-pill.active {
-  border-color: color-mix(in srgb, var(--green) 42%, var(--line));
-  color: var(--green);
-}
-.presence-pill.saved {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-  color: var(--accent);
-}
-.presence-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
 .idle-site {
   text-align: center;
   justify-items: center;

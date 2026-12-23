@@ -1096,12 +1096,12 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero ap
   }
 });
 
-test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
+test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
   const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.1");
+  assert.equal(pkg.version, "0.3.2");
 
   const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
-  assert.match(cargoToml, /^version\s*=\s*"0\.3\.1"/m);
+  assert.match(cargoToml, /^version\s*=\s*"0\.3\.2"/m);
 
   for (const mfPath of [
     "packages/extension/manifest.json",
@@ -1111,7 +1111,7 @@ test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resi
   ]) {
     const mf = JSON.parse(readFileSync(mfPath, "utf8"));
     assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.3.1", `${mfPath} version must be 0.3.1`);
+    assert.equal(mf.version, "0.3.2", `${mfPath} version must be 0.3.2`);
   }
 
   // Windows installer: OS-language auto-switch, Open Extensions Page button, C# 5.0 syntax
@@ -1221,6 +1221,15 @@ test("Web# 0.3.1: branding, version alignment, bilingual Windows installer, resi
   assert.ok(
     uiJs.includes("This page isn't using Web# right now"),
     "popup UI must show calm idle state on ordinary sites without Web# activity or saved grants",
+  );
+  assert.ok(
+    uiJs.includes("Download Web# Runtime") &&
+      uiJs.includes("https://github.com/vexpaer/WebSharp/releases/latest"),
+    "offline popup/dashboard card must link to Web# local runtime download page",
+  );
+  assert.ok(
+    !uiJs.includes("presence-pill"),
+    "popup status must live inside the header bar so all 8 permission switches fit within 590px without scrolling",
   );
   assert.ok(
     existsSync("FUTURE.md") &&

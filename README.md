@@ -1,8 +1,8 @@
 # Web#（原 Positron）
 
-**Web# 0.3.1** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
+**Web# 0.3.2** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
 
-0.3.1 修复 Windows 默认沙箱中的 PowerShell 选择和管道输出。找不到系统安装的 PowerShell 7 时，运行时回退到 Windows PowerShell 5.1。
+0.3.2 新增扩展三态自动页面感知（普通网页静默不误显、已探测/连接站点自动亮起、历史授权兜底，并支持可选 `<meta name="websharp">` 声明）、离线运行时一键下载引导、修复 Windows Computer Use 32K 命令行超限（改为 stdin 引导并保留原始错误详情）、升级 Web# Studio（新增 Illustrator 矢量编辑器与 Prompt Notebook、Agent 蜂群/子代理/侧边检查器/平滑淡入与全套自动中英多语言）、并补充迁移指南、AI Skill 与最小单文件模板（Studio 独立仓见 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio)）。
 
 > 为保证十年向后兼容，底层通信协议信封（`positron.*`）、本机主机 ID（`dev.positron.runtime`）与本地包名 `@positron/sdk` 保持稳定不变。
 

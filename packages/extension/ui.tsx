@@ -202,6 +202,61 @@ function App() {
     else setTab("Processes");
   };
   const controls = status && { t, status, busy, change, viewJobs };
+  const effectiveOrigin = popup
+    ? (origin && status?.identities?.[origin]?.grantOrigin) ||
+      (origin && status?.grants.find((g) => g.lastOrigin === origin)?.origin) ||
+      origin
+    : "";
+  const hasSession =
+    popup &&
+    !!origin &&
+    (!!status?.origins.includes(origin) ||
+      !!status?.origins.includes(effectiveOrigin) ||
+      !!status?.selections.some(
+        (s) => s.origin === origin || s.origin === effectiveOrigin,
+      ));
+  const hasJob =
+    popup &&
+    !!origin &&
+    !!status?.jobs.some(
+      (j) => j.origin === origin || j.origin === effectiveOrigin,
+    );
+  const hasGrant =
+    popup &&
+    !!origin &&
+    !!status?.grants.some(
+      (g) =>
+        g.origin === effectiveOrigin ||
+        g.origin === origin ||
+        g.lastOrigin === origin,
+    );
+  const tabDetected =
+    hasSession ||
+    hasJob ||
+    (popup &&
+      tabSignal.detected &&
+      (!tabSignal.origin || tabSignal.origin === origin));
+  const effectiveSignal =
+    hasSession || tabSignal.signal === "connected"
+      ? "connected"
+      : tabSignal.signal !== "none"
+        ? tabSignal.signal
+        : hasJob
+          ? "connected"
+          : "none";
+  const popupStatusText = tabDetected
+    ? effectiveSignal === "connected"
+      ? t("Page connected", "此页已连接")
+      : effectiveSignal === "probed"
+        ? t("Web# probed", "已检测到 Web#")
+        : effectiveSignal === "sdk"
+          ? t("Web# SDK active", "已检测到 SDK")
+          : t("Web# declared", "页面已声明")
+    : hasGrant
+      ? t("Saved grant", "有历史授权")
+      : t("Runtime connected", "运行时已连接");
+  const showPermissions =
+    !!effectiveOrigin && (tabDetected || hasGrant || forceManage);
   return (
     <main className={popup ? "popup" : "dashboard"}>
       <header>
@@ -211,7 +266,9 @@ function App() {
         </div>
         <small className={status ? "good" : "muted"} role="status">
           {status
-            ? t("Runtime connected", "运行时已连接")
+            ? popup
+              ? popupStatusText
+              : t("Runtime connected", "运行时已连接")
             : offline
               ? t("Runtime disconnected", "运行时未连接")
               : t("Checking runtime…", "检测中…")}
@@ -231,10 +288,24 @@ function App() {
           <b>{t("Web# needs to reconnect", "暂时连不上这台电脑")}</b>
           <p>
             {t(
-              "Try again. If the issue continues, reopen Web# or run setup to repair the installation.",
-              "请重试。如果仍无法连接，重新打开 Web# 或运行安装程序修复。",
+              "Install or reopen the Web# local runtime (Windows / macOS / Linux), then retry.",
+              "请先安装或重新打开本机 Web# 运行时（支持 Windows / macOS / Linux），随后重试。",
             )}
           </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                void chrome.tabs.create({
+                  url: "https://github.com/vexpaer/WebSharp/releases/latest",
+                })
+              }
+            >
+              {t("Download Web# Runtime", "下载本机 Web# 运行时")}
+              <ArrowUpRight size={15} />
+            </button>
+          </div>
           <details>
             <summary>{t("Diagnostics", "诊断信息")}</summary>
             <code>
@@ -246,145 +317,67 @@ function App() {
       {alert}
       {popup ? (
         <>
-          {(() => {
-            const effectiveOrigin =
-              (origin && status?.identities?.[origin]?.grantOrigin) ||
-              (origin &&
-                status?.grants.find((g) => g.lastOrigin === origin)?.origin) ||
-              origin;
-            const hasSession =
-              !!origin &&
-              (!!status?.origins.includes(origin) ||
-                !!status?.origins.includes(effectiveOrigin) ||
-                !!status?.selections.some(
-                  (s) => s.origin === origin || s.origin === effectiveOrigin,
-                ));
-            const hasJob =
-              !!origin &&
-              !!status?.jobs.some(
-                (j) => j.origin === origin || j.origin === effectiveOrigin,
-              );
-            const hasGrant =
-              !!origin &&
-              !!status?.grants.some(
-                (g) =>
-                  g.origin === effectiveOrigin ||
-                  g.origin === origin ||
-                  g.lastOrigin === origin,
-              );
-            const tabDetected =
-              hasSession ||
-              hasJob ||
-              (tabSignal.detected &&
-                (!tabSignal.origin || tabSignal.origin === origin));
-            const effectiveSignal =
-              hasSession || tabSignal.signal === "connected"
-                ? "connected"
-                : tabSignal.signal !== "none"
-                  ? tabSignal.signal
-                  : hasJob
-                    ? "connected"
-                    : "none";
-            const signalLabel =
-              effectiveSignal === "connected"
-                ? t("Connected on this page", "已在此页面连接")
-                : effectiveSignal === "probed"
-                  ? t("Web# detected (probed)", "已检测到 Web# 探测")
-                  : effectiveSignal === "sdk"
-                    ? t("Web# SDK loaded", "已检测到 Web# SDK")
-                    : effectiveSignal === "meta"
-                      ? t("Web# declared via page meta", "页面已声明支持 Web#")
-                      : "";
-            const showPermissions =
-              !!effectiveOrigin && (tabDetected || hasGrant || forceManage);
-            return (
-              <>
-                {controls &&
-                  (effectiveOrigin ? (
-                    showPermissions ? (
-                      <>
-                        {tabDetected ? (
-                          <div className="presence-pill active">
-                            <span className="presence-dot" />
-                            <span>{signalLabel}</span>
-                          </div>
-                        ) : hasGrant ? (
-                          <div className="presence-pill saved">
-                            <span className="presence-dot" />
-                            <span>
-                              {t(
-                                "Saved permissions · Not connected on this tab",
-                                "此站点有历史授权 · 当前页暂未连接",
-                              )}
-                            </span>
-                          </div>
-                        ) : null}
-                        <SitePermissions
-                          origin={effectiveOrigin}
-                          compact
-                          {...controls}
-                        />
-                      </>
-                    ) : (
-                      <section className="nothing idle-site">
-                        <Globe />
-                        <b>
-                          {t(
-                            "This page isn't using Web# right now",
-                            "此页面当前未请求 Web# 本机能力",
-                          )}
-                        </b>
-                        <small className="idle-origin">
-                          {displaySite(origin)}
-                        </small>
-                        <small>
-                          {t(
-                            "Web# stays inactive on regular sites. If this page supports Web#, clicking its connect action will activate it automatically.",
-                            "普通网页不会获得本机访问权限。若该页支持 Web#，点击页内连接按钮后将自动启用。",
-                          )}
-                        </small>
-                        <button
-                          type="button"
-                          className="text-button idle-manage"
-                          onClick={() => setForceManage(true)}
-                        >
-                          {t(
-                            "Pre-configure permissions for this site",
-                            "预先管理此站权限",
-                          )}
-                        </button>
-                      </section>
-                    )
-                  ) : (
-                    <section className="nothing">
-                      <Globe />
-                      <b>
-                        {t("No website selected", "当前页面没有可管理的网站")}
-                      </b>
-                      <small>
-                        {t(
-                          "Open an HTTPS site or a local HTML file to see its permissions.",
-                          "打开 HTTPS 网页或本地 HTML 文件即可查看对应权限。",
-                        )}
-                      </small>
-                    </section>
-                  ))}
-                <footer className="row">
-                  <button className="text-button" onClick={viewJobs}>
-                    <Activity size={17} />
-                    {t("Processes", "进程")} · {active.length}
-                  </button>
+          {controls &&
+            (effectiveOrigin ? (
+              showPermissions ? (
+                <SitePermissions
+                  origin={effectiveOrigin}
+                  compact
+                  {...controls}
+                />
+              ) : (
+                <section className="nothing idle-site">
+                  <Globe />
+                  <b>
+                    {t(
+                      "This page isn't using Web# right now",
+                      "此页面当前未请求 Web# 本机能力",
+                    )}
+                  </b>
+                  <small className="idle-origin">{displaySite(origin)}</small>
+                  <small>
+                    {t(
+                      "Web# stays inactive on regular sites. If this page supports Web#, clicking its connect action will activate it automatically.",
+                      "普通网页不会获得本机访问权限。若该页支持 Web#，点击页内连接按钮后将自动启用。",
+                    )}
+                  </small>
                   <button
-                    className="primary"
-                    onClick={() => dashboard("Permissions", effectiveOrigin)}
+                    type="button"
+                    className="text-button idle-manage"
+                    onClick={() => setForceManage(true)}
                   >
-                    {t("Permission center", "权限管理中心")}
-                    <ArrowUpRight size={17} />
+                    {t(
+                      "Pre-configure permissions for this site",
+                      "预先管理此站权限",
+                    )}
                   </button>
-                </footer>
-              </>
-            );
-          })()}
+                </section>
+              )
+            ) : (
+              <section className="nothing">
+                <Globe />
+                <b>{t("No website selected", "当前页面没有可管理的网站")}</b>
+                <small>
+                  {t(
+                    "Open an HTTPS site or a local HTML file to see its permissions.",
+                    "打开 HTTPS 网页或本地 HTML 文件即可查看对应权限。",
+                  )}
+                </small>
+              </section>
+            ))}
+          <footer className="row">
+            <button className="text-button" onClick={viewJobs}>
+              <Activity size={17} />
+              {t("Processes", "进程")} · {active.length}
+            </button>
+            <button
+              className="primary"
+              onClick={() => dashboard("Permissions", effectiveOrigin)}
+            >
+              {t("Permission center", "权限管理中心")}
+              <ArrowUpRight size={17} />
+            </button>
+          </footer>
         </>
       ) : (
         <>
