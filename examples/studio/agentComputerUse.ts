@@ -413,7 +413,6 @@ public static class WebSharpCU {
 
     static IntPtr hashDc = IntPtr.Zero;
     static IntPtr hashBmp = IntPtr.Zero;
-    static IntPtr hashOld = IntPtr.Zero;
     static IntPtr hashBits = IntPtr.Zero;
     static byte[] hashBuf = new byte[64 * 36 * 4];
 
@@ -422,7 +421,6 @@ public static class WebSharpCU {
     static Thread overlayThread;
     static volatile bool overlayRunning = false;
     static volatile bool overlayActive = false;
-    static volatile bool overlayDirty = false;
     static volatile bool overlayExcluded = false;
     static volatile bool userAborted = false;
     static long suppressEscUntilMs = 0;
@@ -529,7 +527,6 @@ public static class WebSharpCU {
                 ovActionTag = "";
             }
             overlayActive = active;
-            overlayDirty = true;
         }
     }
 
@@ -540,7 +537,6 @@ public static class WebSharpCU {
             if (!string.IsNullOrEmpty(escHint)) ovEscHint = escHint;
             if (actionTag != null) ovActionTag = actionTag;
             boostUntilMs = NowMs() + 600;
-            overlayDirty = true;
         }
     }
 
@@ -549,7 +545,6 @@ public static class WebSharpCU {
             if (!overlayActive || userAborted) return;
             ovActionTag = actionTag ?? "";
             boostUntilMs = NowMs() + 700;
-            overlayDirty = true;
         }
     }
 
@@ -574,7 +569,6 @@ public static class WebSharpCU {
             }
             if (!string.IsNullOrEmpty(tag)) ovActionTag = tag;
             boostUntilMs = now + 700;
-            overlayDirty = true;
         }
     }
 
@@ -930,7 +924,6 @@ public static class WebSharpCU {
                     mStart = curMoveStartMs; showCur = curVisible;
                     rx = rippleX; ry = rippleY; rStart = rippleStartMs;
                     bUntil = boostUntilMs;
-                    overlayDirty = false;
                 }
 
                 if (mw < 64 || mh < 64) { Thread.Sleep(30); continue; }
@@ -1387,7 +1380,7 @@ public static class WebSharpCU {
                     bmi.bmiHeader.biPlanes = 1;
                     bmi.bmiHeader.biBitCount = 32;
                     hashBmp = CreateDIBSection(hashDc, ref bmi, 0, out hashBits, IntPtr.Zero, 0);
-                    if (hashBmp != IntPtr.Zero) hashOld = SelectObject(hashDc, hashBmp);
+                    if (hashBmp != IntPtr.Zero) SelectObject(hashDc, hashBmp);
                 }
                 if (hashDc == IntPtr.Zero || hashBits == IntPtr.Zero) return 0;
                 SetStretchBltMode(hashDc, 3); // COLORONCOLOR
