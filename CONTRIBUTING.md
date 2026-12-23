@@ -43,9 +43,9 @@ Before modifying core protocols, packaging, or installers, please keep these inv
   1. `crates/runtime/Cargo.toml` (+ run `cargo check --workspace` to sync `Cargo.lock`)
   2. `packages/web-sdk/package.json`
   3. `packages/extension/manifest.json` (`pnpm build:web` propagates to `dist/extension`, `dist/firefox`, `dist/safari`; Linux/macOS packaging scripts read from here)
-  4. `tests/compat/v2/conformance.test.mjs` (version assertions) and `tests/agent-ux.mjs` (`runtimeVersion`)
+  4. `tests/compat/v2/conformance.test.mjs` (version assertions)
   5. Docs: `README.md`, `ARCHITECTURE.md`, `docs/API.md`, `docs/permissions.md`, `docs/HANDOFF.md`
-  6. Companion repo `vexpaer/websharp-studio`: `package.json`, `sdk/package.json`, `src/index.tsx`, `src/privacy.html`
+  6. Companion repo `vexpaer/websharp-studio`: `package.json`, `sdk/package.json`, `src/index.tsx`, `src/privacy.html`, `tests/agent-ux.mjs`
 
 ---
 
@@ -67,11 +67,10 @@ pnpm test                   # SDK unit tests + Protocol v2 conformance tests
 cargo test --workspace --locked
 ```
 
-Browser & Studio Playwright verification (optional for docs-only PRs, required for UI/extension changes):
+Browser Playwright verification (optional for docs-only PRs, required for UI/extension changes):
 
 ```bash
 pnpm exec playwright install chromium --no-shell
-pnpm test:studio
 pnpm test:e2e               # Full native host + extension E2E (Windows / full setup)
 ```
 

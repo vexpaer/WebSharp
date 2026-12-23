@@ -47,7 +47,6 @@ jobs:
           gh release upload $tag `
             release\WebSharp-Setup.exe `
             release\WebSharp-Windows-x64.zip `
-            release\WebSharp-Studio.zip `
             release\extension.zip `
             dist\websharp-firefox.xpi `
             --clobber

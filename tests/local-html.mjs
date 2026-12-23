@@ -120,8 +120,37 @@ try {
     admin = await rt.host(creds);
   }
   await start();
+  const sdkIife = readFileSync("packages/web-sdk/dist/index.iife.js", "utf8").replace(
+    /<\/script/gi,
+    "<\\/script",
+  );
+  const makeLocalFixtureHtml = (title) => `<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="websharp" content="v2"><title>${title}</title></head>
+<body>
+<div id="status">Connecting</div>
+<textarea id="cmd"></textarea>
+<button id="send" type="button">Send</button>
+<div class="tool"><pre id="out"></pre></div>
+<script>${sdkIife}</script>
+<script>
+let sess;
+WebSharp.connect().then((s) => { sess = s; document.getElementById("status").textContent = "Connected"; }).catch(() => {});
+document.getElementById("send").onclick = async () => {
+  const raw = document.getElementById("cmd").value.trim();
+  if (!raw.startsWith("/run ") || !sess) return;
+  const job = await sess.process.shell({ shell: "powershell", command: raw.slice(5) });
+  let out = "";
+  const dec = new TextDecoder();
+  for await (const e of job.output({ follow: true })) out += dec.decode(e.bytes, { stream: true });
+  const info = await job.wait();
+  document.getElementById("out").textContent = out + "\\nexit " + (info.exitCode ?? info.state);
+};
+</script>
+</body>
+</html>`;
   const pageFile = join(rt.root, "示例 agent.html");
-  cpSync(resolve("release/WebSharp-Studio/agent.html"), pageFile);
+  writeFileSync(pageFile, makeLocalFixtureHtml("Web# Local Test"));
   const origin = pathToFileURL(pageFile).href;
 
   const checkPanelStyle = async () => {
@@ -385,9 +414,9 @@ try {
   await again;
   console.log("PASS settings full access, downgrade and category reset");
   const other = await ctx.newPage();
-  const second = pathToFileURL(
-    resolve("release/WebSharp-Studio/word.html"),
-  ).href;
+  const secondFile = join(rt.root, "second.html");
+  writeFileSync(secondFile, makeLocalFixtureHtml("Web# Local Second"));
+  const second = pathToFileURL(secondFile).href;
   await other.goto(second);
   await other.getByText(/^(已连接|Connected)$/).waitFor();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
@@ -423,8 +452,9 @@ try {
   console.log("PASS independent paths and explicit site block");
   const https = await ctx.newPage();
   await enableTestLoopback(https, ["https://example.test"]);
+  const httpsFixtureHtml = makeLocalFixtureHtml("Web# HTTPS Test");
   await https.route("https://example.test/**", (r) =>
-    r.fulfill({ path: resolve("release/WebSharp-Studio/ppt.html") }),
+    r.fulfill({ contentType: "text/html; charset=utf-8", body: httpsFixtureHtml }),
   );
   await https.goto("https://example.test/one");
   await https.getByText(/^(已连接|Connected)$/).waitFor();

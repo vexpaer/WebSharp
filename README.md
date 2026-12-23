@@ -92,7 +92,7 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 ## 官方应用套件（Web# Studio）
 
-官方全套单文件 HTML 应用（Agent、Code、Illustrator 矢量绘图、提示词记录本、剪辑、文稿、演示与权限试炼小游戏）已迁入独立仓库 **[vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio)** 持续迭代。当前主仓库仍保留 [Studio 构建入口与说明](docs/studio.md) 以确保兼容性与本地集成测试闭环。运行 `pnpm build:web` 可生成单文件 HTML 与 `release/WebSharp-Studio.zip`。本地 HTML 和受信 HTTPS 站点均可连接。
+官方全套单文件 HTML 应用（Agent、Code、Illustrator 矢量绘图、提示词记录本、剪辑、文稿、演示与权限试炼小游戏）独立维护在 **[vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio)**，在线访问地址：[Web# Studio Portal](https://vexpaer.github.io/websharp-studio/)。本仓库专注于 Web# 本地运行时、浏览器扩展、`@websharp/sdk` 与最小示例模板。
 
 ## 基础 SDK 示例
 
@@ -134,7 +134,7 @@ pnpm package:windows
 pnpm benchmark
 ```
 
-输出为 `release/WebSharp-Setup.exe`、`release/WebSharp-Windows-x64.zip`、`release/WebSharp-Studio.zip`、`release/extension.zip` 与 `dist/websharp-firefox.xpi`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
+输出为 `release/WebSharp-Setup.exe`、`release/WebSharp-Windows-x64.zip`、`release/extension.zip` 与 `dist/websharp-firefox.xpi`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
 
 ## 安全、贡献与开源协议
 

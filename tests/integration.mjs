@@ -157,13 +157,44 @@ try {
   console.log(
     "PASS grant scope, profile, operationKey, host exit, reconnect, stdout, nonzero exit",
   );
-  const oauthSource = readFileSync("examples/studio/agentGptAuth.ts", "utf8");
-  const callback = oauthSource.match(
-    /const WIN_CALLBACK_PS = String\.raw`([\s\S]+?)`;/,
-  )[1];
-  const listening = callback.match(
-    /Write-Output '__WEBSHARP_OAUTH__:\{"listening":true\}'/,
-  )[0];
+  const callback = String.raw`
+$ErrorActionPreference='Stop'
+try {
+  $l = [System.Net.HttpListener]::new()
+  $l.Prefixes.Add('http://localhost:1455/')
+  $l.Start()
+} catch {
+  Write-Output '__WEBSHARP_OAUTH__:{"listening":false,"error":"listener_unavailable"}'
+  return
+}
+Write-Output '__WEBSHARP_OAUTH__:{"listening":true}'
+try {
+  while ($true) {
+    $ctx = $l.GetContext()
+    $req = $ctx.Request
+    if ($req.Url.AbsolutePath -eq '/auth/callback') {
+      $code = $req.QueryString['code']
+      $state = $req.QueryString['state']
+      $err = $req.QueryString['error']
+      $html = '<!doctype html><html><meta charset="utf-8"><title>Web# OAuth</title><body>OK</body></html>'
+      $buf = [System.Text.Encoding]::UTF8.GetBytes($html)
+      $ctx.Response.ContentType = 'text/html; charset=utf-8'
+      $ctx.Response.ContentLength64 = $buf.Length
+      $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
+      $ctx.Response.Close()
+      $obj = @{ code = $code; state = $state; error = $err } | ConvertTo-Json -Compress
+      Write-Output ('__WEBSHARP_OAUTH__:' + $obj)
+      break
+    } else {
+      $ctx.Response.StatusCode = 404
+      $ctx.Response.Close()
+    }
+  }
+} finally {
+  $l.Stop()
+}
+`;
+  const listening = "Write-Output '__WEBSHARP_OAUTH__:{\"listening\":true}'";
   const runScript = async (command, env = {}) => {
     const proc = await call("proc.start", {
       shell: "powershell",
