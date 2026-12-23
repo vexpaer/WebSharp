@@ -322,7 +322,7 @@ export function Consent() {
     void chrome.storage.local.get("lang").then((x) => {
       if (x.lang) language(x.lang);
     });
-    const port = chrome.runtime.connect({ name: "positron.decision" });
+    const port = chrome.runtime.connect({ name: "websharp.decision" });
     channel.current = port;
     port.onMessage.addListener(setIntent);
     port.onDisconnect.addListener(() => {

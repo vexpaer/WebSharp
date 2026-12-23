@@ -6,7 +6,7 @@
  * `http://localhost:1455/auth/callback` via `rt.proc.start`, with a manual
  * callback-URL paste fallback that works in every environment.
  */
-import type { Proc, Session } from "@positron/sdk";
+import type { Proc, Session } from "@websharp/sdk";
 import type { Msg, ReasoningEffort, Tool } from "./agentTypes";
 import { L } from "./i18n";
 

@@ -1,6 +1,6 @@
 //! Cross-platform native control transport and OS filesystem primitives.
 use super::*;
-use positron::ControlStream;
+use websharp::ControlStream;
 
 #[cfg(windows)]
 pub fn lock() -> Result<File> {
@@ -197,5 +197,5 @@ pub fn move_new(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
 }
 
 pub fn local_document(url: &url::Url) -> bool {
-    positron::identity::is_valid_local_document(url)
+    websharp::identity::is_valid_local_document(url)
 }

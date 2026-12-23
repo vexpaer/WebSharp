@@ -18,7 +18,7 @@ class Check {
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         var temp=Path.GetFullPath(Path.GetTempPath());
-        var root=Path.Combine(temp,"positron-setup-"+Guid.NewGuid());
+        var root=Path.Combine(temp,"websharp-setup-"+Guid.NewGuid());
         var rt=new Runtime(root,true);
         try {
             Console.WriteLine("CheckSetup: first install");
@@ -79,12 +79,12 @@ class Check {
             Require(rt.Doctor());
         } finally {
             Console.WriteLine("CheckSetup: shutdown and cleanup");
-            var cli=Path.Combine(root,"bin","positron.exe");
+            var cli=Path.Combine(root,"bin","websharp.exe");
             if(File.Exists(cli)) {
                 using(var p=Process.Start(new ProcessStartInfo(cli,"shutdown --json"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})) p.WaitForExit(5000);
                 System.Threading.Thread.Sleep(700);
             }
-            if(Directory.Exists(root) && Path.GetFullPath(root).StartsWith(Path.Combine(temp,"positron-setup-"),StringComparison.OrdinalIgnoreCase)) {
+            if(Directory.Exists(root) && Path.GetFullPath(root).StartsWith(Path.Combine(temp,"websharp-setup-"),StringComparison.OrdinalIgnoreCase)) {
                 for(int attempt=0;;attempt++) {
                     try { Directory.Delete(root,true); break; }
                     catch(IOException) { if(attempt>=24) throw; }

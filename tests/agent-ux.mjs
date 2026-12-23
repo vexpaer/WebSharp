@@ -157,7 +157,7 @@ try {
     const sampleThread = {
       id: "codex-turn-fold-demo",
       title: "重构 Web# Agent 体验并补齐测试",
-      cwd: "C:\\workspace\\positron",
+      cwd: "C:\\workspace\\websharp",
       updatedAt: Date.now(),
       messages: [
         {
@@ -184,7 +184,7 @@ try {
               function: {
                 name: "read",
                 arguments: JSON.stringify({
-                  path: "C:\\workspace\\positron\\examples\\studio\\agent.tsx",
+                  path: "C:\\workspace\\websharp\\examples\\studio\\agent.tsx",
                 }),
               },
             },
@@ -194,7 +194,7 @@ try {
               function: {
                 name: "read",
                 arguments: JSON.stringify({
-                  path: "C:\\workspace\\positron\\examples\\studio\\agent.css",
+                  path: "C:\\workspace\\websharp\\examples\\studio\\agent.css",
                 }),
               },
             },
@@ -204,7 +204,7 @@ try {
               function: {
                 name: "edit",
                 arguments: JSON.stringify({
-                  path: "C:\\workspace\\positron\\tests\\local-html.mjs",
+                  path: "C:\\workspace\\websharp\\tests\\local-html.mjs",
                   old_text: "const timeout = 5000;",
                   new_text: "const timeout = 9000;\nconst retries = 2;",
                 }),
@@ -239,7 +239,7 @@ try {
             kind: "tool",
             toolName: "read",
             args: {
-              path: "C:\\workspace\\positron\\examples\\studio\\agent.tsx",
+              path: "C:\\workspace\\websharp\\examples\\studio\\agent.tsx",
             },
             ok: true,
             durationMs: 35,
@@ -253,7 +253,7 @@ try {
             kind: "tool",
             toolName: "read",
             args: {
-              path: "C:\\workspace\\positron\\examples\\studio\\agent.css",
+              path: "C:\\workspace\\websharp\\examples\\studio\\agent.css",
             },
             ok: true,
             durationMs: 28,
@@ -263,15 +263,15 @@ try {
           role: "tool",
           tool_call_id: "c1",
           content:
-            "已更新 C:\\workspace\\positron\\tests\\local-html.mjs (+10 -2)",
+            "已更新 C:\\workspace\\websharp\\tests\\local-html.mjs (+10 -2)",
           meta: {
             kind: "tool",
             toolName: "edit",
-            args: { path: "C:\\workspace\\positron\\tests\\local-html.mjs" },
+            args: { path: "C:\\workspace\\websharp\\tests\\local-html.mjs" },
             ok: true,
             durationMs: 42,
             diff: {
-              path: "C:\\workspace\\positron\\tests\\local-html.mjs",
+              path: "C:\\workspace\\websharp\\tests\\local-html.mjs",
               added: 10,
               removed: 2,
               created: false,
@@ -575,16 +575,16 @@ try {
 
     window.addEventListener("message", (ev) => {
       const m = ev.data;
-      if (!m || m.bridge !== "positron.request") return;
+      if (!m || m.bridge !== "websharp.request") return;
       const reply = (result) =>
-        window.postMessage({ bridge: "positron.response", id: m.id, ok: true, result }, "*");
+        window.postMessage({ bridge: "websharp.response", id: m.id, ok: true, result }, "*");
       if (m.op === "session.probe") {
         return reply({
           available: true,
           extensionInstalled: true,
           hostConnected: true,
           protocolVersion: 2,
-          runtimeVersion: "0.3.2",
+          runtimeVersion: "0.1.0",
           platform: "linux",
           mode: "full",
           sandboxMode: "unsandboxed",

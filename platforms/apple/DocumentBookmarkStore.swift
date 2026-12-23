@@ -1,12 +1,12 @@
 import Foundation
 
 /// Persists macOS / iOS Security-Scoped Bookmarks for user-picked files and
-/// folders and maps them cleanly to Positron `selection:<id>` path roots.
+/// folders and maps them cleanly to WebSharp `selection:<id>` path roots.
 final class DocumentBookmarkStore {
     private let defaults: UserDefaults
-    private let key = "positron.securityScopedBookmarks"
+    private let key = "websharp.securityScopedBookmarks"
 
-    init(appGroupId: String = "group.dev.positron.runtime") {
+    init(appGroupId: String = "group.dev.websharp.runtime") {
         self.defaults = UserDefaults(suiteName: appGroupId) ?? .standard
     }
 

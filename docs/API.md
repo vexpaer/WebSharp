@@ -1,6 +1,6 @@
-# Web# 0.3.2 接口与限制
+# Web# 0.1.0 接口与限制
 
-> **品牌说明**：原 Positron 平台已正式更名为 **Web#**。为保持冻结协议 v2 十年向后兼容，底层通信信封（`positron.*`）、本机主机名（`dev.positron.runtime`）与 `@positron/sdk` 包名保持永久兼容不变。
+> **兼容约定**：自 `0.1.0` 起，底层通信信封（`websharp.*`）、本机主机名（`dev.websharp.runtime`）、Firefox 扩展 ID（`websharp@vexpaer.com`）与 `@websharp/sdk` 包名保持长期稳定，遵循 Protocol v2 十年向后兼容承诺。
 
 Windows 沙箱中使用 `shell: "powershell"`、`io: "pipes"` 时，运行时优先选择系统安装的 PowerShell 7，回退到 Windows PowerShell 5.1。命令以非交互文本模式运行，显式 `exit` 的退出码保留在作业状态中。若 `Get-Location` 显示会话驱动器 `WebSharp:\`，可用 `(Get-Location).ProviderPath` 获取对应的本机目录。
 
@@ -16,7 +16,7 @@ Windows 沙箱中使用 `shell: "powershell"`、`io: "pipes"` 时，运行时优
 
 - `connect` / `probe` 支持顶层 HTTPS 以及 Windows / POSIX 本地 `file:///` HTML 文档。本地文件采用双模式身份（全部在 Rust Supervisor 直接读取磁盘字节校验，不信任页面输入）：
   - **无签名模式（默认）**：按磁盘文件 SHA-256 哈希绑定授权。同路径同哈希静默复用；移动文件但哈希不变时自动迁移复用已有授权；同路径文件内容变化时阻止静默继承（`full` 降级为 `basic`、`sandboxMode` 自动回退为 `sandbox`、暂停旧 `always` 规则，并在 `identity.contentChanged` 与授权面板提示重新确认）。
-  - **签名模式（开发者可选）**：开发者可用 `positron keygen` / `positron sign <file.html> --key <key.json> --app <appId>` / `positron verify <file.html>` 在 HTML 末尾追加单行 Ed25519 注释签名。校验通过后授权键与路径和版本解耦（`signed:<fingerprint>:<appId>`），移动文件或升级新版无需重复授权；文件被篡改时直接拒绝（`SIGNATURE_INVALID`）。
+  - **签名模式（开发者可选）**：开发者可用 `websharp keygen` / `websharp sign <file.html> --key <key.json> --app <appId>` / `websharp verify <file.html>` 在 HTML 末尾追加单行 Ed25519 注释签名。校验通过后授权键与路径和版本解耦（`signed:<fingerprint>:<appId>`），移动文件或升级新版无需重复授权；文件被篡改时直接拒绝（`SIGNATURE_INVALID`）。
 - **默认 OS 内核沙箱与手动无沙箱模式（`sandboxMode: "sandbox" | "unsandboxed"`）**：
   - 所有网站和本地应用默认运行于 `"sandbox"` 模式（Windows 上使用 OS 内核 **AppContainer** 隔离令牌 + 最小权限 NTFS DACL + Job Object，非 Windows 平台由 `mod platform` 边界统一承接）。
   - 沙箱模式下，子进程与文件系统仅能触达本应用的 `app` / `cache` 目录、用户通过选择器授权的 `selection:<id>` 目录以及只读 `artifact:<sha256>` 目录；显式请求 `root: "host"` 会被硬拦截并返回 `SANDBOX_RESTRICTED`（即使应用处于 `mode: "full"`）。
@@ -45,7 +45,7 @@ Windows 沙箱中使用 `shell: "powershell"`、`io: "pipes"` 时，运行时优
 ## 通过本机发起网络请求
 
 ```ts
-const rt = await Positron.connect();
+const rt = await WebSharp.connect();
 const response = await rt.network.fetch(
   "https://api.example.com/v1/items?limit=10",
   {
@@ -63,12 +63,12 @@ if (response.ok) console.log(await response.json());
 
 目标支持 HTTPS 和回环 HTTP（`127.0.0.1`、`localhost`、`[::1]`）。`localhost` 固定到 IPv4 回环。地址最多 2048 字节，不接受账号信息或片段。请勿将凭据放进 URL。`network.open` 控制消息只含规范化 URL、方法与策略选项，安全头、Bearer 令牌与请求体全部经由一次性票据的数据通道传输，永不落盘至权限数据库。
 
-该权限约束 Positron 网络接口。浏览器直连、扩展与运行时之间的内部通信、已经允许的进程自行发出的请求各自独立。
+该权限约束 WebSharp 网络接口。浏览器直连、扩展与运行时之间的内部通信、已经允许的进程自行发出的请求各自独立。
 
 ## 去中心化内容寻址制品存储（Artifact Store）
 
 ```ts
-const rt = await Positron.connect();
+const rt = await WebSharp.connect();
 const engine = await rt.artifact.ensure({
   url: "https://cdn.example.com/releases/ffmpeg-7.1-win64.zip",
   sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -81,7 +81,7 @@ const proc = await rt.proc.start({
 });
 ```
 
-Positron 不维护中心化包注册表或依赖树，仅提供内容寻址只读制品原语：
+WebSharp 不维护中心化包注册表或依赖树，仅提供内容寻址只读制品原语：
 
 - `rt.artifact.ensure({ url, sha256, format?: "raw" | "zip", filename?, proxy? })`：先检查全局共享缓存，命中同 SHA-256 时直接登记当前应用引用并返回 `{ ref: { root: "artifact:<sha256>", path }, sha256, format, bytes, cached: true }`（零网络请求、无需重复触发网络确认）。未命中时在全局锁之外执行 HTTPS/回环下载，支持 HTTP `Range` 断点续传（`206 Partial Content`），落盘后强制校验完整文件 SHA-256（不匹配立即丢弃并返回 `HASH_MISMATCH`）。`format: "zip"` 解压时防御 Zip-Slip 路径穿越、符号链接与 Zip Bomb（文件数与解压体积上限）。
 - 制品目录默认只读、按 SHA-256 全局跨应用去重共享，并在全局 4 GiB 容量阈值上对无活跃引用的制品执行 LRU 回收。
@@ -89,7 +89,7 @@ Positron 不维护中心化包注册表或依赖树，仅提供内容寻址只�
 
 ## 全浏览器 × 全系统兼容矩阵（5 浏览器 × 5 系统）
 
-Positron 跨平台微内核与扩展矩阵遵循「一套冻结协议 + 诚实能力声明（`session.has(capability)`）」原则，支持全部 5 大浏览器与 5 大操作系统：
+WebSharp 跨平台微内核与扩展矩阵遵循「一套冻结协议 + 诚实能力声明（`session.has(capability)`）」原则，支持全部 5 大浏览器与 5 大操作系统：
 
 | 操作系统    | 浏览器接入方式                                                         | 默认内核沙箱                                          | 控制面传输                                   | 本地文件选区与安装                                                                    |
 | ----------- | ---------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -99,10 +99,10 @@ Positron 跨平台微内核与扩展矩阵遵循「一套冻结协议 + 诚实�
 | **Android** | **Firefox Android（XPI）** · Chrome/Edge/Opera（**Companion 本地桥**） | Android App Sandbox（禁用 `root: "host"`）            | JNI 共享 Rust 核心 / `ws://127.0.0.1` 配对桥 | Storage Access Framework（SAF `selection:<id>`）+ `artifact`（NDK）+ 可选桌面加密中继 |
 | **iOS**     | **Safari Web Extension（Swift + App Group）**                          | iOS App Sandbox（禁用 `root: "host"` 与本地任意进程） | C-ABI 共享 Rust 核心 + 加密桌面中继          | Document Picker Bookmarks（`selection:<id>`）+ 桌面加密中继解锁完整能力               |
 
-针对不支持浏览器扩展的移动端 Chromium 浏览器（Android Chrome / Edge / Opera），`@positron/sdk` 原生支持可选 `companion` 配对参数（严格限制回环 `ws://127.0.0.1` 或 `wss://`，拒绝明文远程地址），网页业务逻辑无需任何修改：
+针对不支持浏览器扩展的移动端 Chromium 浏览器（Android Chrome / Edge / Opera），`@websharp/sdk` 原生支持可选 `companion` 配对参数（严格限制回环 `ws://127.0.0.1` 或 `wss://`，拒绝明文远程地址），网页业务逻辑无需任何修改：
 
 ```ts
-const rt = await Positron.connect({
+const rt = await WebSharp.connect({
   companion: {
     url: "ws://127.0.0.1:45679/companion",
     token: pairedToken,

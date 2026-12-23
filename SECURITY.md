@@ -4,8 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.3.x` (Protocol v2) | ✅ Yes / 支持 |
-| `< 0.3.0` | ❌ No / 不再维护 |
+| `0.1.x` (Protocol v2) | ✅ Yes / 支持 |
 
 ## Security Model & Trust Boundaries / 安全模型与信任边界
 
@@ -26,7 +25,7 @@ Web# 通过浏览器扩展与本机 Rust 运行时，为**经过用户明确授�
    - Installer privilege escalation, DLL/binary hijacking, or arbitrary file overwrite during install/upgrade/uninstall.
 4. **Out of Scope（非漏洞边界）**：
    - Arbitrary command execution or desktop control on a site that the user explicitly switched to `full` + `unsandboxed` mode (this is expected by design and warned in the UI and README).
-   - Vulnerabilities requiring physical access to an unlocked host OS account that already owns `%LOCALAPPDATA%\Positron` / `~/.local/share/positron`.
+   - Vulnerabilities requiring physical access to an unlocked host OS account that already owns `%LOCALAPPDATA%\WebSharp` / `~/.local/share/websharp`.
 
 ## Reporting a Vulnerability / 报告安全漏洞
 
@@ -40,7 +39,7 @@ Instead, please report privately via **GitHub Security Advisories**:
 
 Please include as much of the following as possible:
 
-- Affected component (`crates/runtime`, `packages/extension`, `packages/web-sdk`, `installer/`, or `examples/studio`) and version (e.g. `0.3.2`)
+- Affected component (`crates/runtime`, `packages/extension`, `packages/web-sdk`, `installer/`, or `examples/studio`) and version (e.g. `0.1.0`)
 - Target OS & browser version
 - Minimal reproduction steps or proof-of-concept
 - Expected security boundary vs. observed behavior

@@ -3,14 +3,14 @@ import SafariServices
 
 /// Shared Safari Web Extension native messaging handler for macOS and iOS.
 ///
-/// - On **macOS**: forwards length-prefixed Protocol v2 frames to `positron-host --safari dev.positron.runtime.SafariExtension`
+/// - On **macOS**: forwards length-prefixed Protocol v2 frames to `websharp-host --safari dev.websharp.runtime.SafariExtension`
 ///   (which connects to the local Rust `supervisor` over a 0600 Unix Domain Socket).
 /// - On **iOS**: evaluates requests directly inside the embedded Rust `MobileRuntime`
 ///   (App Group container + Document Picker Security-Scoped Bookmarks + optional
 ///   encrypted Desktop Relay).
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
-    private static let appGroupId = "group.dev.positron.runtime"
-    private static let safariBundleId = "dev.positron.runtime.SafariExtension"
+    private static let appGroupId = "group.dev.websharp.runtime"
+    private static let safariBundleId = "dev.websharp.runtime.SafariExtension"
 
     func beginRequest(with context: NSExtensionContext) {
         let item = context.inputItems.first as? NSExtensionItem
@@ -46,7 +46,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static func forwardToMacSupervisor(payload: Data) -> [String: Any] {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let hostBin = appSupport
-            .appendingPathComponent("Positron/bin/positron-host")
+            .appendingPathComponent("WebSharp/bin/websharp-host")
 
         let process = Process()
         process.executableURL = hostBin
@@ -80,7 +80,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         }
     }
     #else
-    private static let mobileQueue = DispatchQueue(label: "dev.positron.mobile.core")
+    private static let mobileQueue = DispatchQueue(label: "dev.websharp.mobile.core")
     private static var runtimePtr: OpaquePointer?
 
     private static func evaluateInMobileCore(origin: String, payload: Data) -> [String: Any] {
@@ -91,7 +91,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                     .path ?? NSTemporaryDirectory()
                 runtimePtr = "ios".withCString { plat in
                     container.withCString { home in
-                        positron_mobile_create(plat, home)
+                        websharp_mobile_create(plat, home)
                     }
                 }
             }
@@ -100,13 +100,13 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             }
             let outPtr: UnsafeMutablePointer<CChar>? = origin.withCString { o in
                 rawJson.withCString { req in
-                    positron_mobile_handle_json(rt, o, req)
+                    websharp_mobile_handle_json(rt, o, req)
                 }
             }
             guard let ptr = outPtr else {
                 return ["ok": false, "error": ["code": "IO_ERROR"]]
             }
-            defer { positron_mobile_free_string(ptr) }
+            defer { websharp_mobile_free_string(ptr) }
             let str = String(cString: ptr)
             if let data = str.data(using: .utf8),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {

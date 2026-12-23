@@ -2,9 +2,9 @@ import {
   autoConnect,
   connect,
   probe,
-  PositronError,
+  WebSharpError,
   type Session,
-} from "@positron/sdk";
+} from "@websharp/sdk";
 import "./style.css";
 
 const LOCAL_KEY = "websharp.minimal.note";
@@ -57,7 +57,7 @@ function log(msg: string) {
 }
 
 function explain(e: unknown): string {
-  if (e instanceof PositronError) {
+  if (e instanceof WebSharpError) {
     if (e.code === "CANCELLED") return "Cancelled by user.";
     return `${e.code}: ${e.message}`;
   }

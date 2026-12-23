@@ -1,4 +1,4 @@
-export class PositronError extends Error {
+export class WebSharpError extends Error {
   constructor(
     public code: string,
     message = code,
@@ -46,7 +46,7 @@ export function encodePb2Frame(
   credit = 0n,
 ): Uint8Array {
   if (payload.byteLength > MAX_CHUNK)
-    throw new PositronError("INVALID_ARGUMENT");
+    throw new WebSharpError("INVALID_ARGUMENT");
   const buf = new Uint8Array(24 + payload.byteLength);
   const v = new DataView(buf.buffer);
   v.setUint32(0, PB2_MAGIC, true);
@@ -62,7 +62,7 @@ export function encodePb2Frame(
 
 export function decodePb2Frame(buf: Uint8Array): Pb2Frame {
   if (buf.byteLength < 24 || buf.byteLength > 24 + MAX_CHUNK)
-    throw new PositronError("INVALID_ARGUMENT");
+    throw new WebSharpError("INVALID_ARGUMENT");
   const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const len = v.getUint32(12, true);
   if (
@@ -71,7 +71,7 @@ export function decodePb2Frame(buf: Uint8Array): Pb2Frame {
     v.getUint16(6, true) !== 0 ||
     len !== buf.byteLength - 24
   )
-    throw new PositronError("INVALID_ARGUMENT");
+    throw new WebSharpError("INVALID_ARGUMENT");
   return {
     kind: buf[4],
     flags: buf[5],
@@ -126,7 +126,7 @@ export class MuxClient {
       clearInterval(this.pingTimer);
       this.pingTimer = undefined;
     }
-    const err = new PositronError(code);
+    const err = new WebSharpError(code);
     for (const s of this.streams.values()) {
       s.failure ??= err;
       s.openReject?.(err);
@@ -150,7 +150,7 @@ export class MuxClient {
   }
 
   private async ensureConnected(): Promise<void> {
-    if (this.closed) throw new PositronError("SESSION_EXPIRED");
+    if (this.closed) throw new WebSharpError("SESSION_EXPIRED");
     if (this.socket?.readyState === WebSocket.OPEN) return;
     if (this.connecting) return this.connecting;
 
@@ -166,14 +166,14 @@ export class MuxClient {
       }
       if (!/^ws:\/\/127\.0\.0\.1:\d+\/mux$/.test(ticket.url)) {
         this.unsupported = true;
-        throw new PositronError("DATA_CHANNEL_BLOCKED");
+        throw new WebSharpError("DATA_CHANNEL_BLOCKED");
       }
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(ticket.url);
         ws.binaryType = "arraybuffer";
         let ready = false;
         const fail = (code: string) => {
-          const err = new PositronError(code);
+          const err = new WebSharpError(code);
           if (!ready) reject(err);
           this.teardown(code);
         };
@@ -258,7 +258,7 @@ export class MuxClient {
       } catch {
         /* Fallback to IO_ERROR */
       }
-      const err = new PositronError(code);
+      const err = new WebSharpError(code);
       state.failure ??= err;
       this.streams.delete(frame.streamId);
       if (!state.opened) {
@@ -280,11 +280,11 @@ export class MuxClient {
   }
 
   async openStream(ticket: Ticket, signal?: AbortSignal): Promise<MuxStream> {
-    if (signal?.aborted) throw new PositronError("CANCELLED");
+    if (signal?.aborted) throw new WebSharpError("CANCELLED");
     await this.ensureConnected();
     const ws = this.socket;
     if (!ws || ws.readyState !== WebSocket.OPEN)
-      throw new PositronError("DATA_CHANNEL_BLOCKED");
+      throw new WebSharpError("DATA_CHANNEL_BLOCKED");
 
     const streamId = this.nextId++;
     const state: MuxStreamState = {
@@ -297,7 +297,7 @@ export class MuxClient {
 
     const cancel = () => {
       if (this.streams.delete(streamId)) {
-        state.failure ??= new PositronError("CANCELLED");
+        state.failure ??= new WebSharpError("CANCELLED");
         state.openReject?.(state.failure);
         state.wake?.();
         for (const w of state.creditWaiters.splice(0)) w();
@@ -339,7 +339,7 @@ export class MuxClient {
         const f = state.queue.shift();
         if (f) return f;
         signal?.removeEventListener("abort", cancel);
-        throw state.failure ?? new PositronError("STREAM_CLOSED");
+        throw state.failure ?? new WebSharpError("STREAM_CLOSED");
       },
       async sendData(chunk: Uint8Array, fin = false) {
         const need = BigInt(chunk.byteLength);
@@ -348,7 +348,7 @@ export class MuxClient {
         }
         if (state.failure) throw state.failure;
         if (!client.socket || client.socket.readyState !== WebSocket.OPEN)
-          throw new PositronError("STREAM_CLOSED");
+          throw new WebSharpError("STREAM_CLOSED");
         state.peerCredit -= need;
         client.socket.send(
           encodePb2Frame(
@@ -404,9 +404,9 @@ function packet(
   return buf;
 }
 async function openPb1(t: Ticket, signal?: AbortSignal) {
-  if (signal?.aborted) throw new PositronError("CANCELLED");
+  if (signal?.aborted) throw new WebSharpError("CANCELLED");
   if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(t.url))
-    throw new PositronError("DATA_CHANNEL_BLOCKED");
+    throw new WebSharpError("DATA_CHANNEL_BLOCKED");
   const socket = new WebSocket(t.url);
   socket.binaryType = "arraybuffer";
   let pos = 0n,
@@ -415,7 +415,7 @@ async function openPb1(t: Ticket, signal?: AbortSignal) {
   const queue: Uint8Array[] = [];
   let wake: (() => void) | undefined;
   const fail = (code: string) => {
-    failure ??= new PositronError(code);
+    failure ??= new WebSharpError(code);
     wake?.();
     socket.close();
   };
@@ -451,17 +451,17 @@ async function openPb1(t: Ticket, signal?: AbortSignal) {
       b.length > 1048600
     ) {
       socket.close();
-      throw new PositronError("INVALID_ARGUMENT");
+      throw new WebSharpError("INVALID_ARGUMENT");
     }
     if (b[4] === 5)
-      throw new PositronError(
+      throw new WebSharpError(
         JSON.parse(new TextDecoder().decode(b.subarray(24))).code,
       );
     return b;
   }
   async function expect(kind: number) {
     const b = await next();
-    if (b[4] !== kind) throw new PositronError("STREAM_CLOSED");
+    if (b[4] !== kind) throw new WebSharpError("STREAM_CLOSED");
   }
   await expect(2);
   ready = true;
@@ -484,7 +484,7 @@ function downloadPb1(c: Awaited<ReturnType<typeof openPb1>>, ack = false) {
         ctrl.close();
         return;
       }
-      if (b[4] !== 1) throw new PositronError("INVALID_ARGUMENT");
+      if (b[4] !== 1) throw new WebSharpError("INVALID_ARGUMENT");
       ctrl.enqueue(b.subarray(24));
       c.advance(b.length - 24);
       ack = true;
@@ -507,7 +507,7 @@ function downloadMux(stream: MuxStream, initialFin = false) {
         ctrl.close();
         return;
       }
-      if (f.kind !== PB2_KIND.DATA) throw new PositronError("INVALID_ARGUMENT");
+      if (f.kind !== PB2_KIND.DATA) throw new WebSharpError("INVALID_ARGUMENT");
       if (f.payload.byteLength > 0) {
         ctrl.enqueue(f.payload);
         stream.grantCredit(f.payload.byteLength);
@@ -617,7 +617,7 @@ export async function networkResponse(
       }
       const head = await s.next();
       if (head.kind !== PB2_KIND.DATA)
-        throw new PositronError("INVALID_ARGUMENT");
+        throw new WebSharpError("INVALID_ARGUMENT");
       const meta = JSON.parse(new TextDecoder().decode(head.payload));
       s.grantCredit(head.payload.byteLength);
       const body = downloadMux(s, (head.flags & PB2_FLAG_FIN) !== 0);
@@ -662,7 +662,7 @@ export async function networkResponse(
       c.send(3);
     }
     const head = await c.next();
-    if (head[4] !== 1) throw new PositronError("INVALID_ARGUMENT");
+    if (head[4] !== 1) throw new WebSharpError("INVALID_ARGUMENT");
     const meta = JSON.parse(new TextDecoder().decode(head.subarray(24)));
     c.advance(head.length - 24);
     const body = downloadPb1(c, true);
@@ -691,14 +691,14 @@ export async function writable(
         try {
           const fin = await s.next();
           if (fin.kind !== PB2_KIND.END)
-            throw new PositronError("COMMIT_UNKNOWN");
+            throw new WebSharpError("COMMIT_UNKNOWN");
         } catch (e) {
           if (
-            e instanceof PositronError &&
+            e instanceof WebSharpError &&
             ["IO_ERROR", "REVOKED", "CANCELLED"].includes(e.code)
           )
             throw e;
-          throw new PositronError("COMMIT_UNKNOWN");
+          throw new WebSharpError("COMMIT_UNKNOWN");
         }
       },
       abort: () => s.cancel(),
@@ -721,11 +721,11 @@ export async function writable(
         await c.expect(3);
       } catch (e) {
         if (
-          e instanceof PositronError &&
+          e instanceof WebSharpError &&
           ["IO_ERROR", "REVOKED"].includes(e.code)
         )
           throw e;
-        throw new PositronError("COMMIT_UNKNOWN");
+        throw new WebSharpError("COMMIT_UNKNOWN");
       }
     },
     abort: c.abort,

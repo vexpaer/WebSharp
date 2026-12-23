@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
 import { EditorView } from "@codemirror/view";
 import { type EditorState } from "@codemirror/state";
 import { openSearchPanel, gotoLine } from "@codemirror/search";
-import { PositronError } from "@positron/sdk";
+import { WebSharpError } from "@websharp/sdk";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
@@ -173,7 +173,7 @@ function ConsolePane({ cwd }: { cwd: string }) {
         }
       } catch (e) {
         if (ctrl.signal.aborted) return;
-        if (e instanceof PositronError && e.code === "CANCELLED") {
+        if (e instanceof WebSharpError && e.code === "CANCELLED") {
           notice(
             L(
               "PowerShell 启动已取消。可以重新点击启动。",

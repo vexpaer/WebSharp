@@ -1,4 +1,4 @@
-# Positron 平台边界与运行开销
+# WebSharp 平台边界与运行开销
 
 2026 年 12 月 22 日，Windows x64 开发版。改动前的基线是 `5b7a658` 和本地弹窗样式改动。当前的接口见 [API](../docs/API.md) 和 [权限对照](permission-coverage.md)。
 

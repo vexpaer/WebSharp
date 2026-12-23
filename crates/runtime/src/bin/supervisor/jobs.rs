@@ -178,9 +178,9 @@ fn powershell_pipeline(
 enum Child {
     Process(std::process::Child),
     #[cfg(windows)]
-    Sandboxed(positron::platform::windows::SandboxedProcess),
+    Sandboxed(websharp::platform::windows::SandboxedProcess),
     #[cfg(unix)]
-    Sandboxed(positron::platform::unix::SandboxedProcess),
+    Sandboxed(websharp::platform::unix::SandboxedProcess),
     Terminal(Box<dyn portable_pty::Child + Send + Sync>),
 }
 
@@ -260,7 +260,7 @@ impl ProcessGroup {
 pub struct LaunchContext<'a> {
     pub resolved_cwd: Option<&'a std::path::Path>,
     pub resolved_exe: Option<&'a std::path::Path>,
-    pub sandbox_spec: Option<&'a positron::platform::SandboxSpec>,
+    pub sandbox_spec: Option<&'a websharp::platform::SandboxSpec>,
 }
 
 pub struct Job {
@@ -713,7 +713,7 @@ impl Job {
                 let pid = c.process_id();
                 (group, Child::Terminal(c), pid, Some(writer))
             } else if use_os_sandbox {
-                use positron::platform::{windows::WindowsSandbox, PlatformSandbox, SpawnRequest};
+                use websharp::platform::{windows::WindowsSandbox, PlatformSandbox, SpawnRequest};
                 let spec = sandbox_spec.unwrap();
                 let req = SpawnRequest {
                     executable: exe.clone(),
@@ -835,7 +835,7 @@ impl Job {
             let group = ProcessGroup::new(pid.unwrap_or(0) as i32);
             (group, Child::Terminal(c), pid, Some(writer))
         } else if use_os_sandbox {
-            use positron::platform::{unix::UnixSandbox, PlatformSandbox, SpawnRequest};
+            use websharp::platform::{unix::UnixSandbox, PlatformSandbox, SpawnRequest};
             let spec = sandbox_spec.unwrap();
             let req = SpawnRequest {
                 executable: exe.clone(),

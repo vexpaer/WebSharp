@@ -29,23 +29,23 @@ Web# 的独特优势之一，是允许你把整个桌面级应用打包成**单�
 
 ### 如何为你的单文件 HTML 签名
 
-使用 Web# 运行时内置 CLI（`positron`）：
+使用 Web# 运行时内置 CLI（`websharp`）：
 
 ```bash
 # 1. 生成开发者 Ed25519 密钥对（私钥务必离线妥善保管，切勿提交到 Git）
-positron keygen --out dev.key
+websharp keygen --out dev.key
 
 # 2. 为打包好的单文件 HTML 附加单行尾注签名（不破坏浏览器双击打开）
-positron sign dist/my-app.html --key dev.key --app-id com.example.myapp
+websharp sign dist/my-app.html --key dev.key --app-id com.example.myapp
 
 # 3. 校验签名完整性
-positron verify dist/my-app.html
+websharp verify dist/my-app.html
 ```
 
 签名后文件末尾会追加一行标准 HTML 注释（签名覆盖该尾注之前的全部字节）：
 
 ```html
-<!-- positron-sig:v1 app=com.example.myapp pub=<base64_ed25519_pub> sig=<base64_ed25519_sig> -->
+<!-- websharp-sig:v1 app=com.example.myapp pub=<base64_ed25519_pub> sig=<base64_ed25519_sig> -->
 ```
 
 > **注意**：不要在签名之后再对 HTML 做格式化、换行转换（LF ↔ CRLF）或压缩，否则会导致字节变化而验签失败。

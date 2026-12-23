@@ -29,7 +29,7 @@
   "units": "ms",
   "sampleCount": 1000,
   "directSamples": [],
-  "positronSamples": [
+  "websharpSamples": [
     0.1359,
     0.1895,
     0.4872,
@@ -1049,7 +1049,7 @@
           "check": 45.322750091552734
         }
       ],
-      "positronSamples": [
+      "websharpSamples": [
         {
           "torch": "2.9.1+cu130",
           "device": "cpu",
@@ -1089,7 +1089,7 @@
           "check": 132.13967895507812
         }
       ],
-      "positronSamples": [
+      "websharpSamples": [
         {
           "torch": "2.9.1+cu130",
           "device": "NVIDIA GeForce RTX 4060 Laptop GPU",

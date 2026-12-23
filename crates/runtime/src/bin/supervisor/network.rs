@@ -2,11 +2,11 @@
 //! Credentials, safe headers, and streaming request bodies travel strictly on
 //! ticketed data channels — never in control messages or the grants database.
 use super::*;
-use positron::net_policy::{
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use websharp::net_policy::{
     is_forbidden_response_header, validate_request_headers, NetEndpoint, ProxyMode, RedirectMode,
     MAX_REDIRECTS,
 };
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 pub struct Endpoint(pub NetEndpoint);
 

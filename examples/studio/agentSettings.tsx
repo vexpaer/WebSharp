@@ -1045,8 +1045,8 @@ export function AgentSettingsDialog({
               </div>
               <p>
                 {t(
-                  "指定一个本机文件夹后，Agent 会自动将全部对话同步保存到该目录下的 positron-agent-threads.json（同时保留浏览器 IndexedDB 缓存兜底）。换浏览器、重装或升级 agent.html 时，只需指向同一目录即可无缝恢复全部历史。",
-                  "Choose a local folder to auto-sync all threads to positron-agent-threads.json (with IndexedDB fallback). Point to the same folder after switching browsers or upgrading agent.html to restore everything.",
+                  "指定一个本机文件夹后，Agent 会自动将全部对话同步保存到该目录下的 websharp-agent-threads.json（同时保留浏览器 IndexedDB 缓存兜底）。换浏览器、重装或升级 agent.html 时，只需指向同一目录即可无缝恢复全部历史。",
+                  "Choose a local folder to auto-sync all threads to websharp-agent-threads.json (with IndexedDB fallback). Point to the same folder after switching browsers or upgrading agent.html to restore everything.",
                 )}
               </p>
 

@@ -11,7 +11,7 @@ export type Env = Record<string, string | null>; // null deletes inherited key
 export interface CompanionConfig {
   /** Loopback `ws://127.0.0.1:<port>/companion` or `wss://` relay endpoint. */
   url: string;
-  /** User-paired authentication token issued by the Positron Companion app. */
+  /** User-paired authentication token issued by the WebSharp Companion app. */
   token: string;
 }
 export interface CallOptions {
@@ -219,7 +219,7 @@ export interface SessionInfo {
   mode: "full" | "basic";
   /** OS kernel isolation level (`"sandbox"` by default; only toggleable in Dashboard). */
   sandboxMode?: SandboxMode;
-  /** True when a mobile container is actively paired to a desktop Positron relay. */
+  /** True when a mobile container is actively paired to a desktop WebSharp relay. */
   relayConnected?: boolean;
   /** Operations implemented by the runtime. Each request still needs authorization. */
   capabilities: string[];

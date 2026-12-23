@@ -1,4 +1,4 @@
-import type { Session, Job } from "@positron/sdk";
+import type { Session, Job } from "@websharp/sdk";
 import { type Film, Player, timeline } from "./film";
 import { uid } from "./common";
 import { L } from "./i18n";
@@ -43,7 +43,7 @@ export async function render(
     );
   const sep = path.includes("\\") ? "\\" : "/";
   const baseDir = path.replace(/[\\/]+$/, "");
-  const dir = baseDir + sep + "Positron-" + uid();
+  const dir = baseDir + sep + "WebSharp-" + uid();
   const filename =
     film.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 90) ||
     L("影片", "video");

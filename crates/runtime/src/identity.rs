@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const SIG_PREFIX: &str = "<!-- positron-sig:v1 ";
+pub const SIG_PREFIX: &str = "<!-- websharp-sig:v1 ";
 pub const SIG_SUFFIX: &str = " -->";
 const MAX_LOCAL_HTML_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -185,7 +185,7 @@ pub fn valid_app_id(app_id: &str) -> bool {
 }
 
 fn signing_message(app_id: &str, body_sha256: &str) -> Vec<u8> {
-    format!("positron-sig:v1\napp={app_id}\nsha256={body_sha256}").into_bytes()
+    format!("websharp-sig:v1\napp={app_id}\nsha256={body_sha256}").into_bytes()
 }
 
 pub fn detect_remote_scripts(bytes: &[u8]) -> bool {
@@ -208,7 +208,7 @@ pub fn detect_remote_scripts(bytes: &[u8]) -> bool {
     false
 }
 
-/// Split off a trailing `<!-- positron-sig:v1 ... -->` comment if present at the end of the file.
+/// Split off a trailing `<!-- websharp-sig:v1 ... -->` comment if present at the end of the file.
 /// Returns `(body_bytes, Some(inner_kv_str))` or `(original_bytes, None)`.
 pub fn split_signature_trailer(bytes: &[u8]) -> (&[u8], Option<&str>) {
     let trimmed_end = trim_ascii_whitespace_end(bytes);
@@ -383,7 +383,7 @@ pub fn generate_keypair_json() -> V {
 }
 
 /// Sign HTML bytes with an Ed25519 secret key (base64url, 32 bytes) and appId.
-/// Any existing Positron signature trailer is stripped before signing.
+/// Any existing WebSharp signature trailer is stripped before signing.
 pub fn sign_html_bytes(bytes: &[u8], secret_b64: &str, app_id: &str) -> Result<Vec<u8>> {
     ensure!(valid_app_id(app_id), "INVALID_APP_ID");
     let secret_vec = URL_SAFE_NO_PAD
@@ -438,7 +438,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                     out_path = Some(args[i + 1].clone());
                     i += 2;
                 } else {
-                    eprintln!("Usage: positron keygen [--out <key.json>]");
+                    eprintln!("Usage: websharp keygen [--out <key.json>]");
                     return Some(2);
                 }
             }
@@ -483,14 +483,14 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
                     }
                     _ => {
                         eprintln!(
-                            "Usage: positron sign <file.html> --key <key.json> --app <appId>"
+                            "Usage: websharp sign <file.html> --key <key.json> --app <appId>"
                         );
                         return Some(2);
                     }
                 }
             }
             let (Some(file), Some(key), Some(app)) = (file_path, key_path, app_id) else {
-                eprintln!("Usage: positron sign <file.html> --key <key.json> --app <appId>");
+                eprintln!("Usage: websharp sign <file.html> --key <key.json> --app <appId>");
                 return Some(2);
             };
             match sign_html_file(Path::new(&file), Path::new(&key), &app) {
@@ -509,7 +509,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
         }
         "verify" => {
             let Some(file) = args.get(1) else {
-                eprintln!("Usage: positron verify <file.html>");
+                eprintln!("Usage: websharp verify <file.html>");
                 return Some(2);
             };
             match inspect_local_file(Path::new(file)) {
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn validates_windows_and_posix_local_html_urls() {
         for valid in [
-            "file:///C:/Positron/agent.html",
+            "file:///C:/WebSharp/agent.html",
             "file:///d:/app/index.htm",
             "file:///Users/alice/Desktop/agent.html",
             "file:///home/dev/studio/code.html",
@@ -589,19 +589,19 @@ mod tests {
         let expected_fp = key["fingerprint"].as_str().unwrap();
 
         let html_v1 = b"<!doctype html><html><body>v1</body></html>";
-        let signed_v1 = sign_html_bytes(html_v1, secret, "dev.positron.agent").unwrap();
+        let signed_v1 = sign_html_bytes(html_v1, secret, "dev.websharp.agent").unwrap();
 
         let id1 = inspect_html_bytes(&signed_v1);
         let grant1 = id1.signed_grant_origin().unwrap();
-        assert_eq!(grant1, format!("signed:{expected_fp}:dev.positron.agent"));
+        assert_eq!(grant1, format!("signed:{expected_fp}:dev.websharp.agent"));
 
         // Re-signing an already signed file is idempotent (strips previous trailer)
-        let resigned = sign_html_bytes(&signed_v1, secret, "dev.positron.agent").unwrap();
+        let resigned = sign_html_bytes(&signed_v1, secret, "dev.websharp.agent").unwrap();
         assert_eq!(resigned, signed_v1);
 
         // New version signed with the SAME developer key yields the EXACT SAME grant identity!
         let html_v2 = b"<!doctype html><html><body>v2 upgraded!</body></html>";
-        let signed_v2 = sign_html_bytes(html_v2, secret, "dev.positron.agent").unwrap();
+        let signed_v2 = sign_html_bytes(html_v2, secret, "dev.websharp.agent").unwrap();
         let id2 = inspect_html_bytes(&signed_v2);
         assert_eq!(id2.signed_grant_origin().unwrap(), grant1);
 
@@ -616,7 +616,7 @@ mod tests {
         // Swapping appId inside trailer breaks signature verification!
         let swapped = String::from_utf8(signed_v1)
             .unwrap()
-            .replace("app=dev.positron.agent", "app=evil.other.app");
+            .replace("app=dev.websharp.agent", "app=evil.other.app");
         assert!(matches!(
             inspect_html_bytes(swapped.as_bytes()),
             LocalIdentity::InvalidSignature { .. }

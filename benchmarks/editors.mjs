@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const dir = resolve("dist/editor-bench");
 mkdirSync(dir, { recursive: true });
 const adapters = {
-  Positron: `import {codeState} from "../../examples/studio/editor.ts";
+  WebSharp: `import {codeState} from "../../examples/studio/editor.ts";
  import {EditorView} from "@codemirror/view";
  import {SearchCursor} from "@codemirror/search";
  let v;
@@ -71,8 +71,8 @@ try {
   for (const lines of [1000, 20000, 100000]) {
     for (let pass = -1; pass < 9; pass++) {
       for (const name of pass % 2
-        ? ["Monaco", "Positron"]
-        : ["Positron", "Monaco"]) {
+        ? ["Monaco", "WebSharp"]
+        : ["WebSharp", "Monaco"]) {
         const p = pages[name];
         await p.bringToFront();
         const data = await p.evaluate(async (lines) => {
@@ -134,7 +134,7 @@ try {
         "</h2>" +
         [1000, 20000, 100000]
           .map((lines) => {
-            const vals = ["Positron", "Monaco"].map((n) => med(n, lines, k));
+            const vals = ["WebSharp", "Monaco"].map((n) => med(n, lines, k));
             return (
               "<section><label>" +
               lines.toLocaleString("en-US") +
@@ -158,7 +158,7 @@ try {
         "</article>",
     )
     .join("");
-  const html = `<!DOCTYPE html><meta charset="utf-8"><title>Positron Code · 编辑核心实测</title><style>*{box-sizing:border-box}body{font:16px "Segoe UI","Microsoft Yahei";background:#f3f5f8;color:#152031;margin:0;padding:48px 60px}header{display:flex;align-items:center;gap:24px}h1{flex:1;font-size:32px;letter-spacing:-.7px;margin:8px 0}small,label,footer{color:#596778}span{display:flex;align-items:center;gap:8px}span i{width:13px}main{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:26px 0}article{background:white;border:1px solid #e6ebf2;border-radius:18px;padding:22px 28px}section{display:grid;grid-template-columns:108px 1fr;align-items:center;margin:14px 62px 2px 0}h2{font-size:19px;margin:0}p{margin:5px 0;display:flex;gap:10px;align-items:center}i{height:12px;border-radius:4px;flex-shrink:0}.c0{background:#3565dc}.c1{background:#10a88f}b{font:600 14px 'Segoe UI';font-variant-numeric:tabular-nums}footer{font-size:14px;line-height:1.8}</style><header><h1>代码编辑核心 · 性能对比</h1><span><i class="c0"></i>Positron Code / CodeMirror 6</span><span><i class="c1"></i>Monaco 0.52.2</span></header><small>JavaScript  ·  9 轮中位数  ·  毫秒，越低越好  ·  每组行数独立缩放</small><main>${rows}</main><footer>${results.cpu}　/　Chromium ${results.browser}　/　1280 × 800<br>脚本已加载，预热 1 轮。双帧指创建开始至第二次动画帧回调。仅比较网页编辑核心，不含桌面启动、扩展和磁盘 I/O。</footer>`;
+  const html = `<!DOCTYPE html><meta charset="utf-8"><title>WebSharp Code · 编辑核心实测</title><style>*{box-sizing:border-box}body{font:16px "Segoe UI","Microsoft Yahei";background:#f3f5f8;color:#152031;margin:0;padding:48px 60px}header{display:flex;align-items:center;gap:24px}h1{flex:1;font-size:32px;letter-spacing:-.7px;margin:8px 0}small,label,footer{color:#596778}span{display:flex;align-items:center;gap:8px}span i{width:13px}main{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:26px 0}article{background:white;border:1px solid #e6ebf2;border-radius:18px;padding:22px 28px}section{display:grid;grid-template-columns:108px 1fr;align-items:center;margin:14px 62px 2px 0}h2{font-size:19px;margin:0}p{margin:5px 0;display:flex;gap:10px;align-items:center}i{height:12px;border-radius:4px;flex-shrink:0}.c0{background:#3565dc}.c1{background:#10a88f}b{font:600 14px 'Segoe UI';font-variant-numeric:tabular-nums}footer{font-size:14px;line-height:1.8}</style><header><h1>代码编辑核心 · 性能对比</h1><span><i class="c0"></i>WebSharp Code / CodeMirror 6</span><span><i class="c1"></i>Monaco 0.52.2</span></header><small>JavaScript  ·  9 轮中位数  ·  毫秒，越低越好  ·  每组行数独立缩放</small><main>${rows}</main><footer>${results.cpu}　/　Chromium ${results.browser}　/　1280 × 800<br>脚本已加载，预热 1 轮。双帧指创建开始至第二次动画帧回调。仅比较网页编辑核心，不含桌面启动、扩展和磁盘 I/O。</footer>`;
   const page = await browser.newPage({
     viewport: { width: 1320, height: 800 },
     deviceScaleFactor: 1.5,

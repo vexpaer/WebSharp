@@ -165,8 +165,8 @@ impl SandboxedProcess {
 
 fn ensure_app_container_sid(name: &str) -> Result<OwnedSid> {
     let wname = wide_null(name);
-    let wdisp = wide_null("Positron Sandboxed App");
-    let wdesc = wide_null("Isolated Windows AppContainer for Positron Web App");
+    let wdisp = wide_null("WebSharp Sandboxed App");
+    let wdesc = wide_null("Isolated Windows AppContainer for WebSharp Web App");
     let mut sid: PSID = ptr::null_mut();
     let hr = unsafe {
         CreateAppContainerProfile(

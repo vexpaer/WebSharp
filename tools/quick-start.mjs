@@ -7,7 +7,7 @@ import { bundle, html } from "./bundle.mjs";
 import { extension, updateChrome } from "./update-chrome.mjs";
 
 const apps = ["code", "agent", "word", "ppt", "video"];
-const site = (name) => `https://${name}.positron.test/`;
+const site = (name) => `https://${name}.websharp.test/`;
 const builds = new Map();
 
 function chromiumPath() {
@@ -42,7 +42,7 @@ async function watchApp(name) {
     "examples/studio/" + name + ".tsx",
     "dist/dev",
     name,
-    "PositronStudio",
+    "WebSharpStudio",
     { watch: true },
   );
   const state = { watcher, pending: Promise.withResolvers() };
@@ -134,7 +134,7 @@ async function launch() {
       .waitFor({ timeout: 10000 });
     await enableTestLoopback(page, apps.map(site));
     await page.goto("about:blank");
-    await ctx.route("https://*.positron.test/**", serve);
+    await ctx.route("https://*.websharp.test/**", serve);
     return {
       ctx,
       dashboard: worker.url().replace("worker.js", "dashboard.html"),
@@ -145,7 +145,7 @@ async function launch() {
   }
 }
 
-console.log("Positron  ·  本机测试");
+console.log("WebSharp  ·  本机测试");
 console.log("每次启动使用临时浏览器配置，退出前请导出草稿并结束后台任务。");
 console.log("[1] 代码   [2] Agent   [3] 文稿   [4] 演示   [5] 剪辑");
 console.log("[P] 权限管理中心   [Q] 关闭测试窗口并退出");

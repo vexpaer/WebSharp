@@ -1,4 +1,4 @@
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import {
   type DiffInfo,
   type PermissionMode,

@@ -2,10 +2,10 @@ import { bridgeName } from "./browser";
 import { operations } from "./protocol";
 import { siteKey } from "./site";
 const scope = globalThis as typeof globalThis & {
-  positronInjected?: boolean;
+  websharpInjected?: boolean;
 };
-if (self === top && siteKey(location.href) && !scope.positronInjected) {
-  scope.positronInjected = true;
+if (self === top && siteKey(location.href) && !scope.websharpInjected) {
+  scope.websharpInjected = true;
   const name = bridgeName();
   let port: chrome.runtime.Port | undefined;
   const local = location.protocol === "file:";
@@ -14,7 +14,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
   function open() {
     const channel = chrome.runtime.connect({ name });
     channel.onMessage.addListener((m) => {
-      if (m.bridge === "positron.response" && m.id === selecting)
+      if (m.bridge === "websharp.response" && m.id === selecting)
         selecting = undefined;
       reply(m);
     });
@@ -48,7 +48,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
   function checkStaticMeta() {
     if (announcedSignal) return;
     if (
-      document.querySelector('meta[name="websharp"], meta[name="positron"]')
+      document.querySelector('meta[name="websharp"], meta[name="websharp"]')
     ) {
       reportSignal("meta");
     }
@@ -67,15 +67,15 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
         : e.origin !== location.origin)
     )
       return;
-    if (e.data?.bridge === "positron.presence") {
+    if (e.data?.bridge === "websharp.presence") {
       reportSignal("sdk");
       return;
     }
-    if (!["positron.request", "positron.cancel"].includes(e.data?.bridge))
+    if (!["websharp.request", "websharp.cancel"].includes(e.data?.bridge))
       return;
     const { id, op, params, sessionId, v, operationKey } = e.data;
     if (typeof id !== "string" || id.length > 128) return;
-    if (e.data.bridge === "positron.cancel") {
+    if (e.data.bridge === "websharp.cancel") {
       port?.postMessage({ id, cancel: true });
       if (id === selecting) selecting = undefined;
       return;
@@ -88,7 +88,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
         selecting)
     ) {
       reply({
-        bridge: "positron.response",
+        bridge: "websharp.response",
         id,
         ok: false,
         error: { code: selecting ? "BUSY" : "USER_GESTURE_REQUIRED" },
@@ -103,7 +103,7 @@ if (self === top && siteKey(location.href) && !scope.positronInjected) {
       if (op === "fs.select") selecting = id;
     } catch {
       reply({
-        bridge: "positron.response",
+        bridge: "websharp.response",
         id,
         ok: false,
         error: { code: "INVALID_ARGUMENT" },

@@ -8,7 +8,7 @@
 
 | 原桌面框架 API | Web# 等价原语 | 迁移要点 |
 | --- | --- | --- |
-| Electron `ipcRenderer` + `preload.js` / Tauri `invoke` | 直接在前端调用 `@positron/sdk` | 无需自建 preload / IPC 通道；前端直接消费强类型异步原语。 |
+| Electron `ipcRenderer` + `preload.js` / Tauri `invoke` | 直接在前端调用 `@websharp/sdk` | 无需自建 preload / IPC 通道；前端直接消费强类型异步原语。 |
 | `fs.readFile` / `fs.writeFile`（应用配置与数据库） | `rt.fs.read` / `rt.fs.write` + `{ root: "app", path: "..." }` | 放弃 `os.homedir()` / `%APPDATA%` 拼接，直接用 `root: "app"` 隔离存储。 |
 | `dialog.showOpenDialog` + 读写用户工程 | `rt.fs.select({ kind: "directory", access: "readwrite" })` + `rt.fs.child(dir, rel)` | 必须在用户点击回调（User Gesture）内调用；仅选区范围内可读可写，刷新后需重选。 |
 | SQLite / 随机大文件读写 | `rt.fs.open` → `readAt` / `writeAt` → `close` | 4 步随机句柄，无需把几百 MB 文件整块读入内存。 |

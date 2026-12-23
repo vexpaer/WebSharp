@@ -13,7 +13,7 @@ await build({
   logLevel: "warn",
   resolve: {
     alias: {
-      "@positron/sdk": resolve(repoRoot, "packages/web-sdk/index.ts"),
+      "@websharp/sdk": resolve(repoRoot, "packages/web-sdk/index.ts"),
     },
   },
   build: {

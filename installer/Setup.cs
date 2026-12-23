@@ -255,9 +255,9 @@ internal class Setup : Form {
     static void Main() {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Positron");
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebSharp");
         bool first;
-        using (var mutex = new System.Threading.Mutex(true, @"Local\PositronSetup", out first)) {
+        using (var mutex = new System.Threading.Mutex(true, @"Local\WebSharpSetup", out first)) {
             if (!first) {
                 MessageBox.Show(L("Web# 安装向导已打开。", "Web# Setup is already running."));
                 return;

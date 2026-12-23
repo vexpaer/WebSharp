@@ -118,7 +118,7 @@ try {
   }
   await start();
   const pageFile = join(rt.root, "示例 agent.html");
-  cpSync(resolve("release/Positron-Studio/agent.html"), pageFile);
+  cpSync(resolve("release/WebSharp-Studio/agent.html"), pageFile);
   const origin = pathToFileURL(pageFile).href;
 
   const checkPanelStyle = async () => {
@@ -252,7 +252,7 @@ try {
         const id = crypto.randomUUID();
         function receive(event) {
           if (
-            event.data?.bridge === "positron.response" &&
+            event.data?.bridge === "websharp.response" &&
             event.data.id === id
           ) {
             removeEventListener("message", receive);
@@ -261,7 +261,7 @@ try {
         }
         addEventListener("message", receive);
         postMessage(
-          { bridge: "positron.request", op, v, id, sessionId: "", params: {} },
+          { bridge: "websharp.request", op, v, id, sessionId: "", params: {} },
           "/",
         );
       });
@@ -297,7 +297,7 @@ try {
   const sdk = async () => {
     await app.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
     await app.evaluate(async () => {
-      window.rt = await Positron.connect();
+      window.rt = await WebSharp.connect();
     });
   };
   await sdk();
@@ -383,7 +383,7 @@ try {
   console.log("PASS settings full access, downgrade and category reset");
   const other = await ctx.newPage();
   const second = pathToFileURL(
-    resolve("release/Positron-Studio/word.html"),
+    resolve("release/WebSharp-Studio/word.html"),
   ).href;
   await other.goto(second);
   await other.getByText(/^(已连接|Connected)$/).waitFor();
@@ -391,7 +391,7 @@ try {
   const denied = prompt("Deny", /Read this file/);
   await assert.rejects(
     other.evaluate(
-      async (path) => (await Positron.connect()).fs.read({ path }),
+      async (path) => (await WebSharp.connect()).fs.read({ path }),
       output,
     ),
     /DENIED/,
@@ -410,7 +410,7 @@ try {
   await other.reload();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
   assert.equal(
-    await other.evaluate(() => Positron.connect().catch((e) => e.code)),
+    await other.evaluate(() => WebSharp.connect().catch((e) => e.code)),
     "DENIED",
   );
   assert.equal(
@@ -421,7 +421,7 @@ try {
   const https = await ctx.newPage();
   await enableTestLoopback(https, ["https://example.test"]);
   await https.route("https://example.test/**", (r) =>
-    r.fulfill({ path: resolve("release/Positron-Studio/ppt.html") }),
+    r.fulfill({ path: resolve("release/WebSharp-Studio/ppt.html") }),
   );
   await https.goto("https://example.test/one");
   await https.getByText(/^(已连接|Connected)$/).waitFor();
@@ -431,7 +431,7 @@ try {
   console.log("PASS HTTPS automatic connection and same-site revisit");
   await https.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
   await https.evaluate(async () => {
-    window.rt = await Positron.connect();
+    window.rt = await WebSharp.connect();
   });
   const example = "https://example.test";
   // A fresh website has controls before it has any stored decisions.
@@ -750,7 +750,7 @@ try {
     await site.goto("https://" + host + "/");
     await site.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
     await site.evaluate(async () => {
-      const rt = await Positron.connect();
+      const rt = await WebSharp.connect();
       document.querySelector("button").onclick = async () => {
         const output = document.querySelector("output");
         output.textContent = "";

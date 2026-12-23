@@ -6,7 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 const rt = await runtime();
 let browser;
-const origins = ["https://positron-a.test", "https://positron-b.test:8443"];
+const origins = ["https://websharp-a.test", "https://websharp-b.test:8443"];
 try {
   const admin = await rt.host();
   async function launch() {
@@ -22,7 +22,7 @@ try {
     await p.route(origin + "/**", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: "<!doctype html><title>Positron SDK fixture</title>",
+        body: "<!doctype html><title>WebSharp SDK fixture</title>",
       }),
     );
     await p.goto(origin);
@@ -46,11 +46,11 @@ try {
     });
     await p.evaluate(() =>
       addEventListener("message", async (e) => {
-        if (e.data?.bridge === "positron.request")
+        if (e.data?.bridge === "websharp.request")
           postMessage(
             {
               ...(await window.testTransport(e.data)),
-              bridge: "positron.response",
+              bridge: "websharp.response",
             },
             location.origin,
           );
@@ -60,7 +60,7 @@ try {
     if (approve) {
       assert.equal(
         await p.evaluate(async () => {
-          const session = await Positron.connect();
+          const session = await WebSharp.connect();
           const { mode } = await session.info();
           await session.disconnect();
           return mode;
@@ -71,10 +71,10 @@ try {
     }
     await p.evaluate(async () => {
       window.addEventListener("message", (e) => {
-        if (e.data?.bridge === "positron.request" && e.data.sessionId)
+        if (e.data?.bridge === "websharp.request" && e.data.sessionId)
           window.lastSession = e.data.sessionId;
       });
-      window.rt = await Positron.connect();
+      window.rt = await WebSharp.connect();
       await window.rt.info();
     });
     return p;
@@ -155,7 +155,7 @@ try {
     const term = await rt.terminal.open({ shell: "cmd", cols: 80, rows: 25 });
     await term.resize(100, 30);
     await term.write("\x1b[1;1R");
-    await term.write("echo POSITRON_PTY_OK\r");
+    await term.write("echo WEBSHARP_PTY_OK\r");
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
     let output = "";
@@ -166,7 +166,7 @@ try {
         signal: ctrl.signal,
       })) {
         output += new TextDecoder().decode(part.bytes);
-        if (output.includes("POSITRON_PTY_OK")) break;
+        if (output.includes("WEBSHARP_PTY_OK")) break;
       }
     } finally {
       clearTimeout(timer);
@@ -174,7 +174,7 @@ try {
     }
     return output;
   });
-  assert.match(result, /POSITRON_PTY_OK/);
+  assert.match(result, /WEBSHARP_PTY_OK/);
   console.log("PASS ConPTY write, resize and output");
   const logs = await p.evaluate(async (executable) => {
     const job = await rt.process.spawn({
@@ -242,7 +242,7 @@ try {
     await delay(1500);
     const calls = [];
     const listen = (e) => {
-      if (e.data?.bridge === "positron.request") calls.push(e.data.op);
+      if (e.data?.bridge === "websharp.request") calls.push(e.data.op);
     };
     addEventListener("message", listen);
     await delay(5000);
@@ -333,7 +333,7 @@ try {
         return reply.sum;
       },
       {
-        exe: rt.bin("positron-backend"),
+        exe: rt.bin("websharp-backend"),
         idleMs: page === p ? Number(process.env.PB_IDLE_MS ?? 61000) : 0,
       },
     );

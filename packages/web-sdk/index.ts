@@ -17,7 +17,7 @@ import type {
   SystemSnapshot,
 } from "./types";
 import {
-  PositronError,
+  WebSharpError,
   MuxClient,
   networkResponse,
   readable,
@@ -25,7 +25,7 @@ import {
   type Ticket,
 } from "./pb";
 export type * from "./types";
-export { PositronError };
+export { WebSharpError };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const defaultCapabilities = schema.properties.op.oneOf.map((o) => o.const);
 const INLINE_IO_CHUNK = 131072;
@@ -87,9 +87,9 @@ function resolveCompanion(
 ): CompanionConfig | undefined {
   if (explicit) return explicit;
   const g = globalThis as typeof globalThis & {
-    __POSITRON_COMPANION__?: CompanionConfig;
+    __WEBSHARP_COMPANION__?: CompanionConfig;
   };
-  return g.__POSITRON_COMPANION__;
+  return g.__WEBSHARP_COMPANION__;
 }
 
 function validateCompanionUrl(raw: string): string {
@@ -97,7 +97,7 @@ function validateCompanionUrl(raw: string): string {
   try {
     u = new URL(raw);
   } catch {
-    throw new PositronError("INVALID_ARGUMENT");
+    throw new WebSharpError("INVALID_ARGUMENT");
   }
   const loopback =
     u.hostname === "127.0.0.1" ||
@@ -106,7 +106,7 @@ function validateCompanionUrl(raw: string): string {
   if (u.protocol === "wss:" || (u.protocol === "ws:" && loopback)) {
     return u.href;
   }
-  throw new PositronError("INVALID_ARGUMENT");
+  throw new WebSharpError("INVALID_ARGUMENT");
 }
 
 function createWindowTransport(
@@ -143,7 +143,7 @@ function createCompanionTransport(
 ): ControlTransport {
   const url = validateCompanionUrl(cfg.url);
   if (!cfg.token || typeof cfg.token !== "string") {
-    throw new PositronError("INVALID_ARGUMENT");
+    throw new WebSharpError("INVALID_ARGUMENT");
   }
   const subscribers = new Set<(msg: any) => void>();
   const queued: string[] = [];
@@ -177,7 +177,7 @@ function createCompanionTransport(
       ws = undefined;
       if (!closed) {
         for (const fn of Array.from(subscribers)) {
-          fn({ bridge: "positron.state", refresh: false });
+          fn({ bridge: "websharp.state", refresh: false });
         }
       }
     };
@@ -253,7 +253,7 @@ export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
       resolve(result);
     };
     const abort = () => {
-      transport.send({ bridge: "positron.cancel", id });
+      transport.send({ bridge: "websharp.cancel", id });
       finish({
         available: false,
         extensionInstalled: false,
@@ -272,7 +272,7 @@ export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
       options.timeoutMs ?? 800,
     );
     unsubscribe = transport.subscribe((m) => {
-      if (m?.id === id && m.bridge === "positron.response") {
+      if (m?.id === id && m.bridge === "websharp.response") {
         if (m.ok && m.result && typeof m.result === "object") {
           finish({
             extensionInstalled: !companion,
@@ -294,7 +294,7 @@ export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
     if (options.signal?.aborted) return abort();
     options.signal?.addEventListener("abort", abort, { once: true });
     transport.send({
-      bridge: "positron.request",
+      bridge: "websharp.request",
       v: schema.properties.v.const,
       type: "request",
       id,
@@ -306,7 +306,7 @@ export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
 }
 
 export async function connect(options: ConnectOptions = {}): Promise<Session> {
-  if (!isSupportedDocument()) throw new PositronError("NOT_CONNECTED");
+  if (!isSupportedDocument()) throw new WebSharpError("NOT_CONNECTED");
   let sessionId = "";
   let knownCapabilities = new Set<string>(defaultCapabilities);
   let closed = false;
@@ -338,7 +338,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
 
   let unsubState = () => {};
   unsubState = transport.subscribe((m) => {
-    if (m?.bridge === "positron.state") {
+    if (m?.bridge === "websharp.state") {
       const refresh = m.refresh === true;
       emit("state", { refresh });
       emit("revoked", { refresh });
@@ -365,17 +365,17 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         call.signal?.removeEventListener("abort", abort);
         if (code)
           reject(
-            new PositronError(
+            new WebSharpError(
               code,
               code === "NOT_CONNECTED"
-                ? "Positron is unavailable. Check the extension and site access."
+                ? "WebSharp is unavailable. Check the extension and site access."
                 : message || code,
               id,
             ),
           );
         else resolve(value!);
       };
-      const cancel = () => transport.send({ bridge: "positron.cancel", id });
+      const cancel = () => transport.send({ bridge: "websharp.cancel", id });
       const abort = () => {
         cancel();
         done("CANCELLED");
@@ -405,7 +405,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
       );
       unsub = transport.subscribe((m) => {
         if (m?.id === id) {
-          if (m.bridge === "positron.pending" && call.timeoutMs === undefined) {
+          if (m.bridge === "websharp.pending" && call.timeoutMs === undefined) {
             clearTimeout(timer);
             timer = setTimeout(
               timeout,
@@ -416,7 +416,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
                   : 125000,
             );
           }
-          if (m.bridge === "positron.response")
+          if (m.bridge === "websharp.response")
             done(
               m.ok ? undefined : (m.error?.code ?? "INTERNAL"),
               m.result,
@@ -429,7 +429,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
       if (call.signal?.aborted) return abort();
       call.signal?.addEventListener("abort", abort, { once: true });
       transport.send({
-        bridge: "positron.request",
+        bridge: "websharp.request",
         v: schema.properties.v.const,
         type: "request",
         id,
@@ -507,10 +507,10 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
           );
           for await (const data of packets(ticket, combined))
             return JSON.parse(new TextDecoder().decode(data)) as JobInfo;
-          throw new PositronError("STREAM_CLOSED");
+          throw new WebSharpError("STREAM_CLOSED");
         } catch (error) {
           if (deadline?.aborted && !signal?.aborted)
-            throw new PositronError("TIMEOUT");
+            throw new WebSharpError("TIMEOUT");
           throw error;
         }
       },
@@ -523,7 +523,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         const channels = ["stdout", "stderr", "pty"] as const;
         for await (const data of packets(ticket, signal)) {
           if (data.byteLength <= 9 || data[0] >= channels.length)
-            throw new PositronError("INVALID_ARGUMENT");
+            throw new WebSharpError("INVALID_ARGUMENT");
           const offset = new DataView(
             data.buffer,
             data.byteOffset,
@@ -723,13 +723,13 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
           /[^\x21-\x7e]/.test(bearer) ||
           bearer.length > 8192
         )
-          throw new PositronError("INVALID_ARGUMENT");
+          throw new WebSharpError("INVALID_ARGUMENT");
         if (
           (method === "GET" || method === "HEAD") &&
           body !== undefined &&
           body !== ""
         )
-          throw new PositronError("INVALID_ARGUMENT");
+          throw new WebSharpError("INVALID_ARGUMENT");
 
         let streamBody: Uint8Array | ReadableStream<Uint8Array> | undefined;
         const meta: Record<string, unknown> = { bearer };
@@ -755,12 +755,12 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
           meta.hasBody = true;
           streamBody = body;
         } else {
-          throw new PositronError("INVALID_ARGUMENT");
+          throw new WebSharpError("INVALID_ARGUMENT");
         }
 
         const metaPayload = new TextEncoder().encode(JSON.stringify(meta));
         if (metaPayload.byteLength > 1048576)
-          throw new PositronError("RESOURCE_EXHAUSTED");
+          throw new WebSharpError("RESOURCE_EXHAUSTED");
 
         const openParams: Record<string, unknown> = {
           url: new URL(url).href,
@@ -918,7 +918,7 @@ export function autoConnect(
     if (refresh) void attempt();
   };
   const state = (e: MessageEvent) => {
-    if (e.source === window && e.data?.bridge === "positron.state")
+    if (e.source === window && e.data?.bridge === "websharp.state")
       reset(e.data.refresh === true);
   };
   const restore = (e: PageTransitionEvent) => {
@@ -940,7 +940,7 @@ export function autoConnect(
 if (isSupportedDocument()) {
   try {
     window.postMessage(
-      { bridge: "positron.presence", v: schema.properties.v.const },
+      { bridge: "websharp.presence", v: schema.properties.v.const },
       location.protocol === "file:" ? "/" : location.origin,
     );
   } catch {

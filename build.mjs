@@ -13,19 +13,18 @@ await bundle(
   "packages/web-sdk/index.ts",
   "packages/web-sdk/dist",
   "index",
-  "Positron",
+  "WebSharp",
   { formats: ["es", "iife"] },
 );
 await bundle(
   "examples/main.tsx",
   "dist/examples",
   "examples",
-  "PositronExamples",
+  "WebSharpExamples",
 );
 for (const name of ["terminal-workspace", "data-lab", "compute-agent"])
   writeFileSync("dist/examples/" + name + ".html", html(name, "examples"));
 const studio = new JSZip();
-mkdirSync("release/Positron-Studio", { recursive: true });
 mkdirSync("release/WebSharp-Studio", { recursive: true });
 for (const name of [
   "agent",
@@ -40,7 +39,7 @@ for (const name of [
     "examples/studio/" + name + ".tsx",
     "dist/examples",
     name,
-    "PositronStudio",
+    "WebSharpStudio",
   );
   const page = html(name, name, "zh-CN");
   writeFileSync("dist/examples/" + name + ".html", page);
@@ -55,7 +54,6 @@ for (const name of [
       () => "<style>" + css + "</style>",
     )
     .replace(/<script [^>]*><\/script>/, () => "<script>" + js + "</script>");
-  writeFileSync("release/Positron-Studio/" + name + ".html", single);
   writeFileSync("release/WebSharp-Studio/" + name + ".html", single);
   studio.file(name + ".html", single);
 }
@@ -64,5 +62,4 @@ const studioZip = await studio.generateAsync({
   type: "nodebuffer",
   compression: "DEFLATE",
 });
-writeFileSync("release/Positron-Studio.zip", studioZip);
 writeFileSync("release/WebSharp-Studio.zip", studioZip);

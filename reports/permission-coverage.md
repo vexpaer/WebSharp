@@ -1,4 +1,4 @@
-# Positron 已有能力与权限管理对照
+# WebSharp 已有能力与权限管理对照
 
 核对日期为 2026 年 12 月 22 日。范围为本地 Windows 0.2.0 开发工作区、浏览器扩展和公开 SDK。以下只统计已实现行为。默认模式为「按权限管理」。
 
@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | 网页原生 API | 浏览器文件选择器、网页通知、媒体设备、剪贴板等 | 浏览器和 Windows，具体能力取决于浏览器支持和系统设置 |
 | 扩展自身 | 在允许的网站注入通信脚本，核实来源，连接本机服务，展示可信面板 | 浏览器扩展权限和站点访问设置 |
-| Positron 网页 API | 文件与文件夹、文件活动监控、终端、运行应用程序、后台运行、网络连接、系统信息、任务管理 | 用户按网站或按类别管理，Rust 运行时执行最终判定 |
-| 启动后的本机进程 | 程序可以使用其 Windows 安全上下文允许的资源 | Windows、程序本身和实际的隔离措施。Positron 可管理任务生命周期与数据通道 |
+| WebSharp 网页 API | 文件与文件夹、文件活动监控、终端、运行应用程序、后台运行、网络连接、系统信息、任务管理 | 用户按网站或按类别管理，Rust 运行时执行最终判定 |
+| 启动后的本机进程 | 程序可以使用其 Windows 安全上下文允许的资源 | Windows、程序本身和实际的隔离措施。WebSharp 可管理任务生命周期与数据通道 |
 
-网页通过 TypeScript SDK 发请求，经扩展转交给 Native Messaging 主机，再由 Rust Supervisor 在 Windows 上执行。大块数据通过带一次性票据的本机 WebSocket 传输。Node.js 参与开发构建和快速启动，网页没有获得 Node.js 的全局模块接口。详见 [授权设计](../docs/permissions.md)、[技术规格](../SPEC.md)、[扩展后台](../packages/extension/worker.ts)、[本机主机](../crates/runtime/src/bin/positron-host.rs)和[数据通道](../crates/runtime/src/bin/supervisor/streams.rs)。
+网页通过 TypeScript SDK 发请求，经扩展转交给 Native Messaging 主机，再由 Rust Supervisor 在 Windows 上执行。大块数据通过带一次性票据的本机 WebSocket 传输。Node.js 参与开发构建和快速启动，网页没有获得 Node.js 的全局模块接口。详见 [授权设计](../docs/permissions.md)、[技术规格](../SPEC.md)、[扩展后台](../packages/extension/worker.ts)、[本机主机](../crates/runtime/src/bin/websharp-host.rs)和[数据通道](../crates/runtime/src/bin/supervisor/streams.rs)。
 
 [扩展清单](../packages/extension/manifest.json)里的 `nativeMessaging`、`storage`、`alarms`、`scripting`、`webNavigation` 是浏览器给扩展的五项权限，另有 HTTPS 和本地文件的站点访问范围。这些授权和用户给网站的八个开关各自独立。参见 [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)。
 
@@ -54,25 +54,25 @@
 
 ## 3. 对照用户资料中的 14 项常见权限
 
-Apple 在[隐私与安全](https://support.apple.com/zh-cn/guide/mac-help/mchl211c911f/mac)列出蓝牙、本地网络等项目，并在 [Safari 网站设置](https://support.apple.com/zh-cn/guide/safari/ibrwe2159f50/mac)中提供按网站管理。下表按 Positron 是否直接提供独立接口来判断。
+Apple 在[隐私与安全](https://support.apple.com/zh-cn/guide/mac-help/mchl211c911f/mac)列出蓝牙、本地网络等项目，并在 [Safari 网站设置](https://support.apple.com/zh-cn/guide/safari/ibrwe2159f50/mac)中提供按网站管理。下表按 WebSharp 是否直接提供独立接口来判断。
 
-| 参考项目 | Positron 的实际状态 |
+| 参考项目 | WebSharp 的实际状态 |
 | --- | --- |
 | 文件与文件夹 | 有专门 API、分类开关、已选项目和范围策略。网页另用浏览器文件 API 时，遵循浏览器自己的决定 |
-| 完全磁盘访问权限 | 无等价的系统授权。Positron 的「完全访问」放宽本站的整套平台权限，并不授予管理员身份 |
-| 通知、摄像头、麦克风、定位 | 无 Positron 专用接口。网页可通过浏览器支持的 Web API 申请相应能力 |
-| 录屏与系统录音 | 无 Positron 专用接口。网页屏幕共享由浏览器选择和授权，音频取决于支持情况。录制网页自己的画布与采集桌面不同 |
+| 完全磁盘访问权限 | 无等价的系统授权。WebSharp 的「完全访问」放宽本站的整套平台权限，并不授予管理员身份 |
+| 通知、摄像头、麦克风、定位 | 无 WebSharp 专用接口。网页可通过浏览器支持的 Web API 申请相应能力 |
+| 录屏与系统录音 | 无 WebSharp 专用接口。网页屏幕共享由浏览器选择和授权，音频取决于支持情况。录制网页自己的画布与采集桌面不同 |
 | 辅助功能、输入监控、自动化 | 无专用的全局输入监听、控制窗口或按目标应用授权接口。向自己获准启动的终端写入字符属于进程通信 |
 | 通讯录、日历、提醒事项、照片 | 无对应的数据服务接口。读取一张选中的图片属于文件访问，未取得系统照片库权限 |
 
-[Chrome 网站权限](https://support.google.com/chrome/answer/114662?hl=zh-Hans)还覆盖剪贴板、部分设备和网络访问。[网页屏幕捕获](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)由浏览器选择共享内容。扩展与运行时的回环 WebSocket 用于传输已获准的数据。网站经 Positron 的[本机网络接口](../crates/runtime/src/bin/supervisor/network.rs)请求地址时，使用「网络连接」授权。
+[Chrome 网站权限](https://support.google.com/chrome/answer/114662?hl=zh-Hans)还覆盖剪贴板、部分设备和网络访问。[网页屏幕捕获](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)由浏览器选择共享内容。扩展与运行时的回环 WebSocket 用于传输已获准的数据。网站经 WebSharp 的[本机网络接口](../crates/runtime/src/bin/supervisor/network.rs)请求地址时，使用「网络连接」授权。
 
 ## 4. 最需要区分的能力
 
 1. **解释器与执行入口。** 关闭「终端」会阻止交互式终端和单条解释器命令。「运行应用程序」允许用户另外批准直接运行可执行文件或自定义服务。它们也可能调用解释器。
-2. **启动许可与运行时隔离。** 文件开关能控制 Positron 文件接口。已批准的本机程序能在 Windows 允许的范围内自行读写文件、联网。当前没有逐进程的目录沙盒或按网络目的地的强制限制。Windows 对新进程使用的安全上下文见 [Microsoft CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)。
+2. **启动许可与运行时隔离。** 文件开关能控制 WebSharp 文件接口。已批准的本机程序能在 Windows 允许的范围内自行读写文件、联网。当前没有逐进程的目录沙盒或按网络目的地的强制限制。Windows 对新进程使用的安全上下文见 [Microsoft CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)。
 3. **一次启动与后台运行。** 前台任务随会话结束。持久任务同时受启动类别和后台运行控制，关闭后台运行只停止该网站的受管后台任务。
-4. **业务功能与底层权限。** 同一个网页可通过浏览器直连模型，也可通过 Positron 网络连接访问。后者无需授权 PowerShell。调用 FFmpeg 使用「运行应用程序」，导出视频不会获得录屏权限。所有规则与示例应用名称无关。
+4. **业务功能与底层权限。** 同一个网页可通过浏览器直连模型，也可通过 WebSharp 网络连接访问。后者无需授权 PowerShell。调用 FFmpeg 使用「运行应用程序」，导出视频不会获得录屏权限。所有规则与示例应用名称无关。
 
 ### 核验范围
 

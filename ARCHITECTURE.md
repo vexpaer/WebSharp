@@ -1,6 +1,6 @@
-# Web#（原 Positron）— Platform Architecture
+# Web# — Platform Architecture
 
-**版本：0.3.2（Protocol v2）· 2026-12-23**
+**版本：0.1.0（Protocol v2）· 2026-12-23**
 
 **演进基线：`4f3252a`（Protocol v2 · 分类权限 · 零轮询事件流 · `network.fetch`）**  
 **配套文档：[PRD.md](PRD.md) · [DESIGN.md](DESIGN.md) · [SPEC.md](SPEC.md) · [docs/API.md](docs/API.md) · [docs/permissions.md](docs/permissions.md)**
@@ -22,7 +22,7 @@ Windows AppContainer 子进程只继承标准输入、输出和错误句柄。�
 4. **安全由 OS 内核强制，双模式泾渭分明**  
    所有站点默认运行在 **OS 内核沙箱（Sandbox Mode）** 中；仅允许用户在扩展管理中心手动二次确认切入 **无沙箱模式（Unsandboxed Mode）**，网页永无权申请或诱导切换。
 
-> **物理边界声明**：3A 独占全屏 GPU 零拷贝合成、无劫持全局热键（如 `Ctrl+W`）与内核反作弊属于普通浏览器的物理边界，留待后续自带 Positron 原生能力的浏览器彻底解决；扩展阶段以独立原生窗口（`window: "native"`）诚实承接。
+> **物理边界声明**：3A 独占全屏 GPU 零拷贝合成、无劫持全局热键（如 `Ctrl+W`）与内核反作弊属于普通浏览器的物理边界，留待后续自带 WebSharp 原生能力的浏览器彻底解决；扩展阶段以独立原生窗口（`window: "native"`）诚实承接。
 
 ---
 
@@ -76,8 +76,8 @@ Layer 4 · 平台驱动实现         windows.rs (AppContainer, JobObject, ConPT
 
 ### 跨平台真实能力矩阵（诚实降级，按 `capabilities` 声明）
 - **Windows / macOS / Linux**：完整 5 原语 + 内核沙箱 / 手动无沙箱；macOS 完整版采用 Developer ID 公证 DMG（内嵌 Safari 扩展与 XPC 桥）。
-- **Android**：Firefox 扩展 + 轻量 Companion App（服务不支持扩展的 Android Chrome/Edge）；能力聚焦 `fs(SAF)`、`artifact(NDK)`、`network` 及可选远程中继至桌面 Positron。
-- **iOS**：Safari Web Extension（Swift 容器 + App Group）；严格遵循系统限制，聚焦 `fs(Document Picker)`、原生计算/硬件服务及**加密远程中继至用户桌面 Positron**。
+- **Android**：Firefox 扩展 + 轻量 Companion App（服务不支持扩展的 Android Chrome/Edge）；能力聚焦 `fs(SAF)`、`artifact(NDK)`、`network` 及可选远程中继至桌面 WebSharp。
+- **iOS**：Safari Web Extension（Swift 容器 + App Group）；严格遵循系统限制，聚焦 `fs(Document Picker)`、原生计算/硬件服务及**加密远程中继至用户桌面 WebSharp**。
 
 ---
 
@@ -94,9 +94,9 @@ Layer 4 · 平台驱动实现         windows.rs (AppContainer, JobObject, ConPT
     - 同路径同哈希 → 静默放行；
     - 移动/改名但哈希相同 → 自动识别并允许平滑迁移授权；
     - 同路径但哈希变化 → **阻断静默继承**，弹窗告知文件已变更并要求确认（防同名覆盖提权）。
-  - **有签名模式（Signed · 开发者可选）**：通过 `positron sign app.html` 在文件末尾追加单行 HTML 尾注（签名覆盖尾注前全部字节，不破坏双击打开）：
+  - **有签名模式（Signed · 开发者可选）**：通过 `websharp sign app.html` 在文件末尾追加单行 HTML 尾注（签名覆盖尾注前全部字节，不破坏双击打开）：
     ```html
-    <!-- positron-sig:v1 app=dev.positron.agent pub=<ed25519_pub> sig=<ed25519_sig> -->
+    <!-- websharp-sig:v1 app=dev.websharp.agent pub=<ed25519_pub> sig=<ed25519_sig> -->
     ```
     授权主键升级为 **`signed:<pub_fingerprint>:<appId>`**。同一私钥签发的新版本或移动路径后**免重复授权且保留 `root: "app"` 数据目录**；任何 1 字节篡改即验签失败。若文件内含未带 SRI 的远程脚本，授权界面如实标示。
 
@@ -115,14 +115,14 @@ Layer 4 · 平台驱动实现         windows.rs (AppContainer, JobObject, ConPT
 
 ### 兼容性保障
 - 协议外层永远停留在冻结契约，新增功能只加可选字段与新 `capability`；
-- 每次发稳定版，将编译后的 `@positron/sdk` 锁定进 `tests/compat/`，CI 强制跑通全部历史版本 SDK。
+- 每次发稳定版，将编译后的 `@websharp/sdk` 锁定进 `tests/compat/`，CI 强制跑通全部历史版本 SDK。
 
 ### 精简 4 阶段实施顺序（前置去耦合 + 独立全兼容阶段）
 
 > **前置纪律**：Phase 1～3 期间所有新增代码严格遵守平台无关（`PathRef` 相对路径、同时兼容 Windows 盘符与 POSIX `file:///` 路径、Rust 内部先立 `mod platform` Trait、扩展保持 `browser.ts` 薄适配），避免在进入兼容阶段时返工。
 
 1. **Phase 1 · 身份与契约硬化**  
-   `probe()` + 能力位图 `capabilities` + 生命周期事件 + `file://` 双模式身份（默认磁盘 SHA-256 + 可选 Ed25519 尾注签名与 `positron sign`）+ 冻结首个 `tests/compat/` 兼容夹具（同时解除 `file://` 的 Windows 盘符硬编码，预留 POSIX 绝对路径）。
+   `probe()` + 能力位图 `capabilities` + 生命周期事件 + `file://` 双模式身份（默认磁盘 SHA-256 + 可选 Ed25519 尾注签名与 `websharp sign`）+ 冻结首个 `tests/compat/` 兼容夹具（同时解除 `file://` 的 Windows 盘符硬编码，预留 POSIX 绝对路径）。
 2. **Phase 2 · 统一复用数据面与核心原语**  
    `tokio` 异步 + 分片细锁 + 单连接多路复用流（替代每操作建 WS / 开线程）+ 统一 `PathRef`（`app / cache / selection / host`）+ `fs` 4 步随机句柄 + 完整可控 `network` + `proc`（合并进程/终端/任务/服务与 `singletonKey`）。
 3. **Phase 3 · 内核沙箱与内容寻址分发**  
@@ -134,6 +134,6 @@ Layer 4 · 平台驱动实现         windows.rs (AppContainer, JobObject, ConPT
      - **跨平台 Conformance CI**：GitHub Actions 在 `windows-latest`、`macos-latest`、`ubuntu-latest` 上跑同一套冻结 `tests/compat/` 测试。
    - **4B · 两大移动 OS 全兼容（Android / iOS）**：
      - 同一份 Rust 核心经 UniFFI/JNI 嵌入移动端容器，彻底复用协议、权限引擎与 `PathRef`。
-     - **iOS**：Safari Web Extension（Swift + App Group + Document Picker 书签）+ 加密远程中继至用户桌面 Positron。
-     - **Android**：Firefox 扩展 + 轻量 Companion App（SAF 目录树 + NDK/原生库 + 为不支持扩展的 Android Chrome/Edge/Opera 提供受控本地配对桥，保持 `@positron/sdk` 零改动接入）。
+     - **iOS**：Safari Web Extension（Swift + App Group + Document Picker 书签）+ 加密远程中继至用户桌面 WebSharp。
+     - **Android**：Firefox 扩展 + 轻量 Companion App（SAF 目录树 + NDK/原生库 + 为不支持扩展的 Android Chrome/Edge/Opera 提供受控本地配对桥，保持 `@websharp/sdk` 零改动接入）。
 

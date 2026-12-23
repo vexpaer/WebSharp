@@ -73,7 +73,7 @@ export async function buildExtensions() {
   ffManifest.background = { scripts: ["worker.js"] };
   ffManifest.browser_specific_settings = {
     gecko: {
-      id: "positron@dev.positron.runtime",
+      id: "websharp@vexpaer.com",
       strict_min_version: "140.0",
       data_collection_permissions: { required: ["none"] },
     },
@@ -111,7 +111,7 @@ export async function buildExtensions() {
         "packages/extension/" + name + (name === "ui" ? ".tsx" : ".ts"),
         dir,
         name,
-        "Positron" + name,
+        "WebSharp" + name,
         { define: useBrowserGlobal ? { chrome: "browser" } : {} },
       );
   }
@@ -122,7 +122,7 @@ export async function buildExtensions() {
     xpi.file(file, readFileSync(gecko + "/" + file));
   }
   writeFileSync(
-    "dist/positron-firefox.xpi",
+    "dist/websharp-firefox.xpi",
     await xpi.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
   );
 
@@ -142,10 +142,10 @@ export async function buildExtensions() {
       origin: `chrome-extension://${chromiumExtensionId(keys.Opera)}/`,
     },
     firefox: {
-      addonId: "positron@dev.positron.runtime",
+      addonId: "websharp@vexpaer.com",
     },
     safari: {
-      bundleId: "dev.positron.runtime.SafariExtension",
+      bundleId: "dev.websharp.runtime.SafariExtension",
     },
   };
   writeFileSync("dist/extension-ids.json", JSON.stringify(browserIds, null, 2));

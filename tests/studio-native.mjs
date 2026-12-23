@@ -27,8 +27,8 @@ async function app(name) {
     host = await rt.host();
   const local = process.argv.includes("--local");
   const origin = local
-      ? pathToFileURL(resolve("release/Positron-Studio", name + ".html")).href
-      : "https://" + name + ".positron.test",
+      ? pathToFileURL(resolve("release/WebSharp-Studio", name + ".html")).href
+      : "https://" + name + ".websharp.test",
     ctx = { origin, doc: uuid() };
   if (!local) {
     await enableTestLoopback(p, [origin]);
@@ -85,7 +85,7 @@ async function app(name) {
       return { ok: true, result: { path }, id: q.id };
     }
     if (q.op === "process.shell")
-      assert.equal(q.params.command, "Write-Output PositronTest");
+      assert.equal(q.params.command, "Write-Output WebSharpTest");
     if (q.op === "network.open") {
       assert.equal(name, "agent");
       assert.deepEqual(Object.keys(q.params).sort(), ["method", "url"]);
@@ -102,9 +102,9 @@ async function app(name) {
   });
   await p.addInitScript(() =>
     addEventListener("message", async (e) => {
-      if (e.data?.bridge === "positron.request")
+      if (e.data?.bridge === "websharp.request")
         postMessage(
-          { ...(await window.testCall(e.data)), bridge: "positron.response" },
+          { ...(await window.testCall(e.data)), bridge: "websharp.response" },
           location.protocol === "file:" ? "/" : location.origin,
         );
     }),
@@ -159,11 +159,11 @@ try {
   await code.close();
   console.log("PASS editor native folder, CRLF writeback, PowerShell PTY");
   const agent = await app("agent");
-  await agent.locator("textarea").fill("/run Write-Output PositronTest");
+  await agent.locator("textarea").fill("/run Write-Output WebSharpTest");
   await click(agent, "发送");
   await agent
     .locator(".tool pre")
-    .filter({ hasText: /PositronTest\s+exit 0/ })
+    .filter({ hasText: /WebSharpTest\s+exit 0/ })
     .waitFor({ state: "attached" });
   console.log("PASS agent native PowerShell through SDK");
   const localModel = createServer(async (req, res) => {
@@ -283,7 +283,7 @@ try {
     );
     assert.equal(media.streams[0].nb_frames, "360");
     assert.equal(media.streams[1].codec_name, "aac");
-    assert.ok(!readdirSync(videoDir).some((f) => f.startsWith("Positron-")));
+    assert.ok(!readdirSync(videoDir).some((f) => f.startsWith("WebSharp-")));
     console.log(
       "PASS native 12 s H264/AAC export, 360 frames, no render folder left",
     );

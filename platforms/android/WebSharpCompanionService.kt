@@ -1,4 +1,4 @@
-package dev.positron.companion
+package dev.websharp.companion
 
 import android.app.Service
 import android.content.Intent
@@ -7,26 +7,26 @@ import android.os.IBinder
 import java.io.File
 
 /**
- * Android Companion Service hosting the shared Positron Rust MobileRuntime via JNI.
+ * Android Companion Service hosting the shared WebSharp Rust MobileRuntime via JNI.
  *
  * Responsibilities:
  * 1. Bridges Storage Access Framework (SAF) `ACTION_OPEN_DOCUMENT_TREE` /
- *    `ACTION_OPEN_DOCUMENT` URIs into Positron `selection:<id>` roots.
+ *    `ACTION_OPEN_DOCUMENT` URIs into WebSharp `selection:<id>` roots.
  * 2. Serves the loopback Companion WebSocket (`ws://127.0.0.1:<port>/companion`)
  *    authenticated by a user-paired token so Android Chrome, Edge, and Opera
- *    (which do not support WebExtensions) run Positron web apps with zero code
- *    changes via `@positron/sdk` (`connect({ companion })`).
- * 3. Serves Firefox Android directly via `dist/positron-firefox.xpi` (`gecko_android`).
- * 4. Optionally pairs over TLS to the user's desktop Positron Supervisor to unlock
+ *    (which do not support WebExtensions) run WebSharp web apps with zero code
+ *    changes via `@websharp/sdk` (`connect({ companion })`).
+ * 3. Serves Firefox Android directly via `dist/websharp-firefox.xpi` (`gecko_android`).
+ * 4. Optionally pairs over TLS to the user's desktop WebSharp Supervisor to unlock
  *    full desktop `proc.start` / `terminal.open` capabilities on mobile.
  */
-class PositronCompanionService : Service() {
+class WebSharpCompanionService : Service() {
 
     private var runtimeHandle: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
-        val homeDir = File(filesDir, "positron").apply { mkdirs() }
+        val homeDir = File(filesDir, "websharp").apply { mkdirs() }
         runtimeHandle = nativeCreate("android", homeDir.absolutePath)
     }
 
@@ -58,7 +58,7 @@ class PositronCompanionService : Service() {
 
     companion object {
         init {
-            System.loadLibrary("positron")
+            System.loadLibrary("websharp")
         }
 
         @JvmStatic

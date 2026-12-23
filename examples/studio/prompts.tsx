@@ -389,7 +389,7 @@ function createSampleLibrary(): PromptLibrary {
       varValues: {
         symptom: "Worker process fails immediately with IO_ERROR on Windows",
         environment: "Windows 11 · PowerShell 7.4",
-        logs: "PositronError: IO_ERROR (CreateProcess error 206)",
+        logs: "WebSharpError: IO_ERROR (CreateProcess error 206)",
       },
       presets: [],
       versions: [
@@ -522,7 +522,7 @@ Rules:
       ],
       varValues: {
         schema: '{ "owner": "string", "deadline": "YYYY-MM-DD | null", "action_items": ["string"] }',
-        raw_text: "Alex will finish the Illustrator export tests by Friday and tag v0.3.2 next week.",
+        raw_text: "Alex will finish the Illustrator export tests by Friday and tag v0.1.0 next week.",
       },
       presets: [],
       versions: [],

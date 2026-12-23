@@ -1,14 +1,14 @@
-# Positron — UI / UX Design
+# WebSharp — UI / UX Design
 
 **版本：1.0 · 2026-12-20**  
-**适用范围：Positron Extension、可信授权界面、管理中心、安装/文档及示例页面**  
+**适用范围：WebSharp Extension、可信授权界面、管理中心、安装/文档及示例页面**  
 **产品依据：[`PRD.md`](PRD.md)**
 
-以已确认的 Midnight / Violet 交互原型为视觉参考。本文件是可直接实现的 UI 规范，不要求第三方 App 使用 Positron 的视觉语言。所有 UI 必须连接真实 Runtime；原型数值只能用于明确标记的测试 fixture，生产环境不可显示伪造的 CPU/GPU 或进程状态。
+以已确认的 Midnight / Violet 交互原型为视觉参考。本文件是可直接实现的 UI 规范，不要求第三方 App 使用 WebSharp 的视觉语言。所有 UI 必须连接真实 Runtime；原型数值只能用于明确标记的测试 fixture，生产环境不可显示伪造的 CPU/GPU 或进程状态。
 
 ## 1. 设计理念
 
-Positron 平时几乎没有存在感。用户使用自己打开的软件网页，仅在授权、诊断、资源监控、进程管理时打开插件。视觉简洁、精密、系统级；参考 Linear 的信息层级、macOS 的设置逻辑、Chrome 扩展的紧凑布局。无应用启动器、自研浏览器 UI、社交、商店、营销浮层或独立桌面控制台。
+WebSharp 平时几乎没有存在感。用户使用自己打开的软件网页，仅在授权、诊断、资源监控、进程管理时打开插件。视觉简洁、精密、系统级；参考 Linear 的信息层级、macOS 的设置逻辑、Chrome 扩展的紧凑布局。无应用启动器、自研浏览器 UI、社交、商店、营销浮层或独立桌面控制台。
 
 - 默认英文 UI，文案集中存放支持 i18n，中文可选。默认跟随浏览器/系统主题，用户可切换 Light/Dark/System。
 - 颜色用于交互与状态，不用高饱和背景堆叠；信息密度适中，重要动作有文本，图标不单独承担含义。
@@ -53,11 +53,11 @@ Positron 平时几乎没有存在感。用户使用自己打开的软件网页�
 
 ### 4.1 布局
 
-360 px 宽度（建议 360–384 px），左右内边距 16 px，垂直间距 16 px；高度随内容，目标 460–560 px，超高纵向滚动。顶部固定 Logo、Positron、Runtime 版本和 Settings 图标；下方按顺序显示连接、当前网站、资源、任务与管理入口。
+360 px 宽度（建议 360–384 px），左右内边距 16 px，垂直间距 16 px；高度随内容，目标 460–560 px，超高纵向滚动。顶部固定 Logo、WebSharp、Runtime 版本和 Settings 图标；下方按顺序显示连接、当前网站、资源、任务与管理入口。
 
 ```text
 ┌──────────────────────────────────┐
-│ [logo] Positron             [⚙] │
+│ [logo] WebSharp             [⚙] │
 │        Runtime 0.1.0             │
 ├──────────────────────────────────┤
 │ ● Runtime connected       [Stop] │
@@ -66,7 +66,7 @@ Positron 平时几乎没有存在感。用户使用自己打开的软件网页�
 │ CURRENT WEBSITE                  │
 │ ┌──────────────────────────────┐ │
 │ │ [icon] Studio          [icon]│ │
-│ │        studio.positron.dev   │ │
+│ │        studio.websharp.dev   │ │
 │ │ Full access granted   Manage │ │
 │ └──────────────────────────────┘ │
 │ LOCAL RESOURCES             Live │
@@ -108,7 +108,7 @@ Popup 的 Stop 不等于静默杀掉所有工作。如果有任务，打开确�
 ```text
              [App icon]
             Connect Studio
-       https://studio.positron.dev
+       https://studio.websharp.dev
  This application requests local runtime access.
 
  ( ) Full access

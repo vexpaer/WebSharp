@@ -1,10 +1,10 @@
-use positron::*;
 use serde_json::json;
+use websharp::*;
 
 #[cfg(windows)]
 fn detect_browsers(cfg: Option<&serde_json::Value>) -> serde_json::Value {
     let registered = |browser: &str| {
-        let key = format!(r"HKCU\Software\{browser}\NativeMessagingHosts\dev.positron.runtime");
+        let key = format!(r"HKCU\Software\{browser}\NativeMessagingHosts\dev.websharp.runtime");
         std::process::Command::new("reg.exe")
             .args(["query", &key])
             .output()
@@ -33,17 +33,17 @@ fn detect_browsers(cfg: Option<&serde_json::Value>) -> serde_json::Value {
     let user_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let exists = |rel: &str| user_home.as_ref().is_some_and(|h| h.join(rel).is_file());
     let chrome = exists(
-        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.positron.runtime.json",
+        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.websharp.runtime.json",
     );
     let edge = exists(
-        "Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.positron.runtime.json",
+        "Library/Application Support/Microsoft Edge/NativeMessagingHosts/dev.websharp.runtime.json",
     );
-    let opera = exists("Library/Application Support/com.operasoftware.Opera/NativeMessagingHosts/dev.positron.runtime.json");
+    let opera = exists("Library/Application Support/com.operasoftware.Opera/NativeMessagingHosts/dev.websharp.runtime.json");
     let firefox = exists(
-        "Library/Application Support/Mozilla/NativeMessagingHosts/dev.positron.runtime.json",
+        "Library/Application Support/Mozilla/NativeMessagingHosts/dev.websharp.runtime.json",
     );
     let safari = cfg.is_some_and(|c| c["safari"] == true)
-        || std::path::Path::new("/Applications/Positron.app").exists();
+        || std::path::Path::new("/Applications/WebSharp.app").exists();
     json!({
         "registered": chrome || edge || firefox || opera || safari,
         "browsers": {
@@ -61,11 +61,11 @@ fn detect_browsers(cfg: Option<&serde_json::Value>) -> serde_json::Value {
 fn detect_browsers(_cfg: Option<&serde_json::Value>) -> serde_json::Value {
     let user_home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let exists = |rel: &str| user_home.as_ref().is_some_and(|h| h.join(rel).is_file());
-    let chrome = exists(".config/google-chrome/NativeMessagingHosts/dev.positron.runtime.json")
-        || exists(".config/chromium/NativeMessagingHosts/dev.positron.runtime.json");
-    let edge = exists(".config/microsoft-edge/NativeMessagingHosts/dev.positron.runtime.json");
-    let opera = exists(".config/opera/NativeMessagingHosts/dev.positron.runtime.json");
-    let firefox = exists(".mozilla/native-messaging-hosts/dev.positron.runtime.json");
+    let chrome = exists(".config/google-chrome/NativeMessagingHosts/dev.websharp.runtime.json")
+        || exists(".config/chromium/NativeMessagingHosts/dev.websharp.runtime.json");
+    let edge = exists(".config/microsoft-edge/NativeMessagingHosts/dev.websharp.runtime.json");
+    let opera = exists(".config/opera/NativeMessagingHosts/dev.websharp.runtime.json");
+    let firefox = exists(".mozilla/native-messaging-hosts/dev.websharp.runtime.json");
     json!({
         "registered": chrome || edge || firefox || opera,
         "browsers": {

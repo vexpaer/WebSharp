@@ -17,7 +17,7 @@
  *
  * Strictly gated behind `sandboxMode === "unsandboxed"`.
  */
-import type { Proc, Session } from "@positron/sdk";
+import type { Proc, Session } from "@websharp/sdk";
 import { L } from "./i18n";
 
 const WIRE_PREFIX = "__WEBSHARP_CU__:";

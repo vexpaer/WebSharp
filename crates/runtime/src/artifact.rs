@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn downloads_resumes_deduplicates_refcounts_and_rejects_bad_hash() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let payload = b"Positron content-addressed binary payload 1234567890!".to_vec();
+        let payload = b"WebSharp content-addressed binary payload 1234567890!".to_vec();
         let sha = format!("{:x}", Sha256::digest(&payload));
         let (url, hits) = spawn_range_server(payload.clone());
 

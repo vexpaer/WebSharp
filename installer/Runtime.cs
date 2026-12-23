@@ -18,8 +18,8 @@ internal sealed class Runtime {
     static readonly bool IsZh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
     static string L(string zh, string en) { return IsZh ? zh : en; }
 
-    internal const string Gecko = "positron@dev.positron.runtime";
-    internal const string Name = "dev.positron.runtime";
+    internal const string Gecko = "websharp@vexpaer.com";
+    internal const string Name = "dev.websharp.runtime";
     internal static readonly string[] Browsers = { "Edge", "Firefox", "Opera", "Chrome" };
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly string root;
@@ -31,7 +31,7 @@ internal sealed class Runtime {
         if (test) ExternalPackage = "";
     }
     internal string Folder(string browser) { return Path.Combine(root, "extensions", browser); }
-    internal const string Xpi = "Positron-Firefox.xpi";
+    internal const string Xpi = "WebSharp-Firefox.xpi";
     internal string FirefoxPackage { get { return Path.Combine(Folder("Firefox"), Xpi); } }
     internal string ExternalPackage = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Xpi);
     internal bool HasPackage {
@@ -94,7 +94,7 @@ internal sealed class Runtime {
             catch { return false; }
         })) {
             if (running == null) return;
-            var cli = Bin("positron");
+            var cli = Bin("websharp");
             Guard(cli);
             var info = new ProcessStartInfo(cli, "shutdown --json") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
             using (var p = Process.Start(info))
@@ -131,7 +131,7 @@ internal sealed class Runtime {
         var install = Config("install");
         Guard(install);
         var config = File.Exists(install) ? json.Deserialize<Map>(File.ReadAllText(install)) :
-            new Map { { "pipe", @"\\.\pipe\positron-" + Guid.NewGuid() }, { "secret", Guid.NewGuid().ToString() + Guid.NewGuid() } };
+            new Map { { "pipe", @"\\.\pipe\websharp-" + Guid.NewGuid() }, { "secret", Guid.NewGuid().ToString() + Guid.NewGuid() } };
         if (!config.ContainsKey("pipe") || !config.ContainsKey("secret"))
             throw new IOException(L("已有安装配置不完整，未覆盖。", "Existing installation config is incomplete and was not overwritten."));
         var all = new HashSet<string>(selected);
@@ -168,14 +168,14 @@ internal sealed class Runtime {
                 }
                 if (!File.Exists(Path.Combine(dest, "manifest.json"))) throw new IOException(L("扩展包不完整", "Extension package is incomplete."));
             }
-            foreach (var exe in new[] { "supervisor", "positron-host", "positron-backend", "positron" })
+            foreach (var exe in new[] { "supervisor", "websharp-host", "websharp-backend", "websharp" })
                 Save(Bin(exe), Bytes(zip.GetEntry("bin/" + exe + ".exe")));
             foreach (var script in new[] { "Start.ps1", "Uninstall.ps1" }) Save(Path.Combine(root, script), Bytes(zip.GetEntry(script)));
         }
         config["browsers"] = all.ToArray(); config["origins"] = ids.Values.ToArray();
         config["opera"] = all.Contains("Opera"); config["firefox"] = all.Contains("Firefox");
         foreach (var path in Registrations.Values) {
-            var host = new Map { { "name", Name }, { "description", "Web# Native Host" }, { "type", "stdio" }, { "path", Bin("positron-host") } };
+            var host = new Map { { "name", Name }, { "description", "Web# Native Host" }, { "type", "stdio" }, { "path", Bin("websharp-host") } };
             if (path == Config(Name)) host["allowed_extensions"] = new[] { Gecko };
             else {
                 var origins = ids.Where(x => (x.Key == "Edge") == (path == Config("edge"))).Select(x => x.Value).ToList();
@@ -186,12 +186,12 @@ internal sealed class Runtime {
         config["autoStart"] = true;
         SaveJson(install, config);
         if (!sandbox) using (var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-            run.SetValue("Positron Supervisor", "\"" + Bin("supervisor") + "\"", RegistryValueKind.String);
+            run.SetValue("WebSharp Supervisor", "\"" + Bin("supervisor") + "\"", RegistryValueKind.String);
         if (!sandbox) foreach (var pair in Registrations)
             using (var key = Registry.CurrentUser.CreateSubKey(pair.Key)) key.SetValue("", pair.Value, RegistryValueKind.String);
     }
     internal bool Doctor() {
-        var info = new ProcessStartInfo(Bin("positron"), "doctor --json") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        var info = new ProcessStartInfo(Bin("websharp"), "doctor --json") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
         using (var p = Process.Start(info)) return p.WaitForExit(3000) && p.ExitCode == 0;
     }
     internal void Start() {

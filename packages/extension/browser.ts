@@ -20,10 +20,10 @@ export async function protectStorage() {
 }
 
 export function bridgeName() {
-  const scope = globalThis as typeof globalThis & { positronDoc?: string };
+  const scope = globalThis as typeof globalThis & { websharpDoc?: string };
   return usesIsolatedDocToken
-    ? "positron.web:" + (scope.positronDoc ??= crypto.randomUUID())
-    : "positron.web";
+    ? "websharp.web:" + (scope.websharpDoc ??= crypto.randomUUID())
+    : "websharp.web";
 }
 
 export function openConsent(windowId: number) {
@@ -44,11 +44,11 @@ export async function current(tabId: number) {
       func: () => {
         if (self !== top) return null;
         const scope = globalThis as typeof globalThis & {
-          positronDoc?: string;
+          websharpDoc?: string;
         };
         return {
           href: location.href,
-          doc: (scope.positronDoc ??= crypto.randomUUID()),
+          doc: (scope.websharpDoc ??= crypto.randomUUID()),
         };
       },
     });
@@ -74,11 +74,11 @@ export function senderFrame(port: chrome.runtime.Port): Frame | undefined {
   const sender = port.sender,
     tab = sender?.tab,
     doc = usesIsolatedDocToken
-      ? /^positron\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
+      ? /^websharp\.web:([a-f0-9-]{36})$/.exec(port.name)?.[1]
       : sender?.documentId,
     origin = siteKey(sender?.url);
   if (
-    (!usesIsolatedDocToken && port.name !== "positron.web") ||
+    (!usesIsolatedDocToken && port.name !== "websharp.web") ||
     sender?.id !== chrome.runtime.id ||
     !tab?.id ||
     tab.incognito ||

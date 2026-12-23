@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
-use positron::*;
 use serde_json::Value;
 use std::path::Path;
+use websharp::*;
 
 fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
     let Some(first) = args.first() else {
@@ -16,13 +16,11 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
         return c["safari"] == true
             && args
                 .get(1)
-                .is_some_and(|id| id == "dev.positron.runtime.SafariExtension");
+                .is_some_and(|id| id == "dev.websharp.runtime.SafariExtension");
     }
     c["firefox"] == true
         && Path::new(first) == manifest
-        && args
-            .get(1)
-            .is_some_and(|id| id == "positron@dev.positron.runtime")
+        && args.get(1).is_some_and(|id| id == "websharp@vexpaer.com")
 }
 
 fn main() -> Result<()> {
@@ -31,7 +29,7 @@ fn main() -> Result<()> {
         permitted(
             &c,
             &std::env::args().skip(1).collect::<Vec<_>>(),
-            &home().join("config/dev.positron.runtime.json")
+            &home().join("config/dev.websharp.runtime.json")
         ),
         "DENIED"
     );
@@ -69,10 +67,10 @@ fn main() -> Result<()> {
 #[test]
 fn checks_browser_identity() {
     let path = Path::new("host.json");
-    let ff = ["host.json".into(), "positron@dev.positron.runtime".into()];
+    let ff = ["host.json".into(), "websharp@vexpaer.com".into()];
     let sf = [
         "--safari".into(),
-        "dev.positron.runtime.SafariExtension".into(),
+        "dev.websharp.runtime.SafariExtension".into(),
     ];
     let c = serde_json::json!({"origins":["chrome-extension://a/"],"firefox":true,"safari":true});
     assert!(permitted(&c, &ff, path));

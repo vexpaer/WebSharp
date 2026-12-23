@@ -1,4 +1,4 @@
-import { autoConnect, connect, type Session, type Job } from "@positron/sdk";
+import { autoConnect, connect, type Session, type Job } from "@websharp/sdk";
 import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
@@ -14,7 +14,7 @@ function Example() {
     [rows, items] = useState<string[]>([]),
     [cursor, next] = useState<string>(),
     [text, edit] = useState(""),
-    [exe, program] = useState(lab ? "positron-backend.exe" : "python"),
+    [exe, program] = useState(lab ? "websharp-backend.exe" : "python"),
     [args, params] = useState(
       '["-u","-c","print(sum(i*i for i in range(1000000)))"]',
     ),

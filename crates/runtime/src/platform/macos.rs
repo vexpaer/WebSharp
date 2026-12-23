@@ -123,7 +123,7 @@ pub fn spawn_seatbelt(
     .stderr(Stdio::piped());
 
     // SAFETY: `setpgid(0, 0)` is async-signal-safe and places the sandboxed
-    // child into its own process group so Positron can terminate the entire tree.
+    // child into its own process group so WebSharp can terminate the entire tree.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setpgid(0, 0) != 0 {

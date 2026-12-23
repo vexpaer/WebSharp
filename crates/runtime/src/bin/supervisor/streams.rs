@@ -3,7 +3,6 @@
 //! plane via sharded locks and per-app quotas.
 use super::*;
 use futures_util::{SinkExt, StreamExt};
-use positron::pb2::{Frame, Kind, DEFAULT_INITIAL_CREDIT, MAX_FRAME_PAYLOAD};
 use std::{
     fs::OpenOptions,
     io::{Seek, SeekFrom},
@@ -22,6 +21,7 @@ use tokio_tungstenite::{
         Message,
     },
 };
+use websharp::pb2::{Frame, Kind, DEFAULT_INITIAL_CREDIT, MAX_FRAME_PAYLOAD};
 
 pub const MAX_STREAMS: usize = 256;
 pub const MAX_STREAMS_PER_APP: usize = 256;
@@ -118,7 +118,7 @@ pub struct DataPlane {
     pub tickets: Arc<Mutex<Map<Ticket>>>,
     pub mux_tickets: Arc<Mutex<Map<MuxTicket>>>,
     pub commit_lock: Arc<RwLock<()>>,
-    pub handles: Arc<positron::handles::HandleStore<permissions::Scope>>,
+    pub handles: Arc<websharp::handles::HandleStore<permissions::Scope>>,
     pub quotas: Arc<Mutex<QuotaState>>,
 }
 
@@ -313,7 +313,7 @@ pub fn serve(tcp: TcpListener, data: DataPlane) {
     thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
-            .thread_name("positron-data")
+            .thread_name("websharp-data")
             .build()
             .expect("tokio data runtime");
         rt.block_on(async move {

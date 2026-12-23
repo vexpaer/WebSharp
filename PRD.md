@@ -1,4 +1,4 @@
-# Positron — Product Requirements
+# WebSharp — Product Requirements
 
 **版本：1.2 · 2026-12-20**  
 **当前交付：浏览器扩展 + 本地 Runtime + Web SDK + 示例网页**  
@@ -10,9 +10,9 @@
 
 ## 1. 产品定义
 
-Positron 是面向任意软件类别的通用 Web App 本地运行平台。用户安装一次 Positron 后，独立网站可以通过统一 JavaScript SDK 使用本机能力；网页承担 UI 和应用入口，原生后端承担适合本机执行的业务、计算、设备访问与渲染。应用可选择纯 Web、纯原生后端或混合模式，不限定业务类型、技术栈、模型供应商。
+WebSharp 是面向任意软件类别的通用 Web App 本地运行平台。用户安装一次 WebSharp 后，独立网站可以通过统一 JavaScript SDK 使用本机能力；网页承担 UI 和应用入口，原生后端承担适合本机执行的业务、计算、设备访问与渲染。应用可选择纯 Web、纯原生后端或混合模式，不限定业务类型、技术栈、模型供应商。
 
-最终愿景是让 URL 成为通用软件入口，并可通过自带 Positron 能力的浏览器消除普通扩展的剩余平台限制。当前交付只包含现有浏览器中的扩展与共享 Runtime；不开发自研浏览器、App Launcher、应用商店、统一桌面、强制云账号或独立桌面客户端。应用的原生依赖允许按需下载或复用已安装组件；无需分别安装应用壳不等于无需下载软件代码、模型、驱动。
+最终愿景是让 URL 成为通用软件入口，并可通过自带 WebSharp 能力的浏览器消除普通扩展的剩余平台限制。当前交付只包含现有浏览器中的扩展与共享 Runtime；不开发自研浏览器、App Launcher、应用商店、统一桌面、强制云账号或独立桌面客户端。应用的原生依赖允许按需下载或复用已安装组件；无需分别安装应用壳不等于无需下载软件代码、模型、驱动。
 
 ### 1.1 不可妥协的原则
 
@@ -30,7 +30,7 @@ Positron 是面向任意软件类别的通用 Web App 本地运行平台。用�
 
 ### 1.2 平台责任
 
-假定应用开发者已有合法可用的业务引擎和 UI，若 Positron 仍造成原生功能缺失、硬件利用下降或不可接受的性能损耗，即为平台缺口。UI 美术与交互复刻、业务算法、第三方源码/协议/许可证、操作系统或设备本身不具备的能力属于外部前置条件。应用不是由平台自动移植；启动已有原生程序与将其 UI 移植到网页是不同兼容级别。
+假定应用开发者已有合法可用的业务引擎和 UI，若 WebSharp 仍造成原生功能缺失、硬件利用下降或不可接受的性能损耗，即为平台缺口。UI 美术与交互复刻、业务算法、第三方源码/协议/许可证、操作系统或设备本身不具备的能力属于外部前置条件。应用不是由平台自动移植；启动已有原生程序与将其 UI 移植到网页是不同兼容级别。
 
 扩展无法在网页中直接嵌入某些原生 GPU 表面时，必须允许从 URL 启动独立原生窗口并管理其进程；不得将其宣称为已实现浏览器内无损合成。未达标的路径要记录真实差距和替代方式，不承诺一次交付解决所有操作系统及浏览器限制。
 
@@ -50,7 +50,7 @@ Positron 是面向任意软件类别的通用 Web App 本地运行平台。用�
 3. 用户打开数据、图像或科研网页，前端调用本机程序读取大文件、启动计算、调用设备、返回结果或低频预览；数据保持本地，除非应用主动选择联网。
 4. 用户启动长任务或后台服务，关闭网页或整个浏览器后任务继续；重开页面恢复任务状态、输出与控制。停止调用与停止进程是不同操作。
 5. 用户从插件查看本机运行情况、授权来源、正在运行的进程和真实资源占用，可撤销站点后续调用权或独立停止任务。
-6. 新的第三方网站只发布网页和可选原生后端，复用已安装的 Positron，不要求修改核心或重新安装另一套运行时。
+6. 新的第三方网站只发布网页和可选原生后端，复用已安装的 WebSharp，不要求修改核心或重新安装另一套运行时。
 
 ## 4. 通用架构与能力契约
 
@@ -188,6 +188,6 @@ for await (const event of task.events()) render(event);
 - [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)、[Message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging)、[Extension service worker lifecycle](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle)
 - [VS Code Web](https://code.visualstudio.com/docs/remote/vscode-web)、[Web Extensions](https://code.visualstudio.com/api/extension-guides/web-extensions)
 - [NVIDIA CUDA Graphics Interoperability](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/graphics-interop.html)
-- [Positron IDE](https://github.com/posit-dev/positron)：同名产品存在，公开分发前需检查命名及商标；当前保留指定项目名。
+- [WebSharp IDE](https://github.com/posit-dev/websharp)：同名产品存在，公开分发前需检查命名及商标；当前保留指定项目名。
 
 本版取代 v1.1 中的分阶段交付、应用启动器及自研浏览器当前工作项。保留完整软件生态愿景、原生兼容责任、性能目标和最低授权边界。

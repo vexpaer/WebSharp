@@ -8,7 +8,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "skipLibCheck": true,
-    "paths": { "@positron/sdk": ["./packages/web-sdk/index.ts"] }
+    "paths": { "@websharp/sdk": ["./packages/web-sdk/index.ts"] }
   },
   "include": ["packages", "examples"]
 }

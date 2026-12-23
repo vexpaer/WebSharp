@@ -1,9 +1,9 @@
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import { type AgentPrefs, type Thread, DEFAULT_PREFS } from "./agentTypes";
 import { L } from "./i18n";
 
 const PREFS_KEY = "agent.prefs.v1";
-const INDEX_FILE = "positron-agent-threads.json";
+const INDEX_FILE = "websharp-agent-threads.json";
 
 export type DiskBundle = {
   version: 1;

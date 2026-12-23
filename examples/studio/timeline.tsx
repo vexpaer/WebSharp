@@ -99,11 +99,11 @@ export function Timeline({
                 style={{ width: pct(lengthOf(c)) }}
                 className={id === c.id ? "on" : ""}
                 onDragStart={(e) =>
-                  e.dataTransfer.setData("application/positron-clip", String(i))
+                  e.dataTransfer.setData("application/websharp-clip", String(i))
                 }
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
-                  const n = e.dataTransfer.getData("application/positron-clip");
+                  const n = e.dataTransfer.getData("application/websharp-clip");
                   if (n) move(+n, i);
                 }}
                 onClick={(e) => {

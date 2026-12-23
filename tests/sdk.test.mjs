@@ -60,7 +60,7 @@ test("compute threshold is inclusive and does not override acceptance status", a
   ]) {
     const row = {
       directSamples: [{ throughput: 100 }],
-      positronSamples: [{ throughput }],
+      websharpSamples: [{ throughput }],
       monitoredSamples: [{ throughput }],
       status: "INCONCLUSIVE",
     };

@@ -31,7 +31,7 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn execute_handle_io(
-    handles: &positron::handles::HandleStore<Scope>,
+    handles: &websharp::handles::HandleStore<Scope>,
     conn: &str,
     op: &str,
     p: &V,
@@ -88,8 +88,8 @@ impl State {
         app: &str,
         r: &V,
         writable: bool,
-    ) -> Result<(PathBuf, positron::pathref::PathRoot)> {
-        use positron::pathref::{self, PathRef, PathRoot};
+    ) -> Result<(PathBuf, websharp::pathref::PathRoot)> {
+        use websharp::pathref::{self, PathRef, PathRoot};
         let pref = PathRef::parse(r)?;
         if writable {
             ensure!(!pref.is_read_only(), "ACCESS_DENIED");
@@ -254,16 +254,16 @@ impl State {
         }
         match op {
             "artifact.ensure" => {
-                let req_art = positron::artifact::ArtifactRequest::parse(p)?;
-                positron::artifact::ensure_artifact(
+                let req_art = websharp::artifact::ArtifactRequest::parse(p)?;
+                websharp::artifact::ensure_artifact(
                     &home(),
                     app,
                     &req_art,
-                    positron::artifact::DEFAULT_MAX_STORE_BYTES,
+                    websharp::artifact::DEFAULT_MAX_STORE_BYTES,
                 )
             }
-            "artifact.remove" => positron::artifact::remove_artifact(&home(), app, s(p, "sha256")?),
-            "artifact.list" => positron::artifact::list_artifacts(&home(), app),
+            "artifact.remove" => websharp::artifact::remove_artifact(&home(), app, s(p, "sha256")?),
+            "artifact.list" => websharp::artifact::list_artifacts(&home(), app),
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
             "environment.inspect" => Ok(
@@ -293,20 +293,20 @@ impl State {
                     None
                 };
                 let sandbox_mode = match session["sandboxMode"].as_str() {
-                    Some("unsandboxed") => positron::platform::SandboxMode::Unsandboxed,
-                    _ => positron::platform::SandboxMode::Sandbox,
+                    Some("unsandboxed") => websharp::platform::SandboxMode::Unsandboxed,
+                    _ => websharp::platform::SandboxMode::Sandbox,
                 };
                 let sandbox_spec = if sandbox_mode.is_sandboxed() {
-                    let app_dir = positron::pathref::app_storage_dir(&home(), app, "data")?;
-                    let cache_dir = positron::pathref::app_storage_dir(&home(), app, "cache")?;
-                    let artifacts_dir = positron::artifact::artifacts_root(&home())?;
+                    let app_dir = websharp::pathref::app_storage_dir(&home(), app, "data")?;
+                    let cache_dir = websharp::pathref::app_storage_dir(&home(), app, "cache")?;
+                    let artifacts_dir = websharp::artifact::artifacts_root(&home())?;
                     let selections = self
                         .selections
                         .get(conn)
                         .map(|items| {
                             items
                                 .iter()
-                                .map(|item| positron::platform::SandboxGrant {
+                                .map(|item| websharp::platform::SandboxGrant {
                                     path: item.path.clone(),
                                     writable: item.access != "read",
                                 })
@@ -318,7 +318,7 @@ impl State {
                         .get(app)
                         .and_then(|g| g["policies"]["network"].as_str())
                         != Some("deny");
-                    Some(positron::platform::SandboxSpec {
+                    Some(websharp::platform::SandboxSpec {
                         app_key: app.to_owned(),
                         mode: sandbox_mode,
                         app_dir,
@@ -450,7 +450,7 @@ impl State {
                 execute_handle_io(&self.data.handles, conn, op, p)
             }
             "fs.open" => {
-                let mode = positron::handles::OpenMode::parse(s(p, "mode")?)?;
+                let mode = websharp::handles::OpenMode::parse(s(p, "mode")?)?;
                 let (path, _) = self.resolve_path_ref(conn, app, &p["ref"], mode.is_writable())?;
                 let weak = self.track_handle_grant(conn, Scope::FILES);
                 self.data.handles.open(conn, &path, mode, weak, handles)

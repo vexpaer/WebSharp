@@ -1,6 +1,6 @@
 ---
 name: websharp-dev
-description: Build new Web# (Positron) local-capable HTML apps or migrate Electron, Tauri, Python, and CLI tools into standalone single-HTML Web# apps using @positron/sdk, PathRef, OS sandbox rules, and Ed25519 signing.
+description: Build new Web# (WebSharp) local-capable HTML apps or migrate Electron, Tauri, Python, and CLI tools into standalone single-HTML Web# apps using @websharp/sdk, PathRef, OS sandbox rules, and Ed25519 signing.
 ---
 
 # Web# App Development & Migration Skill
@@ -10,8 +10,8 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 ## Core Architecture & Non-Negotiable Redlines
 
 1. **Frozen Protocol v2 & Stable Identifiers**:
-   - The SDK package name is `@positron/sdk` (local workspace or vendored SDK; exports `probe`, `connect`, `autoConnect`, `PositronError`).
-   - Do **NOT** rename internal protocol names (`positron.request`, `positron.response`, `dev.positron.runtime`, `PositronError` error codes).
+   - The SDK package name is `@websharp/sdk` (local workspace or vendored SDK; exports `probe`, `connect`, `autoConnect`, `WebSharpError`).
+   - Do **NOT** rename internal protocol names (`websharp.request`, `websharp.response`, `dev.websharp.runtime`, `WebSharpError` error codes).
    - Check optional features dynamically via `session.has("capability.name")` instead of branching on version numbers.
 2. **OS Kernel Sandbox by Default**:
    - Every site starts in `sandboxMode: "sandbox"` (Windows AppContainer / macOS App Sandbox / Linux Landlock).
@@ -20,8 +20,8 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 3. **Progressive Enhancement**:
    - Apps MUST work cleanly in a plain browser without Web# installed (e.g., IndexedDB drafts, File API downloads, Canvas/WebAudio), and upgrade seamlessly when `autoConnect()` or `connect()` succeeds.
 4. **Zero-Intrusion Extension Detection**:
-   - Importing `@positron/sdk` automatically announces passive presence to the Web# extension so the toolbar icon lights up without extra markup.
-   - If the app **lazy-loads** `@positron/sdk` only on button click, optionally add `<meta name="websharp" content="v2">` in `<head>` so the extension recognizes the page immediately on load.
+   - Importing `@websharp/sdk` automatically announces passive presence to the Web# extension so the toolbar icon lights up without extra markup.
+   - If the app **lazy-loads** `@websharp/sdk` only on button click, optionally add `<meta name="websharp" content="v2">` in `<head>` so the extension recognizes the page immediately on load.
 5. **Security Hygiene**:
    - Never persist raw API keys or secrets into `localStorage`.
    - Never pass untrusted user input directly into shell command strings; prefer `executable` + `args` arrays.
@@ -29,7 +29,7 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 
 ---
 
-## Verified `@positron/sdk` API Surface (Do NOT Invent Methods)
+## Verified `@websharp/sdk` API Surface (Do NOT Invent Methods)
 
 ### Connection & Lifecycle
 - `probe(options?: ConnectOptions): Promise<ProbeResult>` — Side-effect-free millisecond check (`available`, `extensionInstalled`, `hostConnected`, `sandboxMode`, `capabilities`, `identity`).
@@ -95,7 +95,7 @@ type PathRef = {
 3. **Single-HTML Script Escaping**:
    - When inlining bundled JS into `<script>...</script>`, always replace `/<\/script/gi` with `"<\\/script"`.
 4. **Canonical Error Handling**:
-   - Check `err instanceof PositronError` and branch on `err.code` (`NOT_CONNECTED`, `HOST_MISSING`, `USER_GESTURE_REQUIRED`, `INACTIVE_TAB`, `DENIED`, `SANDBOX_RESTRICTED`, `CANCELLED`, `BUSY`, `SESSION_EXPIRED`, `REVOKED`, `TOOL_MISSING`, `NOT_FOUND`, `IO_ERROR`). Display `err.message` for diagnostics.
+   - Check `err instanceof WebSharpError` and branch on `err.code` (`NOT_CONNECTED`, `HOST_MISSING`, `USER_GESTURE_REQUIRED`, `INACTIVE_TAB`, `DENIED`, `SANDBOX_RESTRICTED`, `CANCELLED`, `BUSY`, `SESSION_EXPIRED`, `REVOKED`, `TOOL_MISSING`, `NOT_FOUND`, `IO_ERROR`). Display `err.message` for diagnostics.
 
 ---
 
@@ -106,7 +106,7 @@ type PathRef = {
 3. Test both **without extension** (pure browser fallback) and **with Web# connected** (sandboxed `app` + `selection:*` + `proc` + `network`).
 4. For public single-HTML releases, sign with Ed25519 so updates and file moves keep user grants and `root: "app"` data:
    ```bash
-   positron keygen --out dev.key
-   positron sign dist/app.html --key dev.key --app-id com.example.myapp
-   positron verify dist/app.html
+   websharp keygen --out dev.key
+   websharp sign dist/app.html --key dev.key --app-id com.example.myapp
+   websharp verify dist/app.html
    ```

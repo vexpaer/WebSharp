@@ -4,7 +4,7 @@ use super::*;
 
 static OPERATIONS: std::sync::LazyLock<std::collections::BTreeMap<&'static str, &'static V>> =
     std::sync::LazyLock::new(|| {
-        positron::REQUEST_SCHEMA["properties"]["op"]["oneOf"]
+        websharp::REQUEST_SCHEMA["properties"]["op"]["oneOf"]
             .as_array()
             .unwrap()
             .iter()
@@ -147,7 +147,7 @@ fn parse_signed_origin(origin: &str) -> Option<(&str, &str)> {
     let (fp, app_id) = rest.split_once(':')?;
     if fp.len() == 16
         && fp.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        && positron::identity::valid_app_id(app_id)
+        && websharp::identity::valid_app_id(app_id)
     {
         Some((fp, app_id))
     } else {
@@ -187,19 +187,19 @@ fn resolve_site(origin: &str, allow_signed_key: bool) -> Result<ResolvedSite> {
         }
         "file" => {
             ensure!(origin == url.as_str() && os::local_document(&url), "DENIED");
-            let path = positron::identity::file_url_to_path(&url)?;
-            match positron::identity::inspect_local_file(&path) {
-                Ok(id @ positron::identity::LocalIdentity::Signed { .. }) => Ok(ResolvedSite {
+            let path = websharp::identity::file_url_to_path(&url)?;
+            match websharp::identity::inspect_local_file(&path) {
+                Ok(id @ websharp::identity::LocalIdentity::Signed { .. }) => Ok(ResolvedSite {
                     grant_origin: id.signed_grant_origin().unwrap(),
                     identity: id.to_json(),
                     invalid_signature: false,
                 }),
-                Ok(id @ positron::identity::LocalIdentity::Unsigned { .. }) => Ok(ResolvedSite {
+                Ok(id @ websharp::identity::LocalIdentity::Unsigned { .. }) => Ok(ResolvedSite {
                     grant_origin: origin.to_owned(),
                     identity: id.to_json(),
                     invalid_signature: false,
                 }),
-                Ok(id @ positron::identity::LocalIdentity::InvalidSignature { .. }) => {
+                Ok(id @ websharp::identity::LocalIdentity::InvalidSignature { .. }) => {
                     Ok(ResolvedSite {
                         grant_origin: origin.to_owned(),
                         identity: id.to_json(),
@@ -359,7 +359,7 @@ impl State {
                 p.as_object().is_some_and(|fields| fields.len() == 1),
                 "INVALID_ARGUMENT"
             );
-            let sandbox_mode = positron::platform::SandboxMode::parse(s(p, "sandboxMode")?)?;
+            let sandbox_mode = websharp::platform::SandboxMode::parse(s(p, "sandboxMode")?)?;
             let mut grant = self
                 .grants
                 .get(&app)
@@ -667,8 +667,8 @@ impl State {
         // Explicit `root: "host"` is strictly forbidden in Sandbox Mode (even under full access).
         if sandboxed && (group == "files" || group == "monitor") {
             let explicit_host = |v: &V| {
-                positron::pathref::PathRef::parse(v)
-                    .is_ok_and(|r| r.root == positron::pathref::PathRoot::Host && !r.legacy_host)
+                websharp::pathref::PathRef::parse(v)
+                    .is_ok_and(|r| r.root == websharp::pathref::PathRoot::Host && !r.legacy_host)
             };
             if explicit_host(&p["ref"]) || explicit_host(&p["from"]) || explicit_host(&p["to"]) {
                 bail!("SANDBOX_RESTRICTED");
@@ -715,7 +715,7 @@ impl State {
         if op == "artifact.ensure" && !content_changed {
             if let Some(sha) = p["sha256"].as_str() {
                 let lower = sha.to_ascii_lowercase();
-                if positron::artifact::is_cached(&home(), &lower) {
+                if websharp::artifact::is_cached(&home(), &lower) {
                     return Ok(Vec::new());
                 }
             }
@@ -731,16 +731,16 @@ impl State {
         // are auto-authorized in basic mode unless files are denied or unsigned content changed.
         if (group == "files" || group == "monitor") && op != "fs.select" && !content_changed {
             let app_owned = if op == "fs.move" {
-                positron::pathref::PathRef::parse(&p["from"]).is_ok_and(|r| r.is_app_owned())
-                    && positron::pathref::PathRef::parse(&p["to"]).is_ok_and(|r| r.is_app_owned())
+                websharp::pathref::PathRef::parse(&p["from"]).is_ok_and(|r| r.is_app_owned())
+                    && websharp::pathref::PathRef::parse(&p["to"]).is_ok_and(|r| r.is_app_owned())
             } else {
-                positron::pathref::PathRef::parse(&p["ref"]).is_ok_and(|r| r.is_app_owned())
+                websharp::pathref::PathRef::parse(&p["ref"]).is_ok_and(|r| r.is_app_owned())
             };
             if app_owned {
                 return Ok(Vec::new());
             }
             if op != "fs.move" {
-                if let Ok(pref) = positron::pathref::PathRef::parse(&p["ref"]) {
+                if let Ok(pref) = websharp::pathref::PathRef::parse(&p["ref"]) {
                     if pref.is_read_only() {
                         let writing = matches!(op, "fs.write.open" | "fs.mkdir" | "fs.remove")
                             || (op == "fs.open" && p["mode"] != "read");
@@ -1016,7 +1016,7 @@ mod tests {
     #[test]
     fn unsigned_file_identity_migrates_by_hash_and_downgrades_on_change() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
-        let dir = std::env::temp_dir().join(format!("positron-unsigned-{}", id()));
+        let dir = std::env::temp_dir().join(format!("websharp-unsigned-{}", id()));
         fs::create_dir_all(&dir)?;
         let file_a = dir.join("app-a.html");
         let file_b = dir.join("app-b.html");
@@ -1101,22 +1101,22 @@ mod tests {
     #[test]
     fn signed_file_inherits_grants_across_paths_and_versions_and_rejects_tampering() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
-        let dir = std::env::temp_dir().join(format!("positron-signed-{}", id()));
+        let dir = std::env::temp_dir().join(format!("websharp-signed-{}", id()));
         fs::create_dir_all(&dir)?;
-        let key_json = positron::identity::generate_keypair_json();
+        let key_json = websharp::identity::generate_keypair_json();
         let priv_key = key_json["secretKey"].as_str().unwrap();
 
         let v1_path = dir.join("agent-v1.html");
         let v2_path = dir.join("agent-v2.html");
-        let v1_signed = positron::identity::sign_html_bytes(
+        let v1_signed = websharp::identity::sign_html_bytes(
             b"<!doctype html><html><body>Agent v1</body></html>",
             priv_key,
-            "dev.positron.agent",
+            "dev.websharp.agent",
         )?;
-        let v2_signed = positron::identity::sign_html_bytes(
+        let v2_signed = websharp::identity::sign_html_bytes(
             b"<!doctype html><html><body>Agent v2 upgraded</body></html>",
             priv_key,
-            "dev.positron.agent",
+            "dev.websharp.agent",
         )?;
         fs::write(&v1_path, &v1_signed)?;
         fs::write(&v2_path, &v2_signed)?;
@@ -1145,7 +1145,7 @@ mod tests {
         )?;
         assert_eq!(info_v2["mode"], "full");
         assert_eq!(info_v2["identity"]["mode"], "signed");
-        assert_eq!(info_v2["identity"]["appId"], "dev.positron.agent");
+        assert_eq!(info_v2["identity"]["appId"], "dev.websharp.agent");
 
         // Tampering with 1 byte immediately rejects session.open and flags session.probe
         let mut tampered = v2_signed.clone();
@@ -1176,7 +1176,7 @@ mod tests {
     #[test]
     fn sandbox_mode_defaults_blocks_explicit_host_and_downgrades_on_change() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
-        let dir = std::env::temp_dir().join(format!("positron-sandbox-{}", id()));
+        let dir = std::env::temp_dir().join(format!("websharp-sandbox-{}", id()));
         fs::create_dir_all(&dir)?;
         let file = dir.join("app.html");
         fs::write(&file, b"<!doctype html><html><body>v1</body></html>")?;

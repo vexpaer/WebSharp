@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 
-with tempfile.TemporaryDirectory(prefix="positron-firefox-") as profile:
+with tempfile.TemporaryDirectory(prefix="websharp-firefox-") as profile:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="positron-firefox-") as profile:
             assert receive()["applicationType"] == "gecko"
             print(call("WebDriver:NewSession", {})["capabilities"]["browserVersion"])
             result = call("Addon:Install", {"path": str(pathlib.Path("dist/firefox").resolve()), "temporary": True})
-            assert result["value"] == "positron@dev.positron.runtime", result
+            assert result["value"] == "websharp@vexpaer.com", result
             print("PASS Firefox temporary extension", result)
             call("Marionette:Quit", {"flags": ["eForceQuit"]})
     finally:

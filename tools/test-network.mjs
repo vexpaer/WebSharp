@@ -1,5 +1,5 @@
 // Only the dedicated Chromium test contexts use this. Chromium 148 separates
-// loopback (Positron's WebSocket) from access to other local network devices.
+// loopback (WebSharp's WebSocket) from access to other local network devices.
 export async function enableTestLoopback(page, origins) {
   const browser = page.context().browser();
   const supported = await page.evaluate(async () => {

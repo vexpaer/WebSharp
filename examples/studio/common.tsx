@@ -8,7 +8,7 @@ import {
   type ComponentType,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { autoConnect, connect, type Session } from "@positron/sdk";
+import { autoConnect, connect, type Session } from "@websharp/sdk";
 import { get, set } from "idb-keyval";
 import {
   Sparkles,

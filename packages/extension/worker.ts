@@ -81,7 +81,7 @@ const credentials = (async () => {
   return { profile, token };
 })();
 function native() {
-  const port = chrome.runtime.connectNative("dev.positron.runtime");
+  const port = chrome.runtime.connectNative("dev.websharp.runtime");
   const pending = new Map<
     string,
     { resolve: (v: any) => void; reject: (e: Error) => void }
@@ -197,7 +197,7 @@ function paint() {
   void chrome.action.setIcon({
     path: { 16: state + "16.png", 32: state + "32.png", 48: state + "48.png" },
   });
-  void chrome.action.setTitle({ title: "Positron · " + label });
+  void chrome.action.setTitle({ title: "WebSharp · " + label });
 }
 function statusChanged() {
   // Usually no settings page is open. Send only an invalidation, never site data.
@@ -386,7 +386,7 @@ function connectPanel(port: chrome.runtime.Port) {
   });
 }
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name === "positron.decision") return connectPanel(port);
+  if (port.name === "websharp.decision") return connectPanel(port);
   const frame = senderFrame(port);
   if (!frame) return port.disconnect();
   const { origin, doc } = frame;
@@ -403,7 +403,7 @@ chrome.runtime.onConnect.addListener((port) => {
     host = undefined;
     sessionId = "";
     opening = undefined;
-    if (!closed) port.postMessage({ bridge: "positron.state", refresh });
+    if (!closed) port.postMessage({ bridge: "websharp.state", refresh });
   }
   const peer = { origin, grantOrigin: undefined as string | undefined, reset };
   peers.set(doc, peer);
@@ -454,7 +454,7 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     const reply = (obj: Args) => {
       if (!closed)
-        port.postMessage({ bridge: "positron.response", id: m.id, ...obj });
+        port.postMessage({ bridge: "websharp.response", id: m.id, ...obj });
     };
     if (requests.has(m.id) || requests.size >= 32) {
       reply({ ok: false, error: { code: "BUSY" } });
@@ -577,7 +577,7 @@ chrome.runtime.onConnect.addListener((port) => {
       } catch (e) {
         const challenge = (e as { challenge?: Challenge }).challenge;
         if (!challenge?.revision) throw e;
-        port.postMessage({ bridge: "positron.pending", id: m.id });
+        port.postMessage({ bridge: "websharp.pending", id: m.id });
         const decision = await promptUser(
           frame,
           m.op,

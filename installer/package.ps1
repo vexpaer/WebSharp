@@ -4,9 +4,9 @@ node build.mjs
 if ($LASTEXITCODE) {throw 'Web build failed'}
 cargo build --workspace --release --locked
 if ($LASTEXITCODE) {throw 'Rust build failed'}
-$out='release\Positron-Windows-x64'
+$out='release\WebSharp-Windows-x64'
 New-Item -ItemType Directory -Path "$out\bin" -Force | Out-Null
-foreach ($exe in 'positron','supervisor','positron-host','positron-backend') {Copy-Item -LiteralPath "target\release\$exe.exe" -Destination "$out\bin" -Force}
+foreach ($exe in 'websharp','supervisor','websharp-host','websharp-backend') {Copy-Item -LiteralPath "target\release\$exe.exe" -Destination "$out\bin" -Force}
 Copy-Item -LiteralPath installer\Install.ps1,installer\Start.ps1,installer\Uninstall.ps1,README.md -Destination $out -Force
 Copy-Item -LiteralPath dist\extension,dist\examples -Destination $out -Recurse -Force
 New-Item -ItemType Directory -Path "$out\docs" -Force | Out-Null

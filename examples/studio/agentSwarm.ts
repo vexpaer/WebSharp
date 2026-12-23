@@ -9,7 +9,7 @@
  *   `post` / `@mention` follow-up instructions, `kill`), coordinating parallel
  *   workers just like Antigravity's Swarm mode.
  */
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import {
   type DiffInfo,
   type Msg,

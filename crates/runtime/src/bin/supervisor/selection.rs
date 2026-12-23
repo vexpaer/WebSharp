@@ -141,7 +141,7 @@ impl Selection {
     }
 
     pub fn resolve_rel(&self, rel: &str) -> Result<PathBuf> {
-        let norm = positron::pathref::normalize_rel_path(rel)?;
+        let norm = websharp::pathref::normalize_rel_path(rel)?;
         if !self.directory {
             ensure!(norm.as_os_str().is_empty(), "DENIED");
             return Ok(self.path.clone());

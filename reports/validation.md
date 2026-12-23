@@ -21,7 +21,7 @@
 
 [原始结果](benchmark.json) 为开发构建，PyTorch 2.9.1+cu130。每组进行 2048 × 2048 FP32 矩阵乘法，预热后约 4 秒，每种模式仅一次。监控通过每秒查询一次 system.snapshot 实现。采样期间存在其他构建和测试活动。
 
-| 设备 | 直接运行，次/秒 | Positron，次/秒 | 相对吞吐 | 开启监控，次/秒 | 结论 |
+| 设备 | 直接运行，次/秒 | WebSharp，次/秒 | 相对吞吐 | 开启监控，次/秒 | 结论 |
 |---|---:|---:|---:|---:|---|
 | CPU，4 线程 | 9.19 | 10.33 | 112.35% | 12.40 | INCONCLUSIVE |
 | CUDA | 389.10 | 380.39 | 97.76% | 384.04 | INCONCLUSIVE |
@@ -33,12 +33,12 @@
 完成 README 的构建步骤后运行以下命令。大目录和 1 GiB 测试会临时占用磁盘空间。
 
 ```powershell
-$env:POSITRON_BIN = "$PWD\release\Positron-Windows-x64\bin"
+$env:WEBSHARP_BIN = "$PWD\release\WebSharp-Windows-x64\bin"
 $env:PB_BYTES = '1073741824'
 pnpm test:e2e
 node tests/management.mjs
 node tests/directory.mjs
-Remove-Item Env:POSITRON_BIN
+Remove-Item Env:WEBSHARP_BIN
 pnpm benchmark
 ```
 

@@ -30,7 +30,7 @@ try {
     window.showOpenFilePicker = async () => [window.original];
   });
   await p.route("https://slides.test/", (r) =>
-    r.fulfill({ path: resolve("release/Positron-Studio/ppt.html") }),
+    r.fulfill({ path: resolve("release/WebSharp-Studio/ppt.html") }),
   );
   await p.goto("https://slides.test/");
   const click = (name) =>

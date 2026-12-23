@@ -22,7 +22,7 @@ async function page(name) {
   });
   p.on("dialog", (d) => d.accept());
   await p.goto(
-    pathToFileURL(resolve("release/Positron-Studio/" + name + ".html")).href,
+    pathToFileURL(resolve("release/WebSharp-Studio/" + name + ".html")).href,
   );
   return p;
 }

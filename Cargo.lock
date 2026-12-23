@@ -1424,44 +1424,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "positron"
-version = "0.3.2"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "ed25519-dalek",
- "futures-util",
- "libc",
- "libloading",
- "notify",
- "portable-pty",
- "rand_core 0.6.4",
- "rfd",
- "rusqlite",
- "serde_json",
- "sha2",
- "sysinfo",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tungstenite",
- "ureq",
- "url",
- "uuid",
- "which",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "positron-backend"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2366,6 +2328,44 @@ checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "websharp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek",
+ "futures-util",
+ "libc",
+ "libloading",
+ "notify",
+ "portable-pty",
+ "rand_core 0.6.4",
+ "rfd",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tungstenite",
+ "ureq",
+ "url",
+ "uuid",
+ "which",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "websharp-backend"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

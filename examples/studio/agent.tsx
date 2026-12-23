@@ -50,7 +50,7 @@ import {
   errorText,
 } from "./common";
 import { L, useLang } from "./i18n";
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import {
   type AgentPrefs,
   type DiffInfo,

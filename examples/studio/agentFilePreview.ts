@@ -13,7 +13,7 @@
  * - Code & Plain Text (up to 512 KB, auto binary guard)
  * - Arbitrary Binary files (magic signature detection + 512-byte Hex/ASCII inspector)
  */
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import JSZip from "jszip";
 import { L } from "./i18n";
 

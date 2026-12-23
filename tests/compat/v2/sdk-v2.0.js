@@ -123,12 +123,12 @@ async function x(w = {}) {
         clearTimeout(m), removeEventListener("message", O), (E = o.signal) == null || E.removeEventListener("abort", v), y ? d(
           new p(
             y,
-            y === "NOT_CONNECTED" ? "Positron is unavailable. Check the extension and site access." : y,
+            y === "NOT_CONNECTED" ? "WebSharp is unavailable. Check the extension and site access." : y,
             f
           )
         ) : i(h);
       }, L = () => window.postMessage(
-        { bridge: "positron.cancel", id: f },
+        { bridge: "websharp.cancel", id: f },
         u ? "/" : a
       ), v = () => {
         L(), b("CANCELLED");
@@ -144,12 +144,12 @@ async function x(w = {}) {
       function O(y) {
         var E;
         const h = y.data;
-        y.source === window && (u ? ["null", "file://"].includes(y.origin) : y.origin === a) && (h == null ? void 0 : h.id) === f && (h.bridge === "positron.pending" && o.timeoutMs === void 0 && (clearTimeout(m), m = setTimeout(A, t === "fs.select" ? 24e4 : 125e3)), h.bridge === "positron.response" && b(h.ok ? void 0 : ((E = h.error) == null ? void 0 : E.code) ?? "INTERNAL", h.result));
+        y.source === window && (u ? ["null", "file://"].includes(y.origin) : y.origin === a) && (h == null ? void 0 : h.id) === f && (h.bridge === "websharp.pending" && o.timeoutMs === void 0 && (clearTimeout(m), m = setTimeout(A, t === "fs.select" ? 24e4 : 125e3)), h.bridge === "websharp.response" && b(h.ok ? void 0 : ((E = h.error) == null ? void 0 : E.code) ?? "INTERNAL", h.result));
       }
       if ((C = o.signal) != null && C.aborted) return v();
       (D = o.signal) == null || D.addEventListener("abort", v, { once: !0 }), addEventListener("message", O), window.postMessage(
         {
-          bridge: "positron.request",
+          bridge: "websharp.request",
           v: I.properties.v.const,
           type: "request",
           id: f,
@@ -358,7 +358,7 @@ function k(w) {
     s++, n = !1, r = o, w(void 0, ""), o && c();
   }, t = (o) => {
     var i;
-    o.source === window && ((i = o.data) == null ? void 0 : i.bridge) === "positron.state" && l(o.data.refresh === !0);
+    o.source === window && ((i = o.data) == null ? void 0 : i.bridge) === "websharp.state" && l(o.data.refresh === !0);
   }, e = (o) => {
     o.persisted && l(!0);
   };
@@ -367,7 +367,7 @@ function k(w) {
   };
 }
 export {
-  p as PositronError,
+  p as WebSharpError,
   k as autoConnect,
   x as connect
 };

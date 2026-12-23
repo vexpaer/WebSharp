@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const rt = await runtime();
 try {
   const cli = () =>
-    spawnSync(rt.bin("positron"), ["shutdown", "--json"], {
+    spawnSync(rt.bin("websharp"), ["shutdown", "--json"], {
       encoding: "utf8",
       timeout: 8000,
       windowsHide: true,

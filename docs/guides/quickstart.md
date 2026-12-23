@@ -1,6 +1,6 @@
 # Web# 开发者快速上手（Quickstart）
 
-使用 Web#（底层兼容包 `@positron/sdk`），你可以把普通网页或单个离线 `.html` 文件升级为拥有本机文件、随机读写句柄、进程/终端、受控网络与去中心化制品缓存的桌面级应用，同时保留浏览器零安装与 OS 内核沙箱保护。
+使用 Web#（底层兼容包 `@websharp/sdk`），你可以把普通网页或单个离线 `.html` 文件升级为拥有本机文件、随机读写句柄、进程/终端、受控网络与去中心化制品缓存的桌面级应用，同时保留浏览器零安装与 OS 内核沙箱保护。
 
 ---
 
@@ -8,7 +8,7 @@
 
 好的 Web# 应用应当遵守两条基本原则：
 1. **无插件时优雅降级**：先在纯浏览器里跑通核心体验（Canvas / IndexedDB / File API / 下载），再用 `probe()` 或 `autoConnect()` 检测 Web# 运行时，有插件时自动解锁本机目录、原生 CLI、大文件随机读写与回环网络。
-2. **零侵入自动被扩展识别**：引入 `@positron/sdk` 后，SDK 会自动向本地扩展发送无副作用的被动信号；如果你采用了**懒加载 SDK**（点击按钮才加载），也可以可选地在 `<head>` 放一行静态提示，让浏览器工具栏图标一打开页面即点亮：
+2. **零侵入自动被扩展识别**：引入 `@websharp/sdk` 后，SDK 会自动向本地扩展发送无副作用的被动信号；如果你采用了**懒加载 SDK**（点击按钮才加载），也可以可选地在 `<head>` 放一行静态提示，让浏览器工具栏图标一打开页面即点亮：
 
 ```html
 <meta name="websharp" content="v2" />
@@ -21,7 +21,7 @@
 ## 2. 探测与连接（`probe` / `autoConnect` / `connect`）
 
 ```ts
-import { probe, autoConnect, connect, PositronError } from "@positron/sdk";
+import { probe, autoConnect, connect, WebSharpError } from "@websharp/sdk";
 
 // 1) 毫秒级只读探测（绝不触发授权弹窗、绝不拉起业务进程）
 const p = await probe();
@@ -139,7 +139,7 @@ if (rt.has("artifact.ensure")) {
 
 ```ts
 function explainError(e: unknown): string {
-  if (e instanceof PositronError) {
+  if (e instanceof WebSharpError) {
     switch (e.code) {
       case "NOT_CONNECTED":
       case "HOST_MISSING":

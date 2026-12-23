@@ -1,4 +1,4 @@
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 
 export function apiUrl(base: string, kind: "models" | "chat/completions") {
   const u = new URL(base.trim());

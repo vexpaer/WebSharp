@@ -40,7 +40,7 @@ try {
     units: "ms",
     sampleCount: 1000,
     directSamples: [],
-    positronSamples: [],
+    websharpSamples: [],
     failures: [],
     status: "INCONCLUSIVE",
     reason:
@@ -52,9 +52,9 @@ try {
     const start = performance.now();
     await call("session.info", {});
     if (i >= 0)
-      report.positronSamples.push(+(performance.now() - start).toFixed(4));
+      report.websharpSamples.push(+(performance.now() - start).toFixed(4));
   }
-  const sorted = report.positronSamples.toSorted((a, b) => a - b);
+  const sorted = report.websharpSamples.toSorted((a, b) => a - b);
   report.P50 = sorted[499];
   report.P95 = sorted[949];
   console.log(machine, report.P50, report.P95);
@@ -77,7 +77,7 @@ try {
         device,
         units: "2048x2048 FP32 matrix products/s",
         directSamples: [],
-        positronSamples: [],
+        websharpSamples: [],
         monitoredSamples: [],
         status: "INCONCLUSIVE",
       };
@@ -85,7 +85,7 @@ try {
       try {
         for (const mode of [
           "directSamples",
-          "positronSamples",
+          "websharpSamples",
           "monitoredSamples",
         ]) {
           let data;

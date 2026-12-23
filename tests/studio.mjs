@@ -61,7 +61,7 @@ async function word() {
   await p.locator(".tiptap").click();
   await p.keyboard.press("Control+End");
   await click(p, "粗体");
-  await p.keyboard.insertText("Positron Writer");
+  await p.keyboard.insertText("WebSharp Writer");
   await click(p, "插入表格");
   await click(p, "加行");
   assert.equal(await p.locator(".tiptap tr").count(), 4);
@@ -69,19 +69,19 @@ async function word() {
   const path = await download(p, "DOCX", "word.docx");
   const zip = await JSZip.loadAsync(readFileSync(path)),
     xml = await zip.file("word/document.xml").async("string");
-  assert(xml.includes("Positron Writer") && xml.includes("w:tbl"));
+  assert(xml.includes("WebSharp Writer") && xml.includes("w:tbl"));
   await click(p, "文件");
   await click(p, "新建空白项目");
   await click(p, "文件");
   await upload(p, "打开文件…", path);
-  assert.match(await p.locator(".tiptap").innerText(), /Positron Writer/);
+  assert.match(await p.locator(".tiptap").innerText(), /WebSharp Writer/);
   await click(p, "查找和替换");
   await p.getByPlaceholder("查找").fill("Writer");
   await p.getByPlaceholder("替换为").fill("Document");
   await click(p, "全部替换");
   await p.waitForTimeout(650);
   await p.reload();
-  await p.getByText("Positron Document").first().waitFor();
+  await p.getByText("WebSharp Document").first().waitFor();
   await p.close();
   console.log(
     "PASS Word editing, table, DOCX roundtrip, replacement, persistence",

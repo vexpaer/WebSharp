@@ -40,11 +40,10 @@ jobs:
           }
           gh release upload $tag `
             release\WebSharp-Setup.exe `
-            release\Positron-Setup.exe `
-            release\Positron-Windows-x64.zip `
+            release\WebSharp-Windows-x64.zip `
             release\WebSharp-Studio.zip `
             release\extension.zip `
-            dist\positron-firefox.xpi `
+            dist\websharp-firefox.xpi `
             --clobber
 
   linux-release:

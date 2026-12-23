@@ -10,8 +10,8 @@ try {
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path $source).Path,$entry) | Out-Null
     }
     foreach ($file in 'browser-keys.json','Uninstall.ps1','Start.ps1') { Add-PayloadFile "installer\$file" $file }
-    if (Test-Path -LiteralPath 'release\Positron-Firefox.xpi') { Add-PayloadFile 'release\Positron-Firefox.xpi' 'Positron-Firefox.xpi' }
-    foreach ($file in 'positron','positron-host','supervisor','positron-backend') { Add-PayloadFile "target\release\$file.exe" "bin/$file.exe" }
+    if (Test-Path -LiteralPath 'release\WebSharp-Firefox.xpi') { Add-PayloadFile 'release\WebSharp-Firefox.xpi' 'WebSharp-Firefox.xpi' }
+    foreach ($file in 'websharp','websharp-host','supervisor','websharp-backend') { Add-PayloadFile "target\release\$file.exe" "bin/$file.exe" }
     foreach ($folder in 'extension','firefox') {
         foreach ($file in Get-ChildItem "dist\$folder" -File) { Add-PayloadFile $file.FullName "$folder/$($file.Name)" }
     }
@@ -28,7 +28,6 @@ $flags=@('/nologo','/platform:x64','/codepage:65001','/optimize+',"/win32icon:$i
 Write-Host 'Compiling WebSharp-Setup.exe'
 & $compiler /target:winexe /out:release\WebSharp-Setup.exe @flags
 if ($LASTEXITCODE) {throw 'Setup compile failed'}
-Copy-Item -LiteralPath release\WebSharp-Setup.exe -Destination release\Positron-Setup.exe -Force
 & $compiler /target:exe /main:Check /out:dist\CheckSetup.exe @flags tests\CheckSetup.cs
 if ($LASTEXITCODE) {throw 'Setup test compile failed'}
 Write-Host 'Validating installer in a temporary profile'
@@ -44,5 +43,5 @@ try {
     }
     if ($child.ExitCode -ne 0) {throw "Setup validation failed ($($child.ExitCode))"}
 } finally { $child.Dispose() }
-Get-FileHash release\WebSharp-Setup.exe,release\Positron-Setup.exe
+Get-FileHash release\WebSharp-Setup.exe
 

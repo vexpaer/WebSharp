@@ -1,4 +1,4 @@
-# Positron — Technical Specification
+# WebSharp — Technical Specification
 
 > 本文记录 2026 年 12 月 20 日的设计。当前开发版以[操作表](contracts/request.schema.json)、[SDK 类型](packages/web-sdk/types.ts)、[接口说明](docs/API.md)和[权限规则](docs/permissions.md)为准。下文旧授权模式、资源句柄及服务选项已停用。
 
@@ -14,13 +14,13 @@
 - Extension / Web SDK / 示例：TypeScript strict、React、Vite、Tailwind CSS、Lucide；终端用 xterm.js。扩展打包所有执行代码，MV3 CSP 下运行。SDK 不依赖 React，ESM + IIFE 单文件 + `.d.ts`，SSR 导入不访问 DOM。
 - Runtime：Rust stable、Cargo workspace、Tokio 异步 I/O、Serde、Windows Win32 API (`windows` crate)、SQLite（WAL）持久元数据；本地二进制服务用 Tokio/Axum 或等效实现。ConPTY 真实 PTY；Windows Job Objects 管理受控进程树；普通原生程序可自带独立窗口。
 - Node.js LTS 与 pnpm 仅作为构建工具，不是 Runtime 安装依赖。锁定工具链和依赖（`rust-toolchain.toml`、Cargo.lock、packageManager 字段、pnpm-lock.yaml）；选择实际兼容版本，记录到构建报告，不使用漂移的 `latest`。
-- 全部原生任务在现有 OS 用户权限下执行；Full 模式没有强制沙箱、命令白名单、逐命令审批或计算资源上限。仅在创建连接、调度与控制操作时检查信任；原生进程计算、显存和磁盘 I/O 不通过桥接。应用可通过独立原生后端实现任意合法的 OS 功能，无须等待 Positron 增加专门 API。
+- 全部原生任务在现有 OS 用户权限下执行；Full 模式没有强制沙箱、命令白名单、逐命令审批或计算资源上限。仅在创建连接、调度与控制操作时检查信任；原生进程计算、显存和磁盘 I/O 不通过桥接。应用可通过独立原生后端实现任意合法的 OS 功能，无须等待 WebSharp 增加专门 API。
 - 不实现独立浏览器、启动器、应用商店、系统服务管理 GUI、云端账号、模型供应商绑定。禁止把打开原生窗口宣称为已在浏览器 DOM 内实现原生 GPU 零拷贝合成。
 
 ## 2. 单仓库结构与依赖关系
 
 ```text
-positron/
+websharp/
   PRD.md  DESIGN.md  SPEC.md  README.md
   pnpm-workspace.yaml  package.json  pnpm-lock.yaml
   Cargo.toml  Cargo.lock  rust-toolchain.toml
@@ -45,7 +45,7 @@ positron/
   installer/              # user-level Windows install/uninstall
   docs/                   # quickstart, API, permissions, known limitations
   tests/                  # contract, integration, browser e2e, adversarial inputs
-  benchmarks/             # direct/Positron paired workloads
+  benchmarks/             # direct/WebSharp paired workloads
   reports/                # actual machine-readable results + summary
 ```
 
@@ -75,11 +75,11 @@ Host 只做 framing、连接认证及转发，不持有任务唯一状态，不�
 
 ### 3.1 Native Messaging
 
-主机名 `dev.positron.runtime`，manifest `type: stdio`，`allowed_origins` 只登记实际正式/开发扩展 ID；安装时显式配置侧载 ID。Windows 用户级注册表登记主机 manifest 路径。Native Host 必须核验调用来源参数并绑定连接；manifest 限制与 broker 身份认证并用。按 Chrome 规定使用 32-bit 本机字节序长度（目标 x64 为 little-endian）+ UTF-8 JSON，双向应用预算 256 KiB/条（包含完整 envelope），先检查长度再分配；stdout 仅协议数据，日志输出到 stderr/本地日志。循环读写处理短读、EOF、破损 JSON、未知字段版本兼容。禁止用 Native Messaging 承载大文件、训练张量或视频帧。
+主机名 `dev.websharp.runtime`，manifest `type: stdio`，`allowed_origins` 只登记实际正式/开发扩展 ID；安装时显式配置侧载 ID。Windows 用户级注册表登记主机 manifest 路径。Native Host 必须核验调用来源参数并绑定连接；manifest 限制与 broker 身份认证并用。按 Chrome 规定使用 32-bit 本机字节序长度（目标 x64 为 little-endian）+ UTF-8 JSON，双向应用预算 256 KiB/条（包含完整 envelope），先检查长度再分配；stdout 仅协议数据，日志输出到 stderr/本地日志。循环读写处理短读、EOF、破损 JSON、未知字段版本兼容。禁止用 Native Messaging 承载大文件、训练张量或视频帧。
 
 ### 3.2 浏览器连接与持久信任
 
-Manifest 必须包含 `nativeMessaging`、`storage`、`activeTab`、`scripting`；按实际需求使用 `webNavigation` 与按站点申请的 optional host permissions。不静默要求所有站点的永久访问。首次连接流程：SDK 在顶层 HTTPS 页发出发现请求；未注入时返回 NOT_CONNECTED 并提示用户打开扩展，不能推测本机是否安装。用户工具栏点击后，`activeTab` 注入隔离 content script，扩展根据浏览器提供的 `sender.tab`、`sender.url/origin`、`frameId=0`、`documentId` 与导航状态建立文档通道。授权 UI 显示实际完整 origin。Remember 模式经用户操作申请对应 Chrome host permission 并注册顶层 content script，使已授权页面刷新后可重新握手；host match pattern 可能比精确 origin 更宽，必须再次核验 scheme/host/port，不能将该权限视为 Positron 授权。若 Chrome 权限未授予或被撤回，则提示工具栏连接，不能假装自动连接。
+Manifest 必须包含 `nativeMessaging`、`storage`、`activeTab`、`scripting`；按实际需求使用 `webNavigation` 与按站点申请的 optional host permissions。不静默要求所有站点的永久访问。首次连接流程：SDK 在顶层 HTTPS 页发出发现请求；未注入时返回 NOT_CONNECTED 并提示用户打开扩展，不能推测本机是否安装。用户工具栏点击后，`activeTab` 注入隔离 content script，扩展根据浏览器提供的 `sender.tab`、`sender.url/origin`、`frameId=0`、`documentId` 与导航状态建立文档通道。授权 UI 显示实际完整 origin。Remember 模式经用户操作申请对应 Chrome host permission 并注册顶层 content script，使已授权页面刷新后可重新握手；host match pattern 可能比精确 origin 更宽，必须再次核验 scheme/host/port，不能将该权限视为 WebSharp 授权。若 Chrome 权限未授予或被撤回，则提示工具栏连接，不能假装自动连接。
 
 `window.postMessage` / MessagePort 只承载公开请求，消息必须来自本窗口、当前精确 origin，且后台以浏览器提供的发送者身份覆盖网页自报身份。拒绝 iframe、opaque origin、非 HTTPS 生产网页、浏览器内部页、未支持的隐身上下文。页面刷新/跨文档导航废止旧 session，持久 grant 保留；新页面创建新 session 并恢复任务。MV3 worker 被回收时恢复连接和状态，不重放有副作用请求。扩展内部 UI 操作使用独立消息入口，验证扩展自身页面身份；网页不能调用 grant/approve/管理操作。服务端不把页面隐藏当撤权。
 
@@ -146,7 +146,7 @@ Data plane 仅处理已通过控制面创建的资源流，不提供通用 shell
 
 ## 7. Public SDK v1
 
-包名 `@positron/sdk`（发布前核验 npm 命名可用性；本仓库使用 workspace 解析）。API 必须可从独立网站通过 ESM 或 IIFE 使用。以下 TypeScript 是规范接口；所有返回对象的运行时 schema、类型及文档必须一致。`connect()` 在未授权时拒绝并给出可信界面操作提示，不自行授予权限。`disconnect()` 仅结束会话，不杀任务。
+包名 `@websharp/sdk`（发布前核验 npm 命名可用性；本仓库使用 workspace 解析）。API 必须可从独立网站通过 ESM 或 IIFE 使用。以下 TypeScript 是规范接口；所有返回对象的运行时 schema、类型及文档必须一致。`connect()` 在未授权时拒绝并给出可信界面操作提示，不自行授予权限。`disconnect()` 仅结束会话，不杀任务。
 
 ```ts
 export type JobState = 'queued' | 'starting' | 'running' | 'stopping' |
@@ -220,7 +220,7 @@ export function connect(options?: { signal?: AbortSignal; timeoutMs?: number }):
 SDK 示例（真实工具已安装时）：
 
 ```ts
-import { connect } from '@positron/sdk';
+import { connect } from '@websharp/sdk';
 const rt = await connect();
 const job = await rt.process.spawn({ executable: 'python',
   args: ['train.py'], cwd: projectDirectory, lifetime: 'persistent' });
@@ -312,7 +312,7 @@ Popup/Dashboard 可见时默认 1 Hz，共享同一采样器；没有订阅时�
 
 ## 12. 持久化与恢复
 
-安装目录建议 `%LOCALAPPDATA%/Positron/`，分离 `bin/`, `config/`, `state/`, `logs/`, `spool/`；按 OS 用户 ACL 管理，不写入全局敏感目录。SQLite schema 至少包括 profiles、grants、grant_resources、jobs、services、operations（幂等键）、diagnostic_events、schema_version；事务更新 grant generation/状态，启用 WAL，migrations 前备份本平台元数据。session/ticket 不持久化；不得在日志保存授权凭据或环境密钥。原始 stdout/stderr 只保存本机，因其可能含用户数据，提供清除/导出；默认已结束作业日志保留 7 天（用户可调整），活动作业 spool 不因历史清理被删除。数据库损坏时保留原件、进入诊断/恢复，禁止重跑不确定命令。
+安装目录建议 `%LOCALAPPDATA%/WebSharp/`，分离 `bin/`, `config/`, `state/`, `logs/`, `spool/`；按 OS 用户 ACL 管理，不写入全局敏感目录。SQLite schema 至少包括 profiles、grants、grant_resources、jobs、services、operations（幂等键）、diagnostic_events、schema_version；事务更新 grant generation/状态，启用 WAL，migrations 前备份本平台元数据。session/ticket 不持久化；不得在日志保存授权凭据或环境密钥。原始 stdout/stderr 只保存本机，因其可能含用户数据，提供清除/导出；默认已结束作业日志保留 7 天（用户可调整），活动作业 spool 不因历史清理被删除。数据库损坏时保留原件、进入诊断/恢复，禁止重跑不确定命令。
 
 运行中持久作业不依附 UI。断连后 SDK 可重建 session、获取 job 快照及按 offset 恢复日志；已结束/unknown 状态依据系统证据。Runtime 版本更新需要确认正在运行任务，不能默默杀死训练或重新启动未知操作。卸载删除自身授权、启动登记和安装文件，用户明确选择处理受管任务；保留工作区/用户导出和应用原件。
 
@@ -345,7 +345,7 @@ GPU 示例支持用户提供实际 Python executable、项目路径与训练脚�
 
 ## 15. 安装、构建与诊断契约
 
-交付可构建源代码、Chrome 可侧载扩展目录/zip、Windows 用户级 Runtime 安装物、SDK ESM/IIFE 包、文档及示例。安装器登记 `dev.positron.runtime`、真实路径、允许的扩展 ID、独立 Supervisor 启动入口；不要求管理员或手工装 Node/Rust。开发者侧载流程明确获取扩展 ID 并登记；生产分发使用固定身份，签名状态如实标注（无商业证书不能伪称已签名）。禁止修改安全软件、关闭 TLS、开放 LAN 监听或用全局管理员服务便利安装。
+交付可构建源代码、Chrome 可侧载扩展目录/zip、Windows 用户级 Runtime 安装物、SDK ESM/IIFE 包、文档及示例。安装器登记 `dev.websharp.runtime`、真实路径、允许的扩展 ID、独立 Supervisor 启动入口；不要求管理员或手工装 Node/Rust。开发者侧载流程明确获取扩展 ID 并登记；生产分发使用固定身份，签名状态如实标注（无商业证书不能伪称已签名）。禁止修改安全软件、关闭 TLS、开放 LAN 监听或用全局管理员服务便利安装。
 
 仓库根目录必须提供等效、可复制执行的命令，并由 CI 调用；默认命名如下，实际实现须与 README 一致：
 
@@ -359,11 +359,11 @@ pnpm test:e2e
 pnpm benchmark
 ```
 
-`pnpm build` 构建 Web 和 Rust 产物；Windows 打包命令在 Windows runner 执行。原生 CLI 提供 `positron doctor --json`、`positron status --json`、安装/卸载及 benchmark 入口，必须输出实际版本、OS、扩展注册、启动路径、握手状态、工具链、数据通道与错误码。开发说明含证书信任、HTTPS/CSP/LNA、Bash/WSL、GPU 驱动的正常配置，不要求用户自行调试内部协议。CI 固定依赖、类型检查、Lint、Rust fmt/clippy、单元测试、协议一致性、打包、Windows 集成；真实 GPU 主机测试独立运行并出报告，普通 CI 不假装具备 GPU。
+`pnpm build` 构建 Web 和 Rust 产物；Windows 打包命令在 Windows runner 执行。原生 CLI 提供 `websharp doctor --json`、`websharp status --json`、安装/卸载及 benchmark 入口，必须输出实际版本、OS、扩展注册、启动路径、握手状态、工具链、数据通道与错误码。开发说明含证书信任、HTTPS/CSP/LNA、Bash/WSL、GPU 驱动的正常配置，不要求用户自行调试内部协议。CI 固定依赖、类型检查、Lint、Rust fmt/clippy、单元测试、协议一致性、打包、Windows 集成；真实 GPU 主机测试独立运行并出报告，普通 CI 不假装具备 GPU。
 
 ## 16. 性能基准与验收
 
-所有指标对应 PRD §5，属于验收目标而不是已取得结果。比较同一实际程序、硬件、驱动、算法、精度、缓存、线程、工作目录和系统负载。记录完整机器配置、浏览器/扩展/Runtime 版本、原生依赖、功耗模式和样本。报告 `direct`、`positron` 两组，以及 `positron+monitor`；对纯原生计算使用稳态吞吐，另列启动/端到端时间。不得用不同算法或 GPU/CPU 混比。冷启动至少 30 次、热 RPC 至少 1000 次、训练稳态至少 30 分钟并重复；高精度比例目标用重复及置信区间判断，噪声过大则不确定。
+所有指标对应 PRD §5，属于验收目标而不是已取得结果。比较同一实际程序、硬件、驱动、算法、精度、缓存、线程、工作目录和系统负载。记录完整机器配置、浏览器/扩展/Runtime 版本、原生依赖、功耗模式和样本。报告 `direct`、`websharp` 两组，以及 `websharp+monitor`；对纯原生计算使用稳态吞吐，另列启动/端到端时间。不得用不同算法或 GPU/CPU 混比。冷启动至少 30 次、热 RPC 至少 1000 次、训练稳态至少 30 分钟并重复；高精度比例目标用重复及置信区间判断，噪声过大则不确定。
 
 | ID | Workload | 核心指标 / 目标 |
 |---|---|---|
@@ -380,7 +380,7 @@ pnpm benchmark
 
 渲染延迟须使用合适帧时序/输入到显示测量方法，不能以 RPC 延迟替代。IPC 基线使用同类协议/加密/缓冲语义，另报告 raw local IPC，不能通过选择较慢基线掩盖损失。运行时自身在原生任务中不插入计时钩子、模型 wrapper 或资源限制；需要监控时低频外部采样。无 GPU、音频或硬件环境的指标标记 `UNVERIFIED`，附复跑命令；`PASS`、`FAIL`、`UNVERIFIED`、`INCONCLUSIVE` 四态明确区分。原型性能差距不许归为 UI 实现问题。
 
-`reports/benchmark.json` 至少含：schemaVersion、timestamp、machine、versions、workload、parameters、sampleCount、directSamples、positronSamples、units、P50/P95、ratio、CI/误差范围、resourceUsage、failures、status、reason、reproduceCommand。文本报告总结真实数值并链接原始记录。PRD 全软件压力测试覆盖账本按 `web/native/hybrid/external-prerequisite/gap` 标记；对每类能力注明可复现引擎、性能证据或缺口。不以运行一个 shell 即证明所有 GUI、驱动或实时渲染已无损迁移。
+`reports/benchmark.json` 至少含：schemaVersion、timestamp、machine、versions、workload、parameters、sampleCount、directSamples、websharpSamples、units、P50/P95、ratio、CI/误差范围、resourceUsage、failures、status、reason、reproduceCommand。文本报告总结真实数值并链接原始记录。PRD 全软件压力测试覆盖账本按 `web/native/hybrid/external-prerequisite/gap` 标记；对每类能力注明可复现引擎、性能证据或缺口。不以运行一个 shell 即证明所有 GUI、驱动或实时渲染已无损迁移。
 
 ## 17. 发布验收映射
 
@@ -407,4 +407,4 @@ PRD A01–A14 与 DESIGN D01–D08 均为当前交付门槛。测试必须操作
 - Windows [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session)、[Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)：用于终端及进程生命周期；实际 Chrome 退出、WSL 及 Supervisor 恢复语义需要验证。
 - [CUDA Graphics Interoperability](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/graphics-interop.html)：原生 GPU API 互操作不等于 Chrome 网页可以直接导入任意 GPU 资源。
 
-本 SPEC 固化 Rust/TS、Windows 用户级独立 Supervisor、Native Messaging 控制面、认证二进制 loopback WebSocket 数据面、SQLite 状态库和公开 SDK v1 作为实现默认决策。这些是工程选型而非实测结论；等效替换须保持 API/产品语义与基准要求，记录理由。命名 Positron 沿用 PRD，公共分发前需核验已有同名产品及包名冲突。本文不包含开发阶段、里程碑或额外实施计划。
+本 SPEC 固化 Rust/TS、Windows 用户级独立 Supervisor、Native Messaging 控制面、认证二进制 loopback WebSocket 数据面、SQLite 状态库和公开 SDK v1 作为实现默认决策。这些是工程选型而非实测结论；等效替换须保持 API/产品语义与基准要求，记录理由。命名 WebSharp 沿用 PRD，公共分发前需核验已有同名产品及包名冲突。本文不包含开发阶段、里程碑或额外实施计划。

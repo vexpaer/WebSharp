@@ -428,7 +428,7 @@ fn stat_entry(path: &Path) -> Result<V> {
 /// # Safety
 /// `platform` and `home_dir` must be valid NUL-terminated UTF-8 strings.
 #[no_mangle]
-pub unsafe extern "C" fn positron_mobile_create(
+pub unsafe extern "C" fn websharp_mobile_create(
     platform: *const c_char,
     home_dir: *const c_char,
 ) -> *mut MobileRuntime {
@@ -448,13 +448,13 @@ pub unsafe extern "C" fn positron_mobile_create(
 }
 
 /// Evaluates one Protocol v2 JSON request and returns a newly allocated UTF-8
-/// C string. Caller MUST release it via [`positron_mobile_free_string`].
+/// C string. Caller MUST release it via [`websharp_mobile_free_string`].
 ///
 /// # Safety
-/// `rt` must be a valid pointer returned by [`positron_mobile_create`]; `origin`
+/// `rt` must be a valid pointer returned by [`websharp_mobile_create`]; `origin`
 /// and `request_json` must be valid NUL-terminated UTF-8 strings.
 #[no_mangle]
-pub unsafe extern "C" fn positron_mobile_handle_json(
+pub unsafe extern "C" fn websharp_mobile_handle_json(
     rt: *mut MobileRuntime,
     origin: *const c_char,
     request_json: *const c_char,
@@ -479,23 +479,23 @@ pub unsafe extern "C" fn positron_mobile_handle_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Releases a string returned by [`positron_mobile_handle_json`].
+/// Releases a string returned by [`websharp_mobile_handle_json`].
 ///
 /// # Safety
-/// `ptr` must have been returned by [`positron_mobile_handle_json`] and not yet freed.
+/// `ptr` must have been returned by [`websharp_mobile_handle_json`] and not yet freed.
 #[no_mangle]
-pub unsafe extern "C" fn positron_mobile_free_string(ptr: *mut c_char) {
+pub unsafe extern "C" fn websharp_mobile_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         drop(CString::from_raw(ptr));
     }
 }
 
-/// Destroys a [`MobileRuntime`] instance returned by [`positron_mobile_create`].
+/// Destroys a [`MobileRuntime`] instance returned by [`websharp_mobile_create`].
 ///
 /// # Safety
-/// `rt` must have been returned by [`positron_mobile_create`] and not yet destroyed.
+/// `rt` must have been returned by [`websharp_mobile_create`] and not yet destroyed.
 #[no_mangle]
-pub unsafe extern "C" fn positron_mobile_destroy(rt: *mut MobileRuntime) {
+pub unsafe extern "C" fn websharp_mobile_destroy(rt: *mut MobileRuntime) {
     if !rt.is_null() {
         drop(Box::from_raw(rt));
     }
@@ -597,15 +597,15 @@ mod tests {
                 .to_string(),
         )?;
         unsafe {
-            let ptr = positron_mobile_create(c_plat.as_ptr(), c_home.as_ptr());
+            let ptr = websharp_mobile_create(c_plat.as_ptr(), c_home.as_ptr());
             assert!(!ptr.is_null());
-            let out = positron_mobile_handle_json(ptr, c_origin.as_ptr(), c_req.as_ptr());
+            let out = websharp_mobile_handle_json(ptr, c_origin.as_ptr(), c_req.as_ptr());
             assert!(!out.is_null());
             let parsed: V = serde_json::from_str(CStr::from_ptr(out).to_str()?)?;
             assert_eq!(parsed["ok"], true);
             assert_eq!(parsed["result"]["platform"], "android");
-            positron_mobile_free_string(out);
-            positron_mobile_destroy(ptr);
+            websharp_mobile_free_string(out);
+            websharp_mobile_destroy(ptr);
         }
         Ok(())
     }

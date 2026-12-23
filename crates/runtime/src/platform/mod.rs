@@ -66,7 +66,7 @@ impl SandboxSpec {
     /// Deterministic, valid OS container profile name (<= 64 ASCII chars).
     pub fn container_name(&self) -> String {
         let digest = format!("{:x}", Sha256::digest(self.app_key.as_bytes()));
-        format!("positron.app.{}", &digest[..24])
+        format!("websharp.app.{}", &digest[..24])
     }
 
     /// Collect all filesystem ACL grants required by this sandboxed process.
@@ -173,7 +173,7 @@ mod tests {
             allow_network: false,
         };
         let name = spec.container_name();
-        assert!(name.starts_with("positron.app."));
+        assert!(name.starts_with("websharp.app."));
         assert_eq!(name.len(), 13 + 24);
         assert_eq!(name, spec.container_name());
 
@@ -209,12 +209,12 @@ mod tests {
         let spec = SandboxSpec {
             app_key: "p|https://studio.example".into(),
             mode: SandboxMode::Sandbox,
-            app_dir: PathBuf::from("/Users/dev/Library/Application Support/Positron/apps/a/data"),
+            app_dir: PathBuf::from("/Users/dev/Library/Application Support/WebSharp/apps/a/data"),
             cache_dir: PathBuf::from(
-                "/Users/dev/Library/Application Support/Positron/apps/a/cache",
+                "/Users/dev/Library/Application Support/WebSharp/apps/a/cache",
             ),
             artifacts_dir: PathBuf::from(
-                "/Users/dev/Library/Application Support/Positron/artifacts",
+                "/Users/dev/Library/Application Support/WebSharp/artifacts",
             ),
             selections: vec![SandboxGrant {
                 path: PathBuf::from("/Users/dev/Projects/My \"Demo\""),
@@ -224,8 +224,8 @@ mod tests {
         };
         let sbpl = macos::build_seatbelt_profile(&spec, std::path::Path::new("/usr/bin/env"));
         assert!(sbpl.contains("(deny default)"));
-        assert!(sbpl.contains("(allow file-read* file-write* (subpath \"/Users/dev/Library/Application Support/Positron/apps/a/data\"))"));
-        assert!(sbpl.contains("(allow file-read* (subpath \"/Users/dev/Library/Application Support/Positron/artifacts\"))"));
+        assert!(sbpl.contains("(allow file-read* file-write* (subpath \"/Users/dev/Library/Application Support/WebSharp/apps/a/data\"))"));
+        assert!(sbpl.contains("(allow file-read* (subpath \"/Users/dev/Library/Application Support/WebSharp/artifacts\"))"));
         assert!(
             sbpl.contains("(allow file-read* (subpath \"/Users/dev/Projects/My \\\"Demo\\\"\"))")
         );

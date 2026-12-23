@@ -10,7 +10,7 @@ import {
 import { join, resolve } from "node:path";
 import JSZip from "jszip";
 
-const home = join(process.env.LOCALAPPDATA, "Positron");
+const home = join(process.env.LOCALAPPDATA, "WebSharp");
 export const extension = join(home, "extensions/Chrome");
 const run = (file, ...args) =>
   execFileSync(file, args, { windowsHide: true, stdio: "inherit" });
@@ -62,10 +62,10 @@ async function packageUpdate() {
   await buildExtensions();
   const zip = new JSZip();
   for (const name of [
-    "positron",
-    "positron-host",
+    "websharp",
+    "websharp-host",
     "supervisor",
-    "positron-backend",
+    "websharp-backend",
   ])
     zip.file(
       "bin/" + name + ".exe",

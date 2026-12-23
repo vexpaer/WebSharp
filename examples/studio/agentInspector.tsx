@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import type { Session } from "@positron/sdk";
+import type { Session } from "@websharp/sdk";
 import {
   FileDiff,
   Bot,

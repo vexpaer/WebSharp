@@ -16,22 +16,22 @@ export const contract = JSON.parse(
 ).properties;
 export const uuid = () => crypto.randomUUID();
 export async function runtime(extension = "a".repeat(32)) {
-  const root = mkdtempSync(join(tmpdir(), "positron-test-"));
+  const root = mkdtempSync(join(tmpdir(), "websharp-test-"));
   for (const sub of ["state", "config", "bin", "spool"])
     mkdirSync(join(root, sub));
   const bin = (name) => join(root, "bin", name + ".exe");
   for (const name of [
-    "positron",
-    "positron-host",
+    "websharp",
+    "websharp-host",
     "supervisor",
-    "positron-backend",
+    "websharp-backend",
   ])
     copyFileSync(
-      (process.env.POSITRON_BIN ?? "target/debug") + "/" + name + ".exe",
+      (process.env.WEBSHARP_BIN ?? "target/debug") + "/" + name + ".exe",
       bin(name),
     );
   const config = {
-    pipe: "\\\\.\\pipe\\positron-test-" + uuid(),
+    pipe: "\\\\.\\pipe\\websharp-test-" + uuid(),
     secret: uuid(),
     origins: ["chrome-extension://" + extension + "/"],
   };
@@ -66,7 +66,7 @@ export async function runtime(extension = "a".repeat(32)) {
   async function ready() {
     for (let i = 0; i < 50; i++) {
       try {
-        execFileSync(bin("positron"), ["doctor", "--json"], {
+        execFileSync(bin("websharp"), ["doctor", "--json"], {
           windowsHide: true,
         });
         break;
@@ -92,7 +92,7 @@ export async function runtime(extension = "a".repeat(32)) {
   const profile = uuid(),
     token = uuid();
   async function host(credentials = { profile, token }) {
-    const child = spawn(bin("positron-host"), [config.origins[0]], {
+    const child = spawn(bin("websharp-host"), [config.origins[0]], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "inherit"],
     });

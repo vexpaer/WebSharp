@@ -1,6 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 use anyhow::{bail, ensure, Result};
-use positron::{home, protocol_version, read, send};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
 use std::{
@@ -12,6 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use websharp::{home, protocol_version, read, send};
 mod gpu;
 mod jobs;
 mod network;
@@ -56,15 +56,15 @@ struct State {
     monitor: Option<thread::Thread>,
 }
 fn main() -> Result<()> {
-    let c = positron::config()?;
+    let c = websharp::config()?;
     let _lock = os::lock()?;
-    let db = Connection::open(home().join("state/positron.sqlite"))?;
+    let db = Connection::open(home().join("state/websharp.sqlite"))?;
     let (state, tcp) = initialize(db)?;
     let data = state.data.clone();
     let st = Arc::new(Mutex::new(state));
     streams::serve(tcp, data);
     jobs::monitor(st.clone());
-    let endpoint = positron::control_endpoint(&c)?;
+    let endpoint = websharp::control_endpoint(&c)?;
     let listener = os::ControlListener::bind(&endpoint)?;
     loop {
         let mut p = listener.accept()?;
@@ -77,7 +77,7 @@ fn main() -> Result<()> {
         });
     }
 }
-fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> Result<()> {
+fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> Result<()> {
     ensure!(read(p)?["auth"] == *secret);
     send(p, &json!(true))?;
     let mut profile = String::new();
@@ -127,7 +127,7 @@ fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                     "platform": std::env::consts::OS,
                     "capabilities": permissions::capabilities().collect::<Vec<_>>(),
                     "connectionId": conn,
-                    "maxControlBytes": positron::MAX,
+                    "maxControlBytes": websharp::MAX,
                     "port": state.port
                 }));
             }
@@ -154,14 +154,14 @@ fn run(p: &mut positron::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
             }
             if q["op"] == "artifact.ensure" {
                 state.authorize(conn, &q)?;
-                let req_art = positron::artifact::ArtifactRequest::parse(&q["params"])?;
+                let req_art = websharp::artifact::ArtifactRequest::parse(&q["params"])?;
                 let app = s(&state.sessions[conn], "app")?.to_owned();
                 drop(state);
-                let result = positron::artifact::ensure_artifact(
+                let result = websharp::artifact::ensure_artifact(
                     &home(),
                     &app,
                     &req_art,
-                    positron::artifact::DEFAULT_MAX_STORE_BYTES,
+                    websharp::artifact::DEFAULT_MAX_STORE_BYTES,
                 )?;
                 state = st.lock().unwrap();
                 ensure!(

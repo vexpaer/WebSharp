@@ -139,11 +139,11 @@ test("frozen v2.0 SDK stays compatible with enriched Phase 1-3 runtime responses
   await withMockWindow(
     "https://legacy-app.example/index.html",
     (msg) => {
-      if (msg.bridge !== "positron.request") return;
+      if (msg.bridge !== "websharp.request") return;
       assert.equal(msg.v, 2);
       if (msg.op === "session.open") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: "sid-v2-legacy",
@@ -151,7 +151,7 @@ test("frozen v2.0 SDK stays compatible with enriched Phase 1-3 runtime responses
       }
       if (msg.op === "session.info") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: {
@@ -169,7 +169,7 @@ test("frozen v2.0 SDK stays compatible with enriched Phase 1-3 runtime responses
       }
       if (msg.op === "session.close") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: null,
@@ -213,7 +213,7 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
     (msg) => {
       if (msg.op === "session.probe") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: {
@@ -240,7 +240,7 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
     (msg) => {
       if (msg.op === "session.probe") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: {
@@ -272,7 +272,7 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
     (msg) => {
       if (msg.op === "session.probe") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: {
@@ -285,7 +285,7 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
             mode: "full",
             identity: {
               mode: "signed",
-              appId: "dev.positron.agent",
+              appId: "dev.websharp.agent",
               fingerprint: "0123456789abcdef",
               hasRemoteScripts: false,
             },
@@ -309,10 +309,10 @@ test("session.has() and session.on() lifecycle events work end-to-end", async ()
   await withMockWindow(
     "file:///Users/dev/studio.html",
     (msg) => {
-      if (msg.bridge !== "positron.request") return;
+      if (msg.bridge !== "websharp.request") return;
       if (msg.op === "session.open") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: "sid-1",
@@ -320,7 +320,7 @@ test("session.has() and session.on() lifecycle events work end-to-end", async ()
       }
       if (msg.op === "session.info") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: {
@@ -336,7 +336,7 @@ test("session.has() and session.on() lifecycle events work end-to-end", async ()
       }
       if (msg.op === "session.close") {
         return {
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result: null,
@@ -354,7 +354,7 @@ test("session.has() and session.on() lifecycle events work end-to-end", async ()
       rt.on("revoked", (e) => events.push(["revoked", e.refresh]));
       rt.on("close", (e) => events.push(["close", e.reason]));
 
-      dispatch({ bridge: "positron.state", refresh: true });
+      dispatch({ bridge: "websharp.state", refresh: true });
       assert.deepEqual(events, [
         ["state", true],
         ["revoked", true],
@@ -405,9 +405,9 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
   await withMockWindow(
     "https://phase2-app.example/",
     (msg) => {
-      if (msg.bridge !== "positron.request") return;
+      if (msg.bridge !== "websharp.request") return;
       const ok = (result) => ({
-        bridge: "positron.response",
+        bridge: "websharp.response",
         id: msg.id,
         ok: true,
         result,
@@ -690,9 +690,9 @@ test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & stream
     await withMockWindow(
       "https://mux.example/",
       (msg) => {
-        if (msg.bridge !== "positron.request") return;
+        if (msg.bridge !== "websharp.request") return;
         const ok = (result) => ({
-          bridge: "positron.response",
+          bridge: "websharp.response",
           id: msg.id,
           ok: true,
           result,
@@ -783,9 +783,9 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
   await withMockWindow(
     "https://phase3-app.example/",
     (msg) => {
-      if (msg.bridge !== "positron.request") return;
+      if (msg.bridge !== "websharp.request") return;
       const ok = (result) => ({
-        bridge: "positron.response",
+        bridge: "websharp.response",
         id: msg.id,
         ok: true,
         result,
@@ -941,13 +941,13 @@ test("Phase 4: 5-browser extension matrix builds Chromium, Firefox Desktop+Andro
   );
   assert.equal(
     firefox.browser_specific_settings.gecko.id,
-    "positron@dev.positron.runtime",
+    "websharp@vexpaer.com",
   );
   assert.equal(
     firefox.browser_specific_settings.gecko_android.strict_min_version,
     "140.0",
   );
-  const xpi = readFileSync("dist/positron-firefox.xpi");
+  const xpi = readFileSync("dist/websharp-firefox.xpi");
   assert.equal(xpi[0], 0x50); // 'P'
   assert.equal(xpi[1], 0x4b); // 'K'
   assert.ok(xpi.byteLength > 1000);
@@ -967,11 +967,11 @@ test("Phase 4: 5-browser extension matrix builds Chromium, Firefox Desktop+Andro
       `chrome-extension://${ids[browser].extensionId}/`,
     );
   }
-  assert.equal(ids.firefox.addonId, "positron@dev.positron.runtime");
-  assert.equal(ids.safari.bundleId, "dev.positron.runtime.SafariExtension");
+  assert.equal(ids.firefox.addonId, "websharp@vexpaer.com");
+  assert.equal(ids.safari.bundleId, "dev.websharp.runtime.SafariExtension");
 });
 
-test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero app changes on extensionless mobile browsers", async () => {
+test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes on extensionless mobile browsers", async () => {
   const prevWS = globalThis.WebSocket;
   let seenAuth = null;
   let closedCount = 0;
@@ -996,7 +996,7 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero ap
         queueMicrotask(() =>
           this.onmessage?.({
             data: JSON.stringify({
-              bridge: "positron.response",
+              bridge: "websharp.response",
               id: msg.id,
               ok: true,
               result,
@@ -1096,12 +1096,14 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @positron/sdk with zero ap
   }
 });
 
-test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
+test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
   const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
-  assert.equal(pkg.version, "0.3.2");
+  assert.equal(pkg.name, "@websharp/sdk");
+  assert.equal(pkg.version, "0.1.0");
 
   const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
-  assert.match(cargoToml, /^version\s*=\s*"0\.3\.2"/m);
+  assert.match(cargoToml, /^name\s*=\s*"websharp"/m);
+  assert.match(cargoToml, /^version\s*=\s*"0\.1\.0"/m);
 
   for (const mfPath of [
     "packages/extension/manifest.json",
@@ -1111,7 +1113,7 @@ test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resi
   ]) {
     const mf = JSON.parse(readFileSync(mfPath, "utf8"));
     assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.3.2", `${mfPath} version must be 0.3.2`);
+    assert.equal(mf.version, "0.1.0", `${mfPath} version must be 0.1.0`);
   }
 
   // Windows installer: OS-language auto-switch, Open Extensions Page button, C# 5.0 syntax
@@ -1230,7 +1232,7 @@ test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resi
   const workerJs = readFileSync("dist/extension/worker.js", "utf8");
   const uiJs = readFileSync("dist/extension/ui.js", "utf8");
   assert.ok(
-    bridgeJs.includes("positron.presence") &&
+    bridgeJs.includes("websharp.presence") &&
       bridgeJs.includes('meta[name="websharp"]'),
     "bridge.js must detect both runtime SDK presence and optional static websharp meta hint",
   );
