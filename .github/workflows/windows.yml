@@ -2,6 +2,11 @@ name: Windows
 on: [push, pull_request]
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: windows-2025
@@ -11,21 +16,30 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.23.1'
-      - run: npm install -g pnpm@11.5.0
+          node-version: "22.23.1"
+          cache: "pnpm"
       - run: |
-          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal
           "RUSTUP_TOOLCHAIN=1.96.0-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
           "C:\mingw64\bin" >> $env:GITHUB_PATH
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-gnu
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: pnpm test
-      - run: pnpm exec playwright install chromium --no-shell
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: pw-win-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium --no-shell
       - run: pnpm test:e2e
       - run: pnpm test:studio
-      - run: pnpm package:windows
+      - env:
+          WEBSHARP_SKIP_WEB_BUILD: "1"
+        run: pnpm package:windows

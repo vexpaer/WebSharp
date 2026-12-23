@@ -1,7 +1,9 @@
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
-node build.mjs
-if ($LASTEXITCODE) {throw 'Web build failed'}
+if ($env:WEBSHARP_SKIP_WEB_BUILD -ne '1') {
+    node build.mjs
+    if ($LASTEXITCODE) {throw 'Web build failed'}
+}
 cargo build --workspace --release --locked
 if ($LASTEXITCODE) {throw 'Rust build failed'}
 $out='release\WebSharp-Windows-x64'

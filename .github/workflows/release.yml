@@ -18,17 +18,23 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22.23.1"
-      - run: npm install -g pnpm@11.5.0
+          cache: "pnpm"
       - run: |
           rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal
           "RUSTUP_TOOLCHAIN=1.96.0-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
           "C:\mingw64\bin" >> $env:GITHUB_PATH
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-gnu
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
-      - run: pnpm package:windows
+      - env:
+          WEBSHARP_SKIP_WEB_BUILD: "1"
+        run: pnpm package:windows
       - name: Upload Windows release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,12 +58,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "pnpm"
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev
-      - run: npm install -g pnpm@11.5.0
       - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
       - run: cargo build --workspace --release --locked
@@ -76,11 +86,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install -g pnpm@11.5.0
+          cache: "pnpm"
       - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
       - run: cargo build --workspace --release --locked
