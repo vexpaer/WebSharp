@@ -1440,7 +1440,22 @@ test("Computer Use resident worker: pure Win32/GDI+ (zero CS1069), overlay lifec
           const line = out.slice(0, nl).trim();
           out = out.slice(nl + 1);
           if (!line.startsWith("__WEBSHARP_CU__:")) continue;
-          const msg = JSON.parse(line.slice("__WEBSHARP_CU__:".length));
+          const rawJson = line.slice("__WEBSHARP_CU__:".length);
+          let msg;
+          try {
+            msg = JSON.parse(rawJson);
+          } catch (parseErr) {
+            clearTimeout(timer);
+            try {
+              child.kill();
+            } catch {}
+            reject(
+              Error(
+                `${bin} CU wire JSON parse failed (${parseErr.message}): ${rawJson.slice(0, 500)} | stderr=${err.slice(-500)}`,
+              ),
+            );
+            return;
+          }
           msgs.push(msg);
           if (msg.fatal) {
             clearTimeout(timer);

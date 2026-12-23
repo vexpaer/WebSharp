@@ -209,7 +209,6 @@ function Emit-Cu($obj) {
 
 $csharp = @'
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -245,6 +244,10 @@ public static class WebSharpCU {
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr DispatchMessageW(ref MSG lpMsg);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(IntPtr lpModuleName);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int nStdHandle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool WriteFile(IntPtr hFile, byte[] lpBuffer, uint nNumberOfBytesToWrite, out uint lpNumberOfBytesWritten, IntPtr lpOverlapped);
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -423,7 +426,6 @@ public static class WebSharpCU {
     static volatile bool overlayExcluded = false;
     static volatile bool userAborted = false;
     static long suppressEscUntilMs = 0;
-    static readonly Stopwatch clock = Stopwatch.StartNew();
 
     static string ovMainText = "Web# Agent 正在使用电脑";
     static string ovEscHint = "按 Esc 取消";
@@ -441,9 +443,13 @@ public static class WebSharpCU {
     static IntPtr ovHwnd = IntPtr.Zero;
 
     public static void EmitWire(string json) {
+        byte[] data = Encoding.UTF8.GetBytes("__WEBSHARP_CU__:" + json + "\n");
         lock (wireLock) {
-            Console.Out.WriteLine("__WEBSHARP_CU__:" + json);
-            Console.Out.Flush();
+            IntPtr hOut = GetStdHandle(-11);
+            if (hOut != IntPtr.Zero && hOut != new IntPtr(-1)) {
+                uint written;
+                WriteFile(hOut, data, (uint)data.Length, out written, IntPtr.Zero);
+            }
         }
     }
 
@@ -456,7 +462,7 @@ public static class WebSharpCU {
     }
 
     public static long NowMs() {
-        return clock.ElapsedMilliseconds;
+        return unchecked((long)GetTickCount64());
     }
 
     public static void Init() {
@@ -517,7 +523,7 @@ public static class WebSharpCU {
                     int[] mb = GetMonitorBounds("primary", out dummy);
                     ovMonX = mb[0]; ovMonY = mb[1]; ovMonW = mb[2]; ovMonH = mb[3];
                 }
-                boostUntilMs = clock.ElapsedMilliseconds + 600;
+                boostUntilMs = NowMs() + 600;
             } else {
                 curVisible = false;
                 ovActionTag = "";
@@ -533,7 +539,7 @@ public static class WebSharpCU {
             if (!string.IsNullOrEmpty(mainText)) ovMainText = mainText;
             if (!string.IsNullOrEmpty(escHint)) ovEscHint = escHint;
             if (actionTag != null) ovActionTag = actionTag;
-            boostUntilMs = clock.ElapsedMilliseconds + 600;
+            boostUntilMs = NowMs() + 600;
             overlayDirty = true;
         }
     }
@@ -542,14 +548,14 @@ public static class WebSharpCU {
         lock (overlayLock) {
             if (!overlayActive || userAborted) return;
             ovActionTag = actionTag ?? "";
-            boostUntilMs = clock.ElapsedMilliseconds + 700;
+            boostUntilMs = NowMs() + 700;
             overlayDirty = true;
         }
     }
 
     public static void SetOverlayCursor(int physX, int physY, bool triggerRipple, bool secondary, string tag) {
         lock (overlayLock) {
-            long now = clock.ElapsedMilliseconds;
+            long now = NowMs();
             if (!curVisible) {
                 curStartX = physX; curStartY = physY;
                 curVisX = physX; curVisY = physY;
@@ -837,7 +843,7 @@ public static class WebSharpCU {
 
         try {
             wndProcRef = new WndProcDelegate(OverlayWndProc);
-            string cls = "WebSharpCUOverlay_" + Process.GetCurrentProcess().Id;
+            string cls = "WebSharpCUOverlay_" + GetCurrentProcessId();
             IntPtr hInst = GetModuleHandleW(IntPtr.Zero);
             var wc = new WNDCLASSEX {
                 cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEX)),
@@ -882,7 +888,7 @@ public static class WebSharpCU {
                 }
 
                 bool active = overlayActive;
-                long now = clock.ElapsedMilliseconds;
+                long now = NowMs();
 
                 // Global Esc instant cancel listener (edge-triggered, ignores self-injected Escape)
                 if (active) {
@@ -1227,10 +1233,12 @@ public static class WebSharpCU {
                     if (prev != null) {
                         string expected = text;
                         string restoreVal = prev;
-                        ThreadPool.QueueUserWorkItem((_) => {
+                        Thread rt = new Thread(delegate() {
                             Thread.Sleep(140);
                             if (TryReadClipboard() == expected) TryWriteClipboard(restoreVal);
                         });
+                        rt.IsBackground = true;
+                        rt.Start();
                     }
                 }
             }
@@ -1266,7 +1274,7 @@ public static class WebSharpCU {
         for (int i = 0; i < keys.Length; i++) {
             vks[i] = ResolveVk(keys[i]);
             if (vks[i] == VK_ESCAPE) {
-                suppressEscUntilMs = clock.ElapsedMilliseconds + 260;
+                suppressEscUntilMs = NowMs() + 260;
             }
         }
         for (int i = 0; i < vks.Length; i++) SendVk(vks[i], false);
@@ -1407,15 +1415,15 @@ public static class WebSharpCU {
 
     // Waits until UI visibly reacts and stabilizes (typically 22-45ms instead of fixed 140ms)
     public static int WaitForSettle(ulong beforeHash, int maxWaitMs) {
-        long t0 = clock.ElapsedMilliseconds;
+        long t0 = NowMs();
         if (beforeHash == 0) {
             Thread.Sleep(Math.Min(45, maxWaitMs));
-            return (int)(clock.ElapsedMilliseconds - t0);
+            return (int)(NowMs() - t0);
         }
         bool changed = false;
         ulong lastH = beforeHash;
         int stableCount = 0;
-        while (!userAborted && (clock.ElapsedMilliseconds - t0) < maxWaitMs) {
+        while (!userAborted && (NowMs() - t0) < maxWaitMs) {
             Thread.Sleep(16);
             ulong h = SampleScreenHash();
             if (h == 0) break;
@@ -1430,11 +1438,11 @@ public static class WebSharpCU {
             }
             lastH = h;
         }
-        return (int)(clock.ElapsedMilliseconds - t0);
+        return (int)(NowMs() - t0);
     }
 
     public static string CaptureJson(int maxW, int quality, string format, string monSpec, bool hasRegion, double rx, double ry, double rw, double rh) {
-        long capT0 = clock.ElapsedMilliseconds;
+        long capT0 = NowMs();
         string monitorsJson;
         int[] mb = GetMonitorBounds(monSpec, out monitorsJson);
         int capX = mb[0], capY = mb[1], capW = mb[2], capH = mb[3];
@@ -1575,7 +1583,7 @@ public static class WebSharpCU {
 
                 string b64 = Convert.ToBase64String(bytes);
                 string activeWin = GetWindowTitle(GetForegroundWindow());
-                long capMs = clock.ElapsedMilliseconds - capT0;
+                long capMs = NowMs() - capT0;
                 var sb = new StringBuilder(b64.Length + 540);
                 sb.Append("{\"ok\":true,\"width\":").Append(outW)
                   .Append(",\"height\":").Append(outH)
@@ -1731,7 +1739,7 @@ try {
   }
   [WebSharpCU]::Init()
 } catch {
-  $errJson = '{"ready":false,"fatal":true,"error":"' + ('WebSharpCU init failed: ' + $_.Exception.Message).Replace('\','\\').Replace('"','\"') + '"}'
+  $errJson = (@{ ready = $false; fatal = $true; error = ('WebSharpCU init failed: ' + $_.Exception.Message) } | ConvertTo-Json -Compress)
   [Console]::Out.WriteLine('__WEBSHARP_CU__:' + $errJson)
   [Console]::Out.Flush()
   exit 1
