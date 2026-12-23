@@ -105,8 +105,10 @@ import {
   createPkceFlow,
   exchangeGptOAuthCode,
   loadGptAuth,
+  loadGptOAuthConfig,
   parseOAuthCallbackInput,
   saveGptAuth,
+  saveGptOAuthConfig,
   streamGptCodexCompletion,
   waitForLocalOAuthCallback,
 } from "./agentGptAuth";
@@ -524,6 +526,9 @@ function Agent() {
     [syncStatus, setSyncStatus] = useState(""),
     [sessionAllowedList, setSessionAllowedList] = useState<string[]>([]),
     [gptAuth, setGptAuth] = useState<GptAuthSession | null>(loadGptAuth),
+    [gptClientId, setGptClientIdState] = useState(
+      () => loadGptOAuthConfig().clientId,
+    ),
     [gptLoginPending, setGptLoginPending] = useState(false),
     [gptLoginUrl, setGptLoginUrl] = useState(""),
     [gptCallbackInput, setGptCallbackInput] = useState(""),
@@ -1272,9 +1277,14 @@ function Agent() {
     );
   }
 
+  function handleSetGptClientId(next: string) {
+    setGptClientIdState(next);
+    saveGptOAuthConfig({ ...loadGptOAuthConfig(), clientId: next });
+  }
+
   async function handleStartGptLogin() {
     oauthAbortRef.current?.abort();
-    const pkce = await createPkceFlow();
+    const pkce = await createPkceFlow(gptClientId);
     pkceRef.current = pkce;
     setGptLoginUrl(pkce.authorizeUrl);
     setGptCallbackInput("");
@@ -1297,6 +1307,7 @@ function Agent() {
             pkce.verifier,
             rt,
             ctrl.signal,
+            pkce.clientId,
           );
           if (ctrl.signal.aborted) return;
           setGptAuth(session);
@@ -1334,7 +1345,13 @@ function Agent() {
       );
     const { code } = parseOAuthCallbackInput(gptCallbackInput, pkce.state);
     oauthAbortRef.current?.abort();
-    const session = await exchangeGptOAuthCode(code, pkce.verifier, rt);
+    const session = await exchangeGptOAuthCode(
+      code,
+      pkce.verifier,
+      rt,
+      undefined,
+      pkce.clientId,
+    );
     setGptAuth(session);
     setGptLoginPending(false);
     setGptLoginUrl("");
@@ -3473,6 +3490,8 @@ function Agent() {
           commands={commands}
           cmdIcon={cmdIcon}
           gptAuth={gptAuth}
+          gptClientId={gptClientId}
+          onGptClientId={handleSetGptClientId}
           gptLoginPending={gptLoginPending}
           gptLoginUrl={gptLoginUrl}
           gptCallbackInput={gptCallbackInput}

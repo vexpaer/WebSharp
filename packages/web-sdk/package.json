@@ -1,6 +1,12 @@
 {
   "name": "@positron/sdk",
   "version": "0.3.2",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vexpaer/WebSharp.git",
+    "directory": "packages/web-sdk"
+  },
   "type": "module",
   "exports": {
     ".": {

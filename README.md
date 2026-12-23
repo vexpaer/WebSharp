@@ -134,4 +134,11 @@ pnpm package:windows
 pnpm benchmark
 ```
 
-输出为 `release/Positron-Setup.exe`、`release/Positron-Windows-x64.zip` 和 `release/extension.zip`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
+输出为 `release/WebSharp-Setup.exe`（兼容副本 `release/Positron-Setup.exe`）、`release/Positron-Windows-x64.zip` 和 `release/extension.zip`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
+
+## 安全、贡献与开源协议
+
+- **开源协议**：本项目基于 **[MIT License](LICENSE)** 开源。
+- **安全策略**：发现沙箱逃逸、权限绕过或本机通道安全问题，请勿公开提交 Issue，请按 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密报告。
+- **参与贡献**：欢迎提交 Issue 与 PR，贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 中的 Protocol v2 兼容红线与本地测试说明。
+

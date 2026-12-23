@@ -1218,6 +1218,12 @@ test("Web# 0.3.2: branding, version alignment, bilingual Windows installer, resi
     agentHtml.includes("chatgpt.com/backend-api/codex/responses"),
     "agent.html must embed Codex Responses SSE endpoint",
   );
+  assert.ok(
+    agentHtml.includes("websharp.agent.gptOAuthConfig.v1") &&
+      !/client_id["']?\s*[:=]\s*["']app_[A-Za-z0-9]{10,}/.test(agentHtml) &&
+      !/OPENAI_OAUTH_CLIENT_ID\s*=\s*["']app_/.test(agentHtml),
+    "agent.html must use user-configured OAuth Client ID instead of a hardcoded first-party ID",
+  );
 
   // 3-state extension presence detection (runtime zero-intrusion + saved grants fallback + optional static meta)
   const bridgeJs = readFileSync("dist/extension/bridge.js", "utf8");

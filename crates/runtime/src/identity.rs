@@ -541,7 +541,7 @@ mod tests {
             "file:///C:/Positron/agent.html",
             "file:///d:/app/index.htm",
             "file:///Users/alice/Desktop/agent.html",
-            "file:///home/antigravity/studio/code.html",
+            "file:///home/dev/studio/code.html",
         ] {
             assert!(is_valid_local_origin(valid), "should accept {valid}");
         }

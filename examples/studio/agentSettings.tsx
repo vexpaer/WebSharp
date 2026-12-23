@@ -87,6 +87,8 @@ export function AgentSettingsDialog({
   commands,
   cmdIcon,
   gptAuth,
+  gptClientId,
+  onGptClientId,
   gptLoginPending,
   gptLoginUrl,
   gptCallbackInput,
@@ -142,6 +144,8 @@ export function AgentSettingsDialog({
   commands: readonly [string, string][];
   cmdIcon: (key: string) => ReactNode;
   gptAuth: GptAuthSession | null;
+  gptClientId: string;
+  onGptClientId: (v: string) => void;
   gptLoginPending: boolean;
   gptLoginUrl: string;
   gptCallbackInput: string;
@@ -334,14 +338,25 @@ export function AgentSettingsDialog({
                       <div className="gptSignInBox">
                         <p>
                           {t(
-                            "使用 OpenAI OAuth 2.0 PKCE 登录你的 ChatGPT / Codex 账号，无需手工填写 API Key。登录后的请求直接经 Web# 本机通道（零 CORS）访问 OpenAI Codex Responses 流式接口。",
-                            "Sign in with your ChatGPT / Codex account via OpenAI OAuth 2.0 PKCE (no API key needed). Requests stream through Web# native networking directly to OpenAI Codex Responses.",
+                            "使用 OpenAI OAuth 2.0 PKCE 登录（无需 API Key）。开源版本不内置第一方 Client ID，请填写你自己的 OAuth Client ID 后发起登录；或切换至「自定义 API」填写 OpenAI 兼容 API Key。",
+                            "Sign in via OpenAI OAuth 2.0 PKCE without an API key. Open-source builds do not bundle a first-party Client ID—enter your own OAuth Client ID below, or switch to Custom API to use an API key.",
                           )}
                         </p>
+                        <label>
+                          {t("OAuth Client ID（本地保存）", "OAuth Client ID (stored locally)")}
+                          <input
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="app_..."
+                            value={gptClientId}
+                            onChange={(e) => onGptClientId(e.target.value)}
+                          />
+                        </label>
                         <div className="line wrapRow">
                           <button
                             type="button"
                             className="selected"
+                            disabled={!gptClientId.trim()}
                             onClick={onGptStartLogin}
                           >
                             <LogIn />

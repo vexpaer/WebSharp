@@ -10,7 +10,6 @@ import type { Proc, Session } from "@positron/sdk";
 import type { Msg, ReasoningEffort, Tool } from "./agentTypes";
 import { L } from "./i18n";
 
-export const OPENAI_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const OPENAI_OAUTH_AUTHORIZE_URL =
   "https://auth.openai.com/oauth/authorize";
 export const OPENAI_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
@@ -29,12 +28,90 @@ export const GPT_DEFAULT_MODELS = [
 ] as const;
 
 const STORAGE_KEY = "websharp.agent.gptAuth.v1";
+const OAUTH_CONFIG_KEY = "websharp.agent.gptOAuthConfig.v1";
 const CALLBACK_PREFIX = "__WEBSHARP_OAUTH__:";
+
+export interface GptOAuthConfig {
+  clientId: string;
+  authorizeUrl?: string;
+  tokenUrl?: string;
+  redirectUri?: string;
+  responsesUrl?: string;
+}
+
+export function loadGptOAuthConfig(): GptOAuthConfig {
+  try {
+    const raw = localStorage.getItem(OAUTH_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return {
+          clientId:
+            typeof parsed.clientId === "string" ? parsed.clientId.trim() : "",
+          authorizeUrl:
+            typeof parsed.authorizeUrl === "string"
+              ? parsed.authorizeUrl.trim() || undefined
+              : undefined,
+          tokenUrl:
+            typeof parsed.tokenUrl === "string"
+              ? parsed.tokenUrl.trim() || undefined
+              : undefined,
+          redirectUri:
+            typeof parsed.redirectUri === "string"
+              ? parsed.redirectUri.trim() || undefined
+              : undefined,
+          responsesUrl:
+            typeof parsed.responsesUrl === "string"
+              ? parsed.responsesUrl.trim() || undefined
+              : undefined,
+        };
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return { clientId: "" };
+}
+
+export function saveGptOAuthConfig(config: GptOAuthConfig) {
+  try {
+    const cleaned: GptOAuthConfig = {
+      clientId: (config.clientId || "").trim(),
+      ...(config.authorizeUrl?.trim()
+        ? { authorizeUrl: config.authorizeUrl.trim() }
+        : {}),
+      ...(config.tokenUrl?.trim() ? { tokenUrl: config.tokenUrl.trim() } : {}),
+      ...(config.redirectUri?.trim()
+        ? { redirectUri: config.redirectUri.trim() }
+        : {}),
+      ...(config.responsesUrl?.trim()
+        ? { responsesUrl: config.responsesUrl.trim() }
+        : {}),
+    };
+    localStorage.setItem(OAUTH_CONFIG_KEY, JSON.stringify(cleaned));
+  } catch {
+    /* ignore */
+  }
+}
+
+function resolveClientId(explicit?: string): string {
+  const cid = (explicit ?? loadGptOAuthConfig().clientId ?? "").trim();
+  if (!cid) {
+    throw Error(
+      L(
+        "请先在下方填写你的 OAuth Client ID（开源版本不内置第三方客户端 ID），或切换为「自定义 API」使用 API Key",
+        "Enter your OAuth Client ID first (open-source builds do not bundle a third-party client ID), or switch to Custom API with an API key",
+      ),
+    );
+  }
+  return cid;
+}
 
 export interface GptAuthSession {
   accessToken: string;
   refreshToken: string;
   idToken?: string;
+  clientId?: string;
   expiresAt: number; // epoch ms
   email?: string;
   name?: string;
@@ -46,6 +123,7 @@ export interface PkceState {
   verifier: string;
   challenge: string;
   state: string;
+  clientId: string;
   authorizeUrl: string;
 }
 
@@ -98,7 +176,14 @@ export function extractGptProfile(
   };
 }
 
-export async function createPkceFlow(): Promise<PkceState> {
+export async function createPkceFlow(
+  clientId?: string,
+  configOverride?: Partial<GptOAuthConfig>,
+): Promise<PkceState> {
+  const cfg = { ...loadGptOAuthConfig(), ...configOverride };
+  const resolvedClientId = resolveClientId(clientId ?? cfg.clientId);
+  const authorizeEndpoint = cfg.authorizeUrl || OPENAI_OAUTH_AUTHORIZE_URL;
+  const redirectUri = cfg.redirectUri || OPENAI_OAUTH_REDIRECT_URI;
   const vBytes = new Uint8Array(32);
   const sBytes = new Uint8Array(16);
   crypto.getRandomValues(vBytes);
@@ -112,8 +197,8 @@ export async function createPkceFlow(): Promise<PkceState> {
   const challenge = base64UrlEncode(new Uint8Array(digest));
   const params = new URLSearchParams({
     response_type: "code",
-    client_id: OPENAI_OAUTH_CLIENT_ID,
-    redirect_uri: OPENAI_OAUTH_REDIRECT_URI,
+    client_id: resolvedClientId,
+    redirect_uri: redirectUri,
     scope: "openid profile email offline_access",
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -126,7 +211,8 @@ export async function createPkceFlow(): Promise<PkceState> {
     verifier,
     challenge,
     state,
-    authorizeUrl: `${OPENAI_OAUTH_AUTHORIZE_URL}?${params.toString()}`,
+    clientId: resolvedClientId,
+    authorizeUrl: `${authorizeEndpoint}?${params.toString()}`,
   };
 }
 
@@ -197,16 +283,18 @@ async function postTokenForm(
   form: URLSearchParams,
   rt?: Session,
   signal?: AbortSignal,
+  tokenUrl?: string,
 ): Promise<any> {
+  const endpoint = tokenUrl || loadGptOAuthConfig().tokenUrl || OPENAI_OAUTH_TOKEN_URL;
   const body = form.toString();
   const res = rt
-    ? await rt.network.fetch(OPENAI_OAUTH_TOKEN_URL, {
+    ? await rt.network.fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,
         signal,
       })
-    : await fetch(OPENAI_OAUTH_TOKEN_URL, {
+    : await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,
@@ -238,15 +326,19 @@ export async function exchangeGptOAuthCode(
   verifier: string,
   rt?: Session,
   signal?: AbortSignal,
+  clientId?: string,
 ): Promise<GptAuthSession> {
+  const cfg = loadGptOAuthConfig();
+  const resolvedClientId = resolveClientId(clientId ?? cfg.clientId);
+  const redirectUri = cfg.redirectUri || OPENAI_OAUTH_REDIRECT_URI;
   const form = new URLSearchParams({
     grant_type: "authorization_code",
-    client_id: OPENAI_OAUTH_CLIENT_ID,
+    client_id: resolvedClientId,
     code,
     code_verifier: verifier,
-    redirect_uri: OPENAI_OAUTH_REDIRECT_URI,
+    redirect_uri: redirectUri,
   });
-  const data = await postTokenForm(form, rt, signal);
+  const data = await postTokenForm(form, rt, signal, cfg.tokenUrl);
   const accessToken = String(data.access_token || "");
   const refreshToken = String(data.refresh_token || "");
   const idToken = data.id_token ? String(data.id_token) : undefined;
@@ -260,6 +352,7 @@ export async function exchangeGptOAuthCode(
     accessToken,
     refreshToken,
     idToken,
+    clientId: resolvedClientId,
     expiresAt: Date.now() + expiresIn * 1000,
     ...profile,
   };
@@ -271,16 +364,21 @@ export async function ensureFreshGptAuth(
   current: GptAuthSession,
   rt?: Session,
   signal?: AbortSignal,
+  clientId?: string,
 ): Promise<GptAuthSession> {
   if (current.expiresAt - Date.now() > 60_000 || !current.refreshToken) {
     return current;
   }
+  const cfg = loadGptOAuthConfig();
+  const resolvedClientId = resolveClientId(
+    clientId ?? current.clientId ?? cfg.clientId,
+  );
   const form = new URLSearchParams({
     grant_type: "refresh_token",
-    client_id: OPENAI_OAUTH_CLIENT_ID,
+    client_id: resolvedClientId,
     refresh_token: current.refreshToken,
   });
-  const data = await postTokenForm(form, rt, signal);
+  const data = await postTokenForm(form, rt, signal, cfg.tokenUrl);
   const accessToken = String(data.access_token || current.accessToken);
   const refreshToken = String(data.refresh_token || current.refreshToken);
   const idToken = data.id_token ? String(data.id_token) : current.idToken;
@@ -291,6 +389,7 @@ export async function ensureFreshGptAuth(
     accessToken,
     refreshToken,
     idToken,
+    clientId: resolvedClientId,
     expiresAt: Date.now() + expiresIn * 1000,
     ...profile,
   };
@@ -596,6 +695,7 @@ export async function streamGptCodexCompletion(
   reasoningEffort?: ReasoningEffort,
 ): Promise<{ msg: Msg; updatedAuth: GptAuthSession }> {
   const fresh = await ensureFreshGptAuth(auth, rt, signal);
+  const responsesUrl = loadGptOAuthConfig().responsesUrl || CODEX_RESPONSES_URL;
   const payload = buildCodexResponsesPayload(
     model,
     messages,
@@ -610,14 +710,14 @@ export async function streamGptCodexCompletion(
   if (fresh.accountId) headers["chatgpt-account-id"] = fresh.accountId;
 
   const response = rt
-    ? await rt.network.fetch(CODEX_RESPONSES_URL, {
+    ? await rt.network.fetch(responsesUrl, {
         method: "POST",
         headers,
         bearer: fresh.accessToken,
         body: JSON.stringify(payload),
         signal,
       })
-    : await fetch(CODEX_RESPONSES_URL, {
+    : await fetch(responsesUrl, {
         method: "POST",
         headers: {
           ...headers,
