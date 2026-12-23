@@ -102,19 +102,19 @@ try {
     `Permission button should have no background, got ${bottomLeftStyles.permBg}`,
   );
 
-  // Verify bottom-right model selector opens Codex-style popover (NOT full settings dialog) and displays reasoning effort
+  // Verify bottom-right model selector opens quick popover (NOT full settings dialog) and displays reasoning effort
   const modelBtn = page.locator(".modelBtn");
   await modelBtn.waitFor();
   await modelBtn.click();
-  await page.locator(".codexModelPop").waitFor();
+  await page.locator(".modelQuickPop").waitFor();
   assert.equal(
     await page.locator("dialog.agentSettingsDialog[open]").count(),
     0,
-    "Clicking model button must open Codex popover, not full Settings dialog",
+    "Clicking model button must open quick model popover, not full Settings dialog",
   );
-  await page.locator(".codexEffortGrid button", { hasText: "极高" }).click();
+  await page.locator(".effortPopGrid button", { hasText: "极高" }).click();
   assert.match(await modelBtn.innerText(), /极高/);
-  await page.screenshot({ path: "dist/qa/agent-codex-popover.png" });
+  await page.screenshot({ path: "dist/qa/agent-model-popover.png" });
   await page.keyboard.press("Escape");
 
   // Verify live /command recognition highlight chip while typing (/swarm & /cu)
@@ -124,11 +124,19 @@ try {
   assert.match(await page.locator(".cmdInlineMark").innerText(), /\/cu/);
   assert.match(
     await page.locator(".recognizedCmdDesc").innerText(),
-    /Codex Computer Use/,
+    /桌面接管|Computer Use/,
+  );
+  assert.doesNotMatch(
+    await page.locator(".recognizedCmdDesc").innerText(),
+    /Codex|Antigravity|\bAGY\b/i,
   );
   await textarea.fill("/swarm hello");
   await page.locator(".cmdInlineMark").waitFor();
   assert.match(await page.locator(".cmdInlineMark").innerText(), /\/swarm/);
+  assert.doesNotMatch(
+    await page.locator(".recognizedCmdDesc").innerText(),
+    /Codex|Antigravity|\bAGY\b/i,
+  );
 
   // Verify permission mode selector (Ask -> Auto -> Full Access -> /mode ask)
   const permBtn = page.locator(".permBtn");

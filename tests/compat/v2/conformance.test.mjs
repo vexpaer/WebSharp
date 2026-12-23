@@ -1195,8 +1195,20 @@ test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resi
   assert.ok(
     agentHtml.includes("auto_screenshot") &&
       agentHtml.includes("computer_screenshot") &&
-      agentHtml.includes("computer_ui_tree"),
-    "agent.html must include unified Codex computer tool and legacy CU aliases",
+      agentHtml.includes("computer_ui_tree") &&
+      agentHtml.includes("WDA_EXCLUDEFROMCAPTURE") &&
+      agentHtml.includes("user_abort") &&
+      agentHtml.includes("WaitForSettle"),
+    "agent.html must include unified computer tool, full-screen capture-excluded overlay, Esc abort, and adaptive settle",
+  );
+  assert.ok(
+    !agentHtml.includes("Codex Computer Use") &&
+      !agentHtml.includes("Codex 风格") &&
+      !agentHtml.includes("深色 (Codex)") &&
+      !agentHtml.includes("AGY 蜂群") &&
+      !agentHtml.includes("AGY Swarm") &&
+      !agentHtml.includes("Antigravity-style"),
+    "agent.html must not expose third-party product brand names in UI or prompts",
   );
   assert.ok(
     !agentHtml.includes("请输入 /cu shot"),
@@ -1218,7 +1230,7 @@ test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resi
   );
   assert.ok(
     agentHtml.includes("chatgpt.com/backend-api/codex/responses"),
-    "agent.html must embed Codex Responses SSE endpoint",
+    "agent.html must embed Responses SSE endpoint",
   );
   assert.ok(
     agentHtml.includes("websharp.agent.gptOAuthConfig.v1") &&
@@ -1366,7 +1378,7 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
   assert.equal(badges.get(7), "");
 });
 
-test("Codex Computer Use resident worker: pure Win32/GDI+ (zero CS1069) and live stdin bootstrap roundtrip", async () => {
+test("Computer Use resident worker: pure Win32/GDI+ (zero CS1069), overlay lifecycle, timing & live stdin roundtrip", async () => {
   const { spawn } = await import("node:child_process");
   const cuSrc = readFileSync("examples/studio/agentComputerUse.ts", "utf8");
 
@@ -1392,6 +1404,12 @@ test("Codex Computer Use resident worker: pure Win32/GDI+ (zero CS1069) and live
       !psScript.includes("using System.Windows.Forms") &&
       !psScript.includes("Dictionary<"),
     "Windows C# worker must use pure Win32/GDI+ P/Invoke with zero System.Drawing/WinForms/Dictionary dependencies",
+  );
+  assert.ok(
+    psScript.includes("WDA_EXCLUDEFROMCAPTURE") &&
+      psScript.includes("SetOverlayActionTag") &&
+      psScript.includes("WaitForSettle"),
+    "Windows C# worker must include capture-excluded overlay, race-safe action tag, and WaitForSettle",
   );
 
   const runSession = (bin, args, scriptText, requests) =>
@@ -1480,21 +1498,39 @@ test("Codex Computer Use resident worker: pure Win32/GDI+ (zero CS1069) and live
         [
           { id: "p1", op: "ping" },
           {
+            id: "ov1",
+            op: "overlay_show",
+            main_text: "Web# Agent 正在使用电脑",
+            esc_hint: "按 Esc 取消",
+            action_tag: "测试中",
+          },
+          {
+            id: "ov2",
+            op: "overlay_status",
+            action_tag: "批量动作",
+          },
+          {
             id: "b1",
             op: "batch",
             actions: [{ type: "list_windows" }, { type: "clipboard_read" }],
             auto_screenshot: false,
+            action_tag: "枚举窗口",
           },
           { id: "s1", op: "screenshot", max_width: 640, quality: 70 },
+          { id: "ov3", op: "overlay_hide" },
         ],
       );
       const readyMsg = msgs.find((m) => m.ready === true);
       assert.ok(readyMsg, `${sh}: WebSharpCU must compile via Add-Type and emit ready`);
       const pingMsg = msgs.find((m) => m.id === "p1");
       assert.equal(pingMsg?.ok, true, `${sh}: ping must succeed`);
+      assert.equal(msgs.find((m) => m.id === "ov1")?.overlay, true, `${sh}: overlay_show must succeed`);
+      assert.equal(msgs.find((m) => m.id === "ov2")?.overlay, true, `${sh}: overlay_status must succeed`);
       const batchMsg = msgs.find((m) => m.id === "b1");
       assert.equal(batchMsg?.ok, true, `${sh}: batch must succeed`);
       assert.ok(Array.isArray(batchMsg?.results) && batchMsg.results.length === 2);
+      assert.equal(typeof batchMsg?.timing?.totalMs, "number", `${sh}: batch must include timing telemetry`);
+      assert.equal(msgs.find((m) => m.id === "ov3")?.overlay, false, `${sh}: overlay_hide must succeed`);
       const shotMsg = msgs.find((m) => m.id === "s1");
       assert.ok(shotMsg, `${sh}: screenshot must return a response`);
       if (shotMsg.ok) {
@@ -1516,18 +1552,23 @@ test("Codex Computer Use resident worker: pure Win32/GDI+ (zero CS1069) and live
       pyScript,
       [
         { id: "p1", op: "ping" },
+        { id: "ov1", op: "overlay_show", action_tag: "test" },
         {
           id: "b1",
           op: "batch",
           actions: [{ type: "wait", ms: 25 }],
           auto_screenshot: false,
         },
+        { id: "ov2", op: "overlay_hide" },
       ],
     );
     assert.ok(msgs.some((m) => m.ready === true), "Unix Python CU worker must emit ready");
     assert.equal(msgs.find((m) => m.id === "p1")?.ok, true);
+    assert.equal(msgs.find((m) => m.id === "ov1")?.overlay, true);
     const b1 = msgs.find((m) => m.id === "b1");
     assert.equal(b1?.ok, true);
     assert.equal(b1?.results?.[0]?.action, "wait");
+    assert.equal(typeof b1?.timing?.totalMs, "number");
+    assert.equal(msgs.find((m) => m.id === "ov2")?.overlay, false);
   }
 });

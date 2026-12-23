@@ -294,7 +294,7 @@ try {
   assert.equal(subagentToolOffered, true, "subagent tool should be offered");
   assert.equal(subagentRunSeen, true, "subagent child loop should execute");
 
-  // Test Antigravity Swarm Mode (/swarm compare)
+  // Test Swarm Mode (/swarm compare)
   await send("/swarm compare");
   await a.getByText("swarm-final-synthesis", { exact: true }).waitFor();
   assert.equal(swarmToolOffered, true, "swarm tool should be offered in /swarm mode");
@@ -322,7 +322,7 @@ try {
   assert.equal(await a.locator(".welcome").count(), 1);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS models, context usage, command menu, goal, subagent tool, AGY /swarm mode, compact, new and delete through last conversation",
+    "PASS models, context usage, command menu, goal, subagent tool, /swarm mode, compact, new and delete through last conversation",
   );
 } finally {
   await browser.close();

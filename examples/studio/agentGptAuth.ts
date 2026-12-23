@@ -569,7 +569,7 @@ export function buildCodexResponsesPayload(
   const instructionsParts: string[] = [];
   const input: Record<string, unknown>[] = [];
 
-  // Keep only the latest 3 Computer Use screenshots in wire payload to prevent context bloat
+  // Keep only the latest 2 Computer Use screenshots in wire payload for faster Vision prefill
   const visionToolIndices: number[] = [];
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
@@ -577,7 +577,7 @@ export function buildCodexResponsesPayload(
       visionToolIndices.push(i);
     }
   }
-  const activeVisionSet = new Set(visionToolIndices.slice(-3));
+  const activeVisionSet = new Set(visionToolIndices.slice(-2));
 
   for (let idx = 0; idx < messages.length; idx++) {
     const m = messages[idx];
@@ -619,7 +619,7 @@ export function buildCodexResponsesPayload(
         call_id: m.tool_call_id,
         output: m.content,
       });
-      // Attach live desktop screenshot for the latest 3 Computer Use observations
+      // Attach live desktop screenshot for the latest 2 Computer Use observations
       if (m.meta?.kind === "tool" && m.meta.imageDataUrl) {
         if (activeVisionSet.has(idx)) {
           input.push({

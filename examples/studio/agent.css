@@ -3,7 +3,7 @@
   transition: none !important;
 }
 
-/* Codex-inspired theme tokens scoped strictly to Agent */
+/* Theme tokens scoped strictly to Web# Agent */
 body.agent {
   --bg: #ffffff;
   --panel: #ffffff;
@@ -591,7 +591,7 @@ body.agent .tok-n {
   color: var(--tok-n);
 }
 
-/* Codex Activity Timeline & Smart Folding */
+/* Activity Timeline & Smart Folding */
 body.agent .actIcon {
   width: 15px;
   height: 15px;
@@ -657,7 +657,7 @@ body.agent .actLabel {
   white-space: nowrap;
 }
 
-/* Left vertical guide rail matching Codex screenshot */
+/* Left vertical guide rail */
 body.agent .activityRail {
   margin-left: 8px;
   padding-left: 16px;
@@ -820,7 +820,7 @@ body.agent .srPre {
   clip-path: inset(50%);
 }
 
-/* Compact Event Node (matches Codex "Context automatically compacted") */
+/* Compact Event Node */
 body.agent .compactNode {
   display: flex;
   flex-direction: column;
@@ -1073,7 +1073,7 @@ body.agent .composerArea.dragging .composer {
   box-shadow: 0 0 0 2px var(--soft);
 }
 
-/* Floating Scroll-to-Bottom Button (matching Codex screenshot) */
+/* Floating Scroll-to-Bottom Button */
 body.agent .scrollBottomBtn {
   position: absolute;
   top: -46px;
@@ -1392,7 +1392,7 @@ body.agent .modelPopover {
   gap: 3px;
 }
 
-body.agent .modelPopover.codexModelPop {
+body.agent .modelPopover.modelQuickPop {
   left: auto;
   right: 0;
   min-width: 290px;
@@ -1401,13 +1401,13 @@ body.agent .modelPopover.codexModelPop {
   gap: 6px;
 }
 
-body.agent .codexPopSection {
+body.agent .modelPopSection {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-body.agent .codexPopHead {
+body.agent .modelPopHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1418,7 +1418,7 @@ body.agent .codexPopHead {
   color: var(--faint);
 }
 
-body.agent .codexModelList {
+body.agent .modelPopList {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1440,17 +1440,17 @@ body.agent .modelPopover button.active {
   color: var(--accent);
 }
 
-body.agent .codexModelId {
+body.agent .modelPopId {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-body.agent .codexQuickInputRow {
+body.agent .modelQuickInputRow {
   padding: 2px 4px;
 }
 
-body.agent .codexQuickInputRow input {
+body.agent .modelQuickInputRow input {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--edge);
@@ -1458,13 +1458,13 @@ body.agent .codexQuickInputRow input {
   padding: 6px 9px;
 }
 
-body.agent .codexPopDivider {
+body.agent .modelPopDivider {
   height: 1px;
   background: var(--edge);
   margin: 2px 0;
 }
 
-body.agent .codexEffortGrid {
+body.agent .effortPopGrid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 3px;
@@ -1474,7 +1474,7 @@ body.agent .codexEffortGrid {
   border-radius: 9px;
 }
 
-body.agent .codexEffortGrid .effortChip {
+body.agent .effortPopGrid .effortChip {
   justify-content: center;
   padding: 5px 4px;
   min-height: 26px;
@@ -1484,7 +1484,7 @@ body.agent .codexEffortGrid .effortChip {
   color: var(--mute);
 }
 
-body.agent .codexEffortGrid .effortChip.active {
+body.agent .effortPopGrid .effortChip.active {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--text);
@@ -1778,7 +1778,7 @@ body.agent .streamingTail {
   }
 }
 
-/* Codex Working... Shimmer Sweep */
+/* Working... Shimmer Sweep */
 body.agent .workingRow {
   display: inline-flex;
   align-items: center;
@@ -1803,10 +1803,10 @@ body.agent .shimmerText {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent !important;
-  animation: codexShimmer 1.75s linear infinite;
+  animation: workShimmer 1.75s linear infinite;
 }
 
-@keyframes codexShimmer {
+@keyframes workShimmer {
   0% {
     background-position: 120% 0;
   }
@@ -1819,7 +1819,7 @@ body.agent .intermediateReport {
   opacity: 0.94;
 }
 
-/* Antigravity-style "N files changed +A -B" expandable bar */
+/* "N files changed +A -B" expandable review bar */
 body.agent .changesBar {
   margin-bottom: 8px;
   border-radius: 12px;
@@ -2309,7 +2309,7 @@ body.agent .boardPostBody {
   line-height: 1.45;
 }
 
-/* Claude Code style Context Breakdown */
+/* Context Breakdown */
 body.agent .ctxHeadRow {
   display: flex;
   align-items: flex-start;
@@ -3075,7 +3075,7 @@ body.agent .warnNote {
   }
 }
 
-/* Codex Computer Use: Click Reticle, Lightbox, Live Monitor & Active Bar */
+/* Computer Use: Click Reticle, Lightbox, Live Monitor & Active Bar */
 body.agent .cuShotWrap {
   cursor: zoom-in;
   display: inline-block;
@@ -3106,9 +3106,9 @@ body.agent .cuClickReticle {
   height: 24px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  border: 2px solid #f43f5e;
-  background: rgba(244, 63, 94, 0.22);
-  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.25);
+  border: 2px solid #8b5cf6;
+  background: rgba(99, 102, 241, 0.22);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.24);
   pointer-events: none;
 }
 
@@ -3121,7 +3121,7 @@ body.agent .cuClickReticle::after {
   height: 5px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: #f43f5e;
+  background: #38bdf8;
 }
 
 body.agent .cuLightbox {
@@ -3175,23 +3175,28 @@ body.agent .cuActiveBar {
   margin-bottom: 8px;
   padding: 7px 10px 7px 12px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--edge));
+  background: color-mix(in srgb, #6366f1 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, #8b5cf6 36%, var(--edge));
   color: var(--text);
   font-size: 12.5px;
 }
 
 body.agent .cuActiveBar.running {
-  background: var(--del-bg);
-  border-color: color-mix(in srgb, var(--del-fg) 45%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #38bdf8 14%, var(--surface)),
+    color-mix(in srgb, #8b5cf6 16%, var(--surface))
+  );
+  border-color: color-mix(in srgb, #8b5cf6 52%, transparent);
+  box-shadow: 0 0 14px rgba(99, 102, 241, 0.18);
 }
 
 body.agent .cuActiveBar .actIcon {
-  color: var(--accent);
+  color: #818cf8;
 }
 
 body.agent .cuActiveBar.running .actIcon {
-  color: var(--del-fg);
+  color: #38bdf8;
 }
 
 body.agent .cuMonitorBox,

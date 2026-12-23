@@ -878,7 +878,7 @@ export function TurnWorkTray({
   );
 }
 
-/** Antigravity-style "N files changed +A -B" bar docked above the composer with expandable review list. */
+/** Compact "N files changed +A -B" bar docked above the composer with expandable review list. */
 export function ChangesReviewBar({
   diffs,
   onReviewFile,

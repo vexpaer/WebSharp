@@ -58,7 +58,7 @@ export const swarmTool = {
   function: {
     name: "swarm",
     description:
-      "Manage an Antigravity-style multi-agent Swarm on a shared message board. Actions: 'title' sets the swarm title; 'add' spawns a named worker (or sharded workers when 'tasks' is provided) and runs them in parallel; 'status' lists workers and board activity; 'post' sends follow-up instructions to a waiting worker or posts to the board; 'kill' ends a worker.",
+      "Manage a multi-agent Swarm on a shared message board. Actions: 'title' sets the swarm title; 'add' spawns a named worker (or sharded workers when 'tasks' is provided) and runs them in parallel; 'status' lists workers and board activity; 'post' sends follow-up instructions to a waiting worker or posts to the board; 'kill' ends a worker.",
     parameters: {
       type: "object",
       properties: {
@@ -588,6 +588,7 @@ export async function executeTool(
         max_width: norm.maxWidth,
         quality: norm.quality,
         monitor: norm.monitor,
+        action_tag: actionSummary.slice(0, 36),
       },
       signal,
       Math.min(timeoutMs, 35000),
@@ -626,11 +627,11 @@ export async function executeTool(
         const refW =
           Number(finalShot?.width) ||
           computerUse.latestSnapshot?.width ||
-          1280;
+          1024;
         const refH =
           Number(finalShot?.height) ||
           computerUse.latestSnapshot?.height ||
-          720;
+          576;
         const tx = a.type === "drag" ? (a.end_x ?? a.endX ?? a.x) : a.x;
         const ty = a.type === "drag" ? (a.end_y ?? a.endY ?? a.y) : a.y;
         clickMarker = {
@@ -644,10 +645,21 @@ export async function executeTool(
       }
     }
 
+    const timing =
+      res.timing && typeof res.timing === "object"
+        ? {
+            execMs: Number(res.timing.execMs || 0),
+            settleMs: Number(res.timing.settleMs || 0),
+            captureMs: Number(res.timing.captureMs || 0),
+            totalMs: Number(res.timing.totalMs || 0),
+          }
+        : undefined;
+
     const dataUrl = finalShot
       ? computerUse.recordSnapshot(finalShot, {
           marker: clickMarker,
           lastAction: actionSummary,
+          timing,
         })
       : undefined;
 
@@ -659,6 +671,13 @@ export async function executeTool(
       return rest;
     });
 
+    const timingTag =
+      timing && timing.totalMs > 0
+        ? ` · ${timing.totalMs}ms`
+        : finalShot?.captureMs
+          ? ` · ${Number(finalShot.captureMs)}ms`
+          : "";
+
     const lines: string[] = [];
     if (failedStep) {
       lines.push(
@@ -669,7 +688,7 @@ export async function executeTool(
       );
     } else {
       lines.push(
-        L(`已执行：${actionSummary}`, `Executed: ${actionSummary}`),
+        L(`已执行：${actionSummary}${timingTag}`, `Executed: ${actionSummary}${timingTag}`),
       );
     }
 

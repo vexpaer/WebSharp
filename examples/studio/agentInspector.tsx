@@ -293,7 +293,7 @@ export function RightInspectorSidebar({
       )
     : dirItems;
 
-  // Claude Code style 100-dot grid allocation
+  // 100-dot visual context allocation grid
   const DOT_COUNT = 100;
   const dotCategories: {
     key: string;
@@ -670,7 +670,7 @@ export function RightInspectorSidebar({
             </div>
           ) : (
             <div className="agentsOverview">
-              {/* AGY Swarm Roster & Board */}
+              {/* Multi-Agent Swarm Roster & Board */}
               {(swarm.active || swarm.workers.length > 0 || swarm.board.length > 0) && (
                 <div className="inspectorCard">
                   <div className="inspectorCardHead">
@@ -832,7 +832,7 @@ export function RightInspectorSidebar({
         </div>
       )}
 
-      {/* TAB 3: CLAUDE CODE STYLE CONTEXT INSPECTOR */}
+      {/* TAB 3: CONTEXT WINDOW INSPECTOR */}
       {tab === "context" && (
         <div className="inspectorBody scroll fill">
           <div className="inspectorCard">
@@ -851,7 +851,7 @@ export function RightInspectorSidebar({
               </span>
             </div>
 
-            {/* Claude Code style 10x10 visual dot matrix */}
+            {/* 10x10 visual context dot matrix */}
             <div
               className="ctxDotGrid"
               aria-label={t("上下文占用矩阵", "Context usage grid")}
@@ -973,7 +973,7 @@ export function RightInspectorSidebar({
         </div>
       )}
 
-      {/* TAB 4: WORKSPACE FILES & CODEX COMPUTER USE MONITOR */}
+      {/* TAB 4: WORKSPACE FILES & COMPUTER USE MONITOR */}
       {tab === "files" && (
         <div className="inspectorBody scroll fill">
           {goal && (
@@ -1061,6 +1061,9 @@ export function RightInspectorSidebar({
                     {cuSnapshot.width}×{cuSnapshot.height}
                     {cuSnapshot.monitors && cuSnapshot.monitors.length > 1
                       ? ` · ${cuSnapshot.monitors.length} ${t("屏", "displays")}`
+                      : ""}
+                    {cuSnapshot.timing && cuSnapshot.timing.totalMs > 0
+                      ? ` · ${cuSnapshot.timing.totalMs}ms`
                       : ""}
                   </span>
                   {cuSnapshot.activeWindow && (

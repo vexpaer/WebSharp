@@ -1,5 +1,5 @@
 /**
- * Autonomous Subagent & Antigravity-style Swarm Runtime.
+ * Autonomous Subagent & Multi-Agent Swarm Runtime.
  *
  * - `runSubagentLoop`: executes a child agent with its own message history,
  *   optional read-only or full workspace tools, streaming updates to the
@@ -7,7 +7,7 @@
  * - `SwarmController`: manages a live roster of named worker agents on a
  *   shared message board (`title`, `add` single or sharded `tasks`, `status`,
  *   `post` / `@mention` follow-up instructions, `kill`), coordinating parallel
- *   workers just like Antigravity's Swarm mode.
+ *   workers collaboratively.
  */
 import type { Session } from "@websharp/sdk";
 import {

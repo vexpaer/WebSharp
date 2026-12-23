@@ -1140,7 +1140,7 @@ export function buildTimeline(
         };
       };
 
-      // LIVE MODE (Codex / AGY style):
+      // LIVE MODE:
       // Show intermediate assistant reports between collapsed work groups!
       if (turnLive) {
         let segEntries: WorkEntry[] = [];

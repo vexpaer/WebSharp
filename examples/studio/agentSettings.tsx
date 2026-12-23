@@ -376,7 +376,7 @@ export function AgentSettingsDialog({
                   </div>
 
                   <label>
-                    {t("GPT / Codex 模型", "GPT / Codex Model")}
+                    {t("ChatGPT 模型", "ChatGPT Model")}
                     <input
                       list="gptModels"
                       value={model}
@@ -632,8 +632,8 @@ export function AgentSettingsDialog({
               <div className="sectionDivider" />
               <div className="sectionTitle">
                 {t(
-                  "Codex 风格 Computer Use（纯 Win32/GDI+ 常驻引擎）",
-                  "Codex-Style Computer Use (Resident Native Worker)",
+                  "桌面接管 Computer Use（纯原生常驻引擎）",
+                  "Computer Use (Resident Native Desktop Engine)",
                 )}
               </div>
               <div className="storageCard">
@@ -667,8 +667,8 @@ export function AgentSettingsDialog({
                   />
                   <span>
                     {t(
-                      "启用统一 computer 桌面控制工具（对话中输入 /cu 开启或关闭，输入 /cu <任务> 立即接管桌面，/cu off 急停；支持批量动作、自动后置截屏校验、光标渲染、局部放大、热键与剪贴板）",
-                      "Enable unified Codex-style computer tool (use /cu to toggle, /cu <task> to run immediately, /cu off to stop; supports batched actions, auto post-action screenshots, cursor overlay, region zoom, hotkeys & clipboard)",
+                      "启用统一 computer 桌面控制工具（对话中输入 /cu 开启或关闭，输入 /cu <任务> 立即接管桌面，/cu off 急停；支持全屏蓝紫呼吸光边框、自定义指针、按 Esc 秒停、批量动作、智能静帧截屏、局部放大与剪贴板加速）",
+                      "Enable unified computer control tool (use /cu to toggle, /cu <task> to run immediately, /cu off to stop; includes full-screen glow overlay, custom pointer, Esc instant abort, batched actions, adaptive settle capture, region zoom & fast clipboard input)",
                     )}
                   </span>
                 </label>
@@ -816,7 +816,7 @@ export function AgentSettingsDialog({
                 <div className="line segRow">
                   {(
                     [
-                      ["dark", t("深色 (Codex)", "Dark (Codex)")],
+                      ["dark", t("深色", "Dark")],
                       ["light", t("浅色", "Light")],
                       ["system", t("跟随系统", "System")],
                     ] as [ThemeMode, string][]
