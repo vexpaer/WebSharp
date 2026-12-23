@@ -105,16 +105,19 @@ try {
     })();
 
     app = await ctx.newPage();
-    await ui.waitForFunction(async () => {
-      const { profile, token } = await chrome.storage.local.get([
-        "profile",
-        "token",
-      ]);
-      return profile && token;
-    });
-    admin = await rt.host(
-      await ui.evaluate(() => chrome.storage.local.get(["profile", "token"])),
+    let creds = {};
+    for (let i = 0; i < 160; i++) {
+      creds = await ui.evaluate(() =>
+        chrome.storage.local.get(["profile", "token"]),
+      );
+      if (creds?.profile && creds?.token) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert(
+      creds?.profile && creds?.token,
+      "extension profile/token credentials were not initialized",
     );
+    admin = await rt.host(creds);
   }
   await start();
   const pageFile = join(rt.root, "示例 agent.html");
