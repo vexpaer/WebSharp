@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.1.x` (Protocol v2) | ✅ Yes / 支持 |
+| Current development revision (Protocol v3) | ✅ Yes / 支持 |
 
 ## Security Model & Trust Boundaries / 安全模型与信任边界
 

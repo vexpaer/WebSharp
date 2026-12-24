@@ -78,4 +78,4 @@ Apple 在[隐私与安全](https://support.apple.com/zh-cn/guide/mac-help/mchl21
 
 扩展和运行时共用 **33 个公开操作**。3 个会话操作不申请设备权限。[集成测试](../tests/integration.mjs) 在空白授权库下检查其余 30 个操作的首次判权结果，其中 14 个允许记住。任务类请求未传入所属任务，用于验证不能继承启动许可时的分支。实际会话可复用已选范围和当前任务的启动授权。
 
-相关测试见[本机授权与生命周期](../tests/integration.mjs)、[扩展工具栏与撤销](../tests/local-html.mjs)、[示例应用与本机模型](../tests/studio-native.mjs)。
+相关测试见[本机授权与生命周期](../tests/integration.mjs)、[扩展工具栏与撤销](../tests/local-html.mjs)、[示例应用与本机模型](../tests/local-html.mjs)。

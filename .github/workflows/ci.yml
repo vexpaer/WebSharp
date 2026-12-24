@@ -47,6 +47,7 @@ jobs:
           shared-key: conformance-${{ matrix.os }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
+      - run: pnpm build:examples
       - run: cargo fmt --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked

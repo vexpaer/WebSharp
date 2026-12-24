@@ -11,7 +11,7 @@ try {
     }
     foreach ($file in 'browser-keys.json','Uninstall.ps1','Start.ps1') { Add-PayloadFile "installer\$file" $file }
     if (Test-Path -LiteralPath 'release\WebSharp-Firefox.xpi') { Add-PayloadFile 'release\WebSharp-Firefox.xpi' 'WebSharp-Firefox.xpi' }
-    foreach ($file in 'websharp','websharp-host','supervisor','websharp-backend') { Add-PayloadFile "target\release\$file.exe" "bin/$file.exe" }
+    foreach ($file in 'websharp','websharp-host','supervisor') { Add-PayloadFile "target\release\$file.exe" "bin/$file.exe" }
     foreach ($folder in 'extension','firefox') {
         foreach ($file in Get-ChildItem "dist\$folder" -File) { Add-PayloadFile $file.FullName "$folder/$($file.Name)" }
     }

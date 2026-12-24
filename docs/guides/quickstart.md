@@ -1,6 +1,6 @@
 # Web# 开发者快速上手（Quickstart）
 
-使用 Web#（底层兼容包 `@websharp/sdk`），你可以把普通网页或单个离线 `.html` 文件升级为拥有本机文件、随机读写句柄、进程/终端、受控网络与去中心化制品缓存的桌面级应用，同时保留浏览器零安装与 OS 内核沙箱保护。
+使用 Web#（SDK 包 `@websharp/sdk`），你可以把普通网页或单个离线 `.html` 文件升级为拥有本机文件、随机读写句柄、进程/终端、受控网络与去中心化制品缓存的桌面级应用，同时保留浏览器零安装与 OS 内核沙箱保护。
 
 ---
 
@@ -11,7 +11,7 @@
 2. **零侵入自动被扩展识别**：引入 `@websharp/sdk` 后，SDK 会自动向本地扩展发送无副作用的被动信号；如果你采用了**懒加载 SDK**（点击按钮才加载），也可以可选地在 `<head>` 放一行静态提示，让浏览器工具栏图标一打开页面即点亮：
 
 ```html
-<meta name="websharp" content="v2" />
+<meta name="websharp" content="runtime" />
 ```
 
 > 不写这行 `<meta>` 也完全不影响运行，只是在调用 `probe()` / `connect()` 或加载 SDK 时再点亮。
@@ -74,7 +74,7 @@ const text = await new Response(await rt.fs.read(saveRef)).text();
 
 // 2) 在按钮点击事件内请求用户选择本地目录（User Gesture 必须）
 const dir = await rt.fs.select({ kind: "directory", access: "readwrite" });
-const entry = rt.fs.child(dir, "notes.md"); // 始终用 child() 拼接子路径
+const entry = rt.fs.child(dir.ref, "notes.md"); // 始终用 child() 拼接子路径
 const { items } = await rt.fs.list(dir);
 
 // 3) 4 步大文件随机读写句柄（适合 SQLite / 工程包 / 大二进制）
@@ -94,9 +94,9 @@ try {
 const proc = await rt.proc.start({
   executable: "python3", // 或使用 PathRef("artifact:<sha256>")
   args: ["-u", "-c", "print('hello from local runtime')"],
-  io: "pipes",           // "pipes" | "pty" | "framed"
+  io: "pipes",           // 可执行程序用 pipes，帧服务用 framed
   lifetime: "session",   // 关闭标签页自动清理；跨页后台需 "persistent"
-  singletonKey: "my-worker-v1", // 可选：同应用多标签自动复用同一常驻进程
+  singletonKey: "my-worker-v1", // 可选：当前会话内用相同启动参数复用活动进程
 });
 
 const decoder = new TextDecoder();

@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use websharp::{home, protocol_version, read, send};
+mod directory;
 mod gpu;
 mod jobs;
 mod network;
@@ -19,7 +20,9 @@ mod ops;
 mod os;
 mod output;
 mod permissions;
+mod review;
 mod selection;
+mod site;
 mod streams;
 type Map<T> = HashMap<String, T>;
 type Shared = Arc<Mutex<State>>;
@@ -41,7 +44,7 @@ struct State {
     db: Connection,
     grants: Map<V>,
     sessions: Map<V>,
-    session_tokens: Map<Arc<()>>,
+    session_tokens: Map<tokio::sync::watch::Sender<()>>,
     jobs: Map<jobs::Job>,
     data: streams::DataPlane,
     streams: Map<Vec<streams::StreamGrant>>,
@@ -51,10 +54,9 @@ struct State {
     system: sysinfo::System,
     sampled: Instant,
     snapshot: V,
-    cursors: Map<ops::Cursor>,
+    cursors: Map<directory::Cursor>,
     running: std::collections::HashSet<String>,
     monitor: Option<thread::Thread>,
-    active_conns: usize,
     last_active: Instant,
 }
 fn idle_sleep_timeout(cfg: &V) -> Option<Duration> {
@@ -77,7 +79,7 @@ fn spawn_idle_watchdog(st: Shared) {
             continue;
         };
         let mut state = st.lock().unwrap();
-        if !state.sessions.is_empty() || !state.running.is_empty() || state.active_conns > 0 {
+        if !state.sessions.is_empty() || !state.running.is_empty() {
             state.last_active = Instant::now();
             continue;
         }
@@ -102,18 +104,14 @@ fn main() -> Result<()> {
         let mut p = listener.accept()?;
         let st = st.clone();
         let secret = c["secret"].clone();
-        {
-            let mut state = st.lock().unwrap();
-            state.active_conns += 1;
-            state.last_active = Instant::now();
-        }
         thread::spawn(move || {
             let conn = id();
             let _ = run(&mut p, &st, &secret, &conn);
             let mut state = st.lock().unwrap();
+            if state.sessions.contains_key(&conn) {
+                state.last_active = Instant::now();
+            }
             state.close(&conn);
-            state.active_conns = state.active_conns.saturating_sub(1);
-            state.last_active = Instant::now();
         });
     }
 }
@@ -125,10 +123,17 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
         let req = &q["id"];
         let mut revision = V::Null;
         let mut identity = V::Null;
+        let mut one_time = false;
+        let mut full = false;
+        let mut sandbox_mode = V::Null;
         let result = (|| -> Result<V> {
             ensure!(q["v"] == protocol_version(), "VERSION_MISMATCH");
+            let site = if profile.is_empty() {
+                None
+            } else {
+                site::Site::resolve(&q)?
+            };
             let mut state = st.lock().unwrap();
-            state.last_active = Instant::now();
             if q["op"] == "local.shutdown" && q["auth"] == *secret {
                 ensure!(
                     state.sessions.is_empty() && state.running.is_empty(),
@@ -163,10 +168,8 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 return Ok(json!({
                     "version": env!("CARGO_PKG_VERSION"),
                     "protocol": protocol_version(),
-                    "minProtocol": protocol_version(),
-                    "maxProtocol": protocol_version(),
                     "platform": std::env::consts::OS,
-                    "capabilities": permissions::capabilities().collect::<Vec<_>>(),
+                    "capabilities": permissions::capabilities("sandbox").collect::<Vec<_>>(),
                     "connectionId": conn,
                     "maxControlBytes": websharp::MAX,
                     "port": state.port
@@ -174,9 +177,15 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
             }
             ensure!(!profile.is_empty(), "DENIED");
             ensure!((1..=128).contains(&s(&q, "id")?.len()), "INVALID_ARGUMENT");
+            if q["op"] != "admin.ping" {
+                state.last_active = Instant::now();
+            }
             if let Some(ss) = state.sessions.get(conn) {
                 revision = ss["revision"].clone();
                 identity = ss["identity"].clone();
+                one_time = review::once_only(ss);
+                full = ss["mode"] == "full";
+                sandbox_mode = ss["sandboxMode"].clone();
             }
             if q["op"] == "fs.select" {
                 state.authorize(conn, &q)?;
@@ -214,27 +223,23 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 );
                 return Ok(result);
             }
-            // Random-access handle I/O executes strictly outside the global State lock.
             if matches!(
                 q["op"].as_str(),
                 Some("fs.readAt" | "fs.writeAt" | "fs.close")
             ) {
-                if let Some(hid) = q["params"]["handleId"].as_str() {
-                    if state
-                        .sessions
-                        .get(conn)
-                        .is_some_and(|ss| ss["sessionId"] == q["sessionId"])
-                        && state.data.handles.owns(conn, hid)
-                    {
-                        let handles = state.data.handles.clone();
-                        let op = q["op"].as_str().unwrap();
-                        let params = &q["params"];
-                        drop(state);
-                        return ops::execute_handle_io(&handles, conn, op, params);
-                    }
-                }
+                state.authorize(conn, &q)?;
+                let handles = state.data.handles.clone();
+                drop(state);
+                return ops::execute_handle_io(&handles, conn, s(&q, "op")?, &q["params"]);
             }
-            state.request(conn, &profile, &q)
+            if let Some(work) = state.directory(conn, &q)? {
+                drop(state);
+                return match work.execute(conn, &q["params"])? {
+                    Some(page) => st.lock().unwrap().publish_page(conn, page),
+                    None => Ok(V::Null),
+                };
+            }
+            state.dispatch(conn, &profile, &q, site)
         })();
         let mut reply = json!({"v":protocol_version(),"type":"response","id":req});
         match result {
@@ -263,11 +268,16 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 };
                 reply["ok"] = false.into();
                 reply["error"] = json!({"code":code,"requestId":req,"message":message});
-                if code == "PERMISSION_REQUIRED" {
+                if matches!(code, "PERMISSION_REQUIRED" | "IDENTITY_REVIEW_REQUIRED") {
+                    if code == "IDENTITY_REVIEW_REQUIRED" {
+                        reply["error"]["review"] = json!({"full":full});
+                    }
                     let op = q["op"].as_str().unwrap_or("");
-                    reply["error"]["canRemember"] = permissions::can_remember(op).into();
+                    reply["error"]["canRemember"] =
+                        (permissions::can_remember(op) && !one_time).into();
                     reply["error"]["category"] = permissions::category(op)?.into();
                     reply["error"]["background"] = permissions::background(op, &q["params"]).into();
+                    reply["error"]["sandboxMode"] = sandbox_mode;
                     reply["error"]["revision"] = revision;
                     if !identity.is_null() {
                         reply["error"]["identity"] = identity;
@@ -305,7 +315,6 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         cursors: Map::new(),
         running: Default::default(),
         monitor: None,
-        active_conns: 0,
         last_active: Instant::now(),
     };
     {

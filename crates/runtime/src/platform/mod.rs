@@ -1,8 +1,5 @@
-//! Layer 4 cross-platform OS boundary (`mod platform`).
-//!
-//! Defines the platform-agnostic sandbox contract (`SandboxMode`, `SandboxSpec`,
-//! `SpawnRequest`, `PlatformSandbox`) implemented by Windows AppContainer today
-//! and ready for macOS App Sandbox & Linux Landlock LSM in Phase 4.
+//! OS adapters for isolation, process trees and native terminals.
+pub mod process;
 use anyhow::{bail, Result};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;

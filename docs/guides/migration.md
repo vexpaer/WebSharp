@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | Electron `ipcRenderer` + `preload.js` / Tauri `invoke` | 直接在前端调用 `@websharp/sdk` | 无需自建 preload / IPC 通道；前端直接消费强类型异步原语。 |
 | `fs.readFile` / `fs.writeFile`（应用配置与数据库） | `rt.fs.read` / `rt.fs.write` + `{ root: "app", path: "..." }` | 放弃 `os.homedir()` / `%APPDATA%` 拼接，直接用 `root: "app"` 隔离存储。 |
-| `dialog.showOpenDialog` + 读写用户工程 | `rt.fs.select({ kind: "directory", access: "readwrite" })` + `rt.fs.child(dir, rel)` | 必须在用户点击回调（User Gesture）内调用；仅选区范围内可读可写，刷新后需重选。 |
+| `dialog.showOpenDialog` + 读写用户工程 | `rt.fs.select({ kind: "directory", access: "readwrite" })` + `rt.fs.child(dir.ref, rel)` | 必须在用户点击回调（User Gesture）内调用；仅选区范围内可读可写，刷新后需重选。 |
 | SQLite / 随机大文件读写 | `rt.fs.open` → `readAt` / `writeAt` → `close` | 4 步随机句柄，无需把几百 MB 文件整块读入内存。 |
 | `chokidar` / `fs.watch` | `for await (const ev of rt.fs.watch(dir, { recursive: true, signal }))` | 事件驱动零轮询，记得传 `AbortSignal` 及时释放。 |
-| `child_process.spawn` / `node-pty` | `rt.proc.start({ ..., io: "pipes" \| "pty" \| "framed", singletonKey })` | 进程、终端、常驻守护服务全部统一到 `proc.start`；多标签共享常驻后端传 `singletonKey`。 |
+| `child_process.spawn` / `node-pty` | `rt.proc.start({ ..., io: "pipes" \| "pty" \| "framed", singletonKey })` | 进程、终端、常驻守护服务全部统一到 `proc.start`；同一会话以相同参数复用活动进程时传 `singletonKey`。 |
 | 绕过 CORS 请求本地模型/内网 API | `rt.network.fetch(url, { method, headers, body, bearer })` | 按目标来源 + HTTP Method 授权；严禁传 `Cookie`、`Host`、`Origin` 等受限头。 |
 | 内置大体积二进制（如 FFmpeg / Python / 模型工具） | `rt.artifact.ensure({ url, sha256, format: "zip" })` | 不必塞进 200 MB 安装包；按需下载、SHA-256 校验、全机跨站只读去重。 |
 | Electron BrowserWindow + 主进程 | 浏览器标签页本身 + 可选 `proc.start({ ..., window: "native" })` | 界面全部用 HTML/CSS；重型原生窗口用 `window: "native"` 承接。 |
@@ -30,7 +30,7 @@
 错误写法（在默认沙箱模式会报 `SANDBOX_RESTRICTED`）：
 ```ts
 // 错误：硬编码宿主路径
-await rt.fs.write({ path: "C:\\Users\\Alice\\my-app\\config.json" }, { mode: "replace" });
+await rt.fs.write({ root:"host", path: "C:\\Users\\Alice\\my-app\\config.json" }, { mode: "replace" });
 ```
 正确写法：
 ```ts
@@ -39,13 +39,13 @@ await rt.fs.write({ root: "app", path: "config.json" }, { mode: "replace" });
 
 // 正确：用户目录用 select() + child()
 const projectDir = await rt.fs.select({ kind: "directory", access: "readwrite" });
-const configRef = rt.fs.child(projectDir, "src/index.ts");
+const configRef = rt.fs.child(projectDir.ref, "src/index.ts");
 ```
 
 ### 第 3 步：处理长驻后台脚本 / CLI 工具（避开 Windows 32K 命令行坑）
 如果你原来在 Electron 里启动过内联 PowerShell / Python Worker 脚本：
 - **切勿**把超过几 KB 的脚本通过 `-EncodedCommand` 或 `-Command "..."` 塞进命令行参数！Windows `CreateProcess` 硬上限为 **32,767 字符**，UTF-16LE Base64 会膨胀 2.67 倍，超过约 12 KB 脚本就会直接启动失败。
-- **正确模式**：使用极短命令行（< 400 字符）+ `stdin: "pipe"`，进程拉起后把完整脚本文本或 Base64 通过 `proc.write(...)` 从 stdin 喂入执行，并配合 `singletonKey` 跨调用复用常驻 worker。
+- **正确模式**：使用极短命令行（< 400 字符）+ `stdin: "pipe"`，进程拉起后把完整脚本文本或 Base64 通过 `proc.write(...)` 从 stdin 喂入执行，并配合 `singletonKey` 在当前会话内复用常驻 worker。
 
 ### 第 4 步：尊重安全红线与用户控制权
 1. **不要试图绕过或引导关闭默认沙箱**：普通应用 95% 的场景用 `app` + `selection:*` + `artifact:*` + `network` 即可完全跑通；只有确实需要全盘宿主机访问（如桌面自动化 Computer Use 或系统级 CLI Agent）时，才在 UI 提示用户**自行**前往 Web# 管理中心手动切换无沙箱，并诚实展示降级说明。

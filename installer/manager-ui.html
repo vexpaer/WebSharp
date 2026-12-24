@@ -179,21 +179,6 @@
       background: var(--primary);
     }
 
-    .studio-btn {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 14px;
-      border-radius: 9999px;
-      background: var(--surface-mid);
-      color: var(--fg);
-      font-size: 12px;
-      font-weight: 500;
-      transition: border-radius 220ms var(--spring), transform 180ms var(--spring), opacity 150ms ease;
-    }
-    .studio-btn:hover { border-radius: 16px; transform: translateY(-1px); }
-    .studio-btn:active { border-radius: 12px; transform: scale(0.97); }
-
     /* Main Content Canvas */
     .main {
       flex: 1;
@@ -699,10 +684,6 @@
         </div>
         <nav class="nav" id="navRail" aria-label="Navigation"></nav>
       </div>
-      <button type="button" id="btnStudio" class="studio-btn">
-        <span>Web# Studio</span>
-        <span>&#8599;</span>
-      </button>
     </aside>
 
     <main class="main">
@@ -751,8 +732,8 @@
       tab: "runtime",
       installed: false,
       running: false,
-      version: "0.1.2",
-      bundledVersion: "0.1.2",
+      version: "0.1.3",
+      bundledVersion: "0.1.3",
       latestVersion: "",
       releaseUrl: "",
       memoryMb: 0,
@@ -1468,7 +1449,6 @@
       document.querySelectorAll(".help-wrap.open").forEach((x) => x.classList.remove("open"));
     });
     document.getElementById("snackClose").onclick = () => showSnack("", false);
-    document.getElementById("btnStudio").onclick = () => callNative("openStudio");
     document.getElementById("dlgCancel").onclick = () => document.getElementById("dialogWrap").classList.remove("open");
     document.getElementById("dlgConfirm").onclick = () => {
       document.getElementById("dialogWrap").classList.remove("open");

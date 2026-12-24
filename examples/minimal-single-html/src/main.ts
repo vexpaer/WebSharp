@@ -172,7 +172,7 @@ btnExportDir.addEventListener("click", async () => {
       kind: "directory",
       access: "create",
     });
-    const file = session.fs.child(dir, "websharp-note.txt");
+    const file = session.fs.child(dir.ref, "websharp-note.txt");
     const stream = await session.fs.write(file, { mode: "replace" });
     await new Blob([editorEl.value]).stream().pipeTo(stream);
     log(`Exported to ${file.path} (selection-scoped).`);

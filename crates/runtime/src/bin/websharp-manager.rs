@@ -31,7 +31,6 @@ mod linux_app {
     const VERSION: &str = env!("CARGO_PKG_VERSION");
     const HOST_NAME: &str = "dev.websharp.runtime";
     const FIREFOX_GECKO: &str = "websharp@vexpaer.com";
-    const STUDIO_URL: &str = "https://vexpaer.github.io/websharp-studio/";
     const RELEASES_API: &str = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest";
     const RELEASES_PAGE: &str = "https://github.com/vexpaer/WebSharp/releases/latest";
     const MANAGER_HTML: &str = include_str!("../../../../installer/manager-ui.html");
@@ -436,12 +435,7 @@ mod linux_app {
 
             self.stop_supervisor()?;
 
-            for name in [
-                "websharp",
-                "supervisor",
-                "websharp-host",
-                "websharp-backend",
-            ] {
+            for name in ["websharp", "supervisor", "websharp-host"] {
                 let src = self.source_bin_dir.join(name);
                 let dst = self.bin(name);
                 if src.is_file() && src != dst {
@@ -765,10 +759,6 @@ mod linux_app {
 
         let res: Result<()> = match action {
             "ready" | "poll" => Ok(()),
-            "openStudio" => {
-                open_external(STUDIO_URL);
-                Ok(())
-            }
             "openRelease" => {
                 let u = req["url"]
                     .as_str()

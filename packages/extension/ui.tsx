@@ -2,6 +2,7 @@ import { Consent } from "./consent";
 import {
   Permissions,
   SitePermissions,
+  siteLabels,
   running,
   type Status,
 } from "./permissions";
@@ -51,6 +52,7 @@ function App() {
       detected: boolean;
       signal: "none" | "meta" | "sdk" | "probed" | "connected";
       origin: string;
+      grantOrigin?: string;
     }>({ detected: false, signal: "none", origin: "" }),
     [forceManage, setForceManage] = useState(false),
     [error, fail] = useState(""),
@@ -98,8 +100,9 @@ function App() {
           : Promise.resolve(undefined),
       ]);
       if (serial.current !== id) return;
-      if (!Array.isArray(next.origins)) throw Error("VERSION_MISMATCH");
-      set(next);
+      if (!Array.isArray(next.origins) || !next.identities)
+        throw Error("VERSION_MISMATCH");
+      set({ ...next, labels: siteLabels(next) });
       if (presence) setTabSignal(presence);
       lost("");
     } catch (e) {
@@ -203,9 +206,7 @@ function App() {
   };
   const controls = status && { t, status, busy, change, viewJobs };
   const effectiveOrigin = popup
-    ? (origin && status?.identities?.[origin]?.grantOrigin) ||
-      (origin && status?.grants.find((g) => g.lastOrigin === origin)?.origin) ||
-      origin
+    ? (tabSignal.origin === origin && tabSignal.grantOrigin) || origin
     : "";
   const hasSession =
     popup &&
@@ -225,10 +226,7 @@ function App() {
     popup &&
     !!origin &&
     !!status?.grants.some(
-      (g) =>
-        g.origin === effectiveOrigin ||
-        g.origin === origin ||
-        g.lastOrigin === origin,
+      (g) => g.origin === effectiveOrigin || g.origin === origin,
     );
   const tabDetected =
     hasSession ||

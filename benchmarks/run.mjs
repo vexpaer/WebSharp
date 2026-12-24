@@ -1,5 +1,5 @@
 import { compare } from "./targets.mjs";
-import { runtime, uuid } from "../tests/runtime.mjs";
+import { runtime, uuid, confirmSavedAccess } from "../tests/runtime.mjs";
 import { execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -16,6 +16,7 @@ try {
   };
   check(await admin.call("grant.approve", { mode: "full" }, app));
   const sessionId = check(await h.call("session.open", {}, app));
+  await confirmSavedAccess(h,sessionId);
   const call = async (op, p) => check(await h.call(op, p, { sessionId }));
   const sample = await call("system.snapshot");
   const machine = {
@@ -32,7 +33,7 @@ try {
     versions: {
       node: process.version,
       rust: execFileSync("rustc", ["-V"]).toString().trim(),
-      runtime: "0.1.2",
+      runtime: "0.1.3",
     },
     workload:
       "Native Host session.info round trip (local pipe and Node caller)",

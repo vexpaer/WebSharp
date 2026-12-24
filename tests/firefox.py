@@ -46,7 +46,8 @@ with tempfile.TemporaryDirectory(prefix="websharp-firefox-") as profile:
             assert receive()["applicationType"] == "gecko"
             print(call("WebDriver:NewSession", {})["capabilities"]["browserVersion"])
             result = call("Addon:Install", {"path": str(pathlib.Path("dist/firefox").resolve()), "temporary": True})
-            assert result["value"] == "websharp@vexpaer.com", result
+            ids = json.loads(pathlib.Path("dist/extension-ids.json").read_text(encoding="utf8"))
+            assert result["value"] == ids["firefox"]["addonId"], result
             print("PASS Firefox temporary extension", result)
             call("Marionette:Quit", {"flags": ["eForceQuit"]})
     finally:

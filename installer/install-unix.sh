@@ -39,12 +39,6 @@ EDGE_ID="${WEBSHARP_EDGE_ID:-akndfhhbhdnmlmpdpnkppefgkjifliji}"
 OPERA_ID="${WEBSHARP_OPERA_ID:-idjoimjbhclinaeeindfkdkljjpbbmco}"
 FIREFOX_ADDON_ID="websharp@vexpaer.com"
 
-if [[ -f "${REPO_ROOT}/dist/extension-ids.json" ]] && command -v jq >/dev/null 2>&1; then
-  CHROME_ID="${WEBSHARP_CHROME_ID:-$(jq -r '.chrome.extensionId' "${REPO_ROOT}/dist/extension-ids.json")}"
-  EDGE_ID="${WEBSHARP_EDGE_ID:-$(jq -r '.edge.extensionId' "${REPO_ROOT}/dist/extension-ids.json")}"
-  OPERA_ID="${WEBSHARP_OPERA_ID:-$(jq -r '.opera.extensionId' "${REPO_ROOT}/dist/extension-ids.json")}"
-fi
-
 for bin in websharp supervisor websharp-host; do
   if [[ ! -x "${BIN_SRC}/${bin}" ]]; then
     echo "Missing binary: ${BIN_SRC}/${bin} (build with 'cargo build --workspace --release' first)" >&2
@@ -59,9 +53,6 @@ chmod 700 "${INSTALL_ROOT}" "${INSTALL_ROOT}/state" "${INSTALL_ROOT}/config"
 for bin in websharp supervisor websharp-host; do
   install -m 755 "${BIN_SRC}/${bin}" "${INSTALL_ROOT}/bin/${bin}"
 done
-if [[ -x "${BIN_SRC}/websharp-backend" ]]; then
-  install -m 755 "${BIN_SRC}/websharp-backend" "${INSTALL_ROOT}/bin/websharp-backend"
-fi
 
 SECRET="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
 SOCKET_PATH="${INSTALL_ROOT}/state/supervisor.sock"

@@ -3,6 +3,9 @@ use serde_json::Value;
 use std::path::Path;
 use websharp::*;
 
+const FIREFOX_ID: &str = "websharp@vexpaer.com";
+const SAFARI_ID: &str = "dev.websharp.runtime.SafariExtension";
+
 fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
     let Some(first) = args.first() else {
         return false;
@@ -13,10 +16,7 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
             .is_some_and(|list| list.iter().any(|v| v == first));
     }
     if first == "--safari" {
-        return c["safari"] == true
-            && args
-                .get(1)
-                .is_some_and(|id| id == "dev.websharp.runtime.SafariExtension");
+        return c["safari"] == true && args.get(1).is_some_and(|id| id == SAFARI_ID);
     }
     c["firefox"] == true
         && (Path::new(first) == manifest
@@ -24,7 +24,7 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
                 .ok()
                 .zip(std::fs::canonicalize(manifest).ok())
                 .is_some_and(|(a, b)| a == b))
-        && args.get(1).is_some_and(|id| id == "websharp@vexpaer.com")
+        && args.get(1).is_some_and(|id| id == FIREFOX_ID)
 }
 
 fn main() -> Result<()> {
@@ -71,11 +71,8 @@ fn main() -> Result<()> {
 #[test]
 fn checks_browser_identity() {
     let path = Path::new("host.json");
-    let ff = ["host.json".into(), "websharp@vexpaer.com".into()];
-    let sf = [
-        "--safari".into(),
-        "dev.websharp.runtime.SafariExtension".into(),
-    ];
+    let ff = ["host.json".into(), FIREFOX_ID.into()];
+    let sf = ["--safari".into(), SAFARI_ID.into()];
     let c = serde_json::json!({"origins":["chrome-extension://a/"],"firefox":true,"safari":true});
     assert!(permitted(&c, &ff, path));
     assert!(!permitted(&c, &ff, Path::new("other.json")));

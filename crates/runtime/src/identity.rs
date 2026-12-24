@@ -18,7 +18,7 @@ const MAX_LOCAL_HTML_BYTES: u64 = 64 * 1024 * 1024;
 pub enum LocalIdentity {
     Unsigned {
         sha256: String,
-        has_remote_scripts: bool,
+        has_external_scripts: bool,
     },
     Signed {
         app_id: String,
@@ -26,7 +26,7 @@ pub enum LocalIdentity {
         fingerprint: String,
         body_sha256: String,
         file_sha256: String,
-        has_remote_scripts: bool,
+        has_external_scripts: bool,
     },
     InvalidSignature {
         app_id: Option<String>,
@@ -40,11 +40,11 @@ impl LocalIdentity {
         match self {
             Self::Unsigned {
                 sha256,
-                has_remote_scripts,
+                has_external_scripts,
             } => json!({
                 "mode": "unsigned",
                 "sha256": sha256,
-                "hasRemoteScripts": has_remote_scripts,
+                "hasExternalScripts": has_external_scripts,
             }),
             Self::Signed {
                 app_id,
@@ -52,7 +52,7 @@ impl LocalIdentity {
                 fingerprint,
                 body_sha256,
                 file_sha256,
-                has_remote_scripts,
+                has_external_scripts,
             } => json!({
                 "mode": "signed",
                 "appId": app_id,
@@ -60,7 +60,7 @@ impl LocalIdentity {
                 "fingerprint": fingerprint,
                 "sha256": body_sha256,
                 "fileSha256": file_sha256,
-                "hasRemoteScripts": has_remote_scripts,
+                "hasExternalScripts": has_external_scripts,
             }),
             Self::InvalidSignature {
                 app_id,
@@ -75,14 +75,18 @@ impl LocalIdentity {
         }
     }
 
-    pub fn signed_grant_origin(&self) -> Option<String> {
+    pub fn grant_origin(&self) -> Option<String> {
         match self {
+            Self::Unsigned { sha256, .. } => Some(format!("sha256:{sha256}")),
             Self::Signed {
                 app_id,
                 fingerprint,
+                has_external_scripts: false,
                 ..
             } => Some(format!("signed:{fingerprint}:{app_id}")),
-            _ => None,
+            // Never attach unverified dependencies to a publisher's trusted storage.
+            Self::Signed { file_sha256, .. } => Some(format!("sha256:{file_sha256}")),
+            Self::InvalidSignature { .. } => None,
         }
     }
 }
@@ -172,7 +176,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn pub_fingerprint(pub_bytes: &[u8; 32]) -> String {
-    sha256_hex(pub_bytes)[..16].to_owned()
+    sha256_hex(pub_bytes)
 }
 
 pub fn valid_app_id(app_id: &str) -> bool {
@@ -188,24 +192,16 @@ fn signing_message(app_id: &str, body_sha256: &str) -> Vec<u8> {
     format!("websharp-sig:v1\napp={app_id}\nsha256={body_sha256}").into_bytes()
 }
 
-pub fn detect_remote_scripts(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    let lower = text.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    while let Some(pos) = rest.find("<script") {
-        let after = &rest[pos + 7..];
-        let Some(end) = after.find('>') else {
-            break;
-        };
-        let attrs = &after[..end];
-        if attrs.contains("src=")
-            && (attrs.contains("http://") || attrs.contains("https://") || attrs.contains("//"))
-        {
-            return true;
-        }
-        rest = &after[end + 1..];
-    }
-    false
+// Inspect static script references without mistaking JS strings for HTML.
+// This cannot attest code downloaded or evaluated dynamically by the page.
+pub fn detect_external_scripts(bytes: &[u8]) -> bool {
+    use html5gum::{DefaultEmitter, Token, Tokenizer};
+    let mut emitter = DefaultEmitter::default();
+    emitter.naively_switch_states(true);
+    Tokenizer::new_with_emitter(bytes, emitter).any(|token| {
+        matches!(token, Ok(Token::StartTag(tag)) if tag.name.as_slice() == b"script"
+            && [b"src".as_slice(), b"href", b"xlink:href"].iter().any(|name| tag.attributes.contains_key(*name)))
+    })
 }
 
 /// Split off a trailing `<!-- websharp-sig:v1 ... -->` comment if present at the end of the file.
@@ -259,12 +255,12 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 pub fn inspect_html_bytes(bytes: &[u8]) -> LocalIdentity {
     let file_sha256 = sha256_hex(bytes);
     let (body, trailer) = split_signature_trailer(bytes);
-    let has_remote_scripts = detect_remote_scripts(body);
+    let has_external_scripts = detect_external_scripts(body);
 
     let Some(kv) = trailer else {
         return LocalIdentity::Unsigned {
             sha256: file_sha256,
-            has_remote_scripts,
+            has_external_scripts,
         };
     };
 
@@ -352,18 +348,26 @@ pub fn inspect_html_bytes(bytes: &[u8]) -> LocalIdentity {
         fingerprint: pub_fingerprint(&pub_arr),
         body_sha256,
         file_sha256,
-        has_remote_scripts,
+        has_external_scripts,
     }
 }
 
 /// Read and inspect a local HTML file directly from disk.
 pub fn inspect_local_file(path: &Path) -> Result<LocalIdentity> {
-    let meta = fs::metadata(path)?;
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|_| anyhow!("IDENTITY_UNAVAILABLE"))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| anyhow!("IDENTITY_UNAVAILABLE"))?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_LOCAL_HTML_BYTES,
-        "INVALID_ARGUMENT"
+        "IDENTITY_UNAVAILABLE"
     );
-    let bytes = fs::read(path)?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_LOCAL_HTML_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| anyhow!("IDENTITY_UNAVAILABLE"))?;
+    ensure!(bytes.len() as u64 == meta.len(), "IDENTITY_UNAVAILABLE");
     Ok(inspect_html_bytes(&bytes))
 }
 
@@ -444,7 +448,20 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             }
             let key = generate_keypair_json();
             if let Some(path) = out_path {
-                if let Err(e) = fs::write(&path, serde_json::to_string_pretty(&key).unwrap()) {
+                // Refuse to overwrite a publisher identity on an accidental second run.
+                let save = || -> std::io::Result<()> {
+                    use std::io::Write;
+                    let mut opts = fs::OpenOptions::new();
+                    opts.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        opts.mode(0o600);
+                    }
+                    opts.open(&path)?
+                        .write_all(serde_json::to_string_pretty(&key)?.as_bytes())
+                };
+                if let Err(e) = save() {
                     eprintln!("{}", json!({"ok": false, "error": e.to_string()}));
                     return Some(1);
                 }
@@ -565,10 +582,10 @@ mod tests {
         match inspect_html_bytes(local_only) {
             LocalIdentity::Unsigned {
                 sha256,
-                has_remote_scripts,
+                has_external_scripts,
             } => {
                 assert_eq!(sha256.len(), 64);
-                assert!(!has_remote_scripts);
+                assert!(!has_external_scripts);
             }
             other => panic!("expected Unsigned, got {other:?}"),
         }
@@ -576,10 +593,25 @@ mod tests {
         let with_remote = b"<html><script src=\"https://cdn.example.com/a.js\"></script></html>";
         match inspect_html_bytes(with_remote) {
             LocalIdentity::Unsigned {
-                has_remote_scripts, ..
-            } => assert!(has_remote_scripts),
+                has_external_scripts,
+                ..
+            } => assert!(has_external_scripts),
             other => panic!("expected Unsigned, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn script_dependencies_and_inline_code_are_distinct() {
+        for html in [
+            r#"<script src="./dep.js"></script>"#,
+            r#"<ScRIpt SRC = 'https://example.test/main.js'></script>"#,
+            r#"<svg><script href='app.js'></script></svg>"#,
+        ] {
+            assert!(detect_external_scripts(html.as_bytes()));
+        }
+        assert!(!detect_external_scripts(
+            br#"<script>const s = '<script src="dep.js">'</script>"#
+        ));
     }
 
     #[test]
@@ -592,7 +624,7 @@ mod tests {
         let signed_v1 = sign_html_bytes(html_v1, secret, "dev.websharp.agent").unwrap();
 
         let id1 = inspect_html_bytes(&signed_v1);
-        let grant1 = id1.signed_grant_origin().unwrap();
+        let grant1 = id1.grant_origin().unwrap();
         assert_eq!(grant1, format!("signed:{expected_fp}:dev.websharp.agent"));
 
         // Re-signing an already signed file is idempotent (strips previous trailer)
@@ -603,7 +635,7 @@ mod tests {
         let html_v2 = b"<!doctype html><html><body>v2 upgraded!</body></html>";
         let signed_v2 = sign_html_bytes(html_v2, secret, "dev.websharp.agent").unwrap();
         let id2 = inspect_html_bytes(&signed_v2);
-        assert_eq!(id2.signed_grant_origin().unwrap(), grant1);
+        assert_eq!(id2.grant_origin().unwrap(), grant1);
 
         // Tampering 1 byte inside body breaks signature verification!
         let mut tampered = signed_v1.clone();

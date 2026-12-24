@@ -21,7 +21,7 @@
 
 ## 复现及边界
 
-- 参考 [使用说明](../docs/studio.md)。运行 pnpm test:studio、pnpm test:studio:native 和 node tests/studio-view.mjs。STUDIO_DIR 可指向解压后的独立 HTML 目录。可选视频输入为 dist/qa/fixture.webm。
+- 参考 [使用说明](https://github.com/vexpaer/websharp-studio)。运行 pnpm test:studio、pnpm test:studio:native 和 node tests/studio-view.mjs。STUDIO_DIR 可指向解压后的独立 HTML 目录。可选视频输入为 dist/qa/fixture.webm。
 - Native 测试以受控适配器转发浏览器消息，临时目录代替系统选择器，实际调用 Native Host、Supervisor、WebSocket、PowerShell 和 FFmpeg。Chrome 正式注册授权、真实云端模型和 Office 桌面软件的兼容性没有由该测试覆盖。
 - Office 编辑器支持常用内容，导入复杂格式会有损失。视频使用单画面轨、独立定时字幕和单配乐，不提供专业多轨合成。没有对外发布网页或自动注册本机插件。
 

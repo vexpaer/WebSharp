@@ -45,7 +45,7 @@ const html = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="websharp" content="v2" />
+  <meta name="websharp" content="runtime" />
   <title>Web# · Minimal Single-HTML Starter</title>
   <link rel="icon" type="image/svg+xml" href="${favicon}" />
   <style>${css}</style>

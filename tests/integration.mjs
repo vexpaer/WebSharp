@@ -1,4 +1,4 @@
-import { contract, runtime, uuid } from "./runtime.mjs";
+import { contract, runtime, uuid, confirmSavedAccess } from "./runtime.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
@@ -30,11 +30,36 @@ try {
       if (spec["x-permission"] === "session") continue;
       const op = spec.const;
       const params =
-        op === "fs.select"
-          ? { kind: "directory", access: "readwrite" }
-          : op === "network.open"
-            ? { url: "https://example.org/", method: "GET" }
-            : {};
+        {
+          "terminal.open": { shell: "cmd" },
+          "process.spawn": { executable: process.execPath },
+          "process.shell": { shell: "cmd", command: "echo test" },
+          "service.launch": {
+            protocol: "stdio-framed-v1",
+            process: { executable: process.execPath },
+          },
+          "fs.select": { kind: "directory", access: "readwrite" },
+          "network.open": { url: "https://example.org/", method: "GET" },
+        }[op] ?? {};
+      if (
+        op.startsWith("fs.") &&
+        !["fs.select", "fs.watch.subscribe"].includes(op)
+      ) {
+        const ref = { root: "host", path: rt.root };
+        const handles = ["fs.readAt", "fs.writeAt", "fs.close"].includes(op);
+        const result = await host.call(
+          op,
+          handles ? { handleId: uuid() } : { ref, from: ref, to: ref },
+          { sessionId },
+        );
+        assert.equal(
+          result.error.code,
+          handles ? "DENIED" : "SANDBOX_RESTRICTED",
+          op,
+        );
+        continue;
+      }
+      if (op === "fs.watch.subscribe") params.ref = { root: "app", path: "" };
       const { error } = await host.call(op, params, { sessionId });
       assert.equal(error.code, "PERMISSION_REQUIRED", op);
       assert.equal(error.category, spec["x-permission"], op);
@@ -86,15 +111,38 @@ try {
   const other = await rt.host({ profile: uuid(), token: uuid() });
   await checkUnprivileged(other, a);
   let sessionId = ok(await h.call("session.open", {}, a));
+  await confirmSavedAccess(h,sessionId);
   let call = async (op, p = {}, meta = {}) =>
     ok(await h.call(op, p, { sessionId, ...meta }));
   const capabilities = (await call("session.info")).capabilities;
+  assert.equal(
+    (await h.call("proc.start", {}, { sessionId })).error.code,
+    "NOT_SUPPORTED",
+  );
+  assert.equal(
+    (
+      await h.call(
+        "fs.stat",
+        { ref: { root: "host", path: rt.root } },
+        { sessionId },
+      )
+    ).error.code,
+    "SANDBOX_RESTRICTED",
+  );
   assert.deepEqual(capabilities, specs.map((x) => x.const).sort());
   assert.equal(
     (await h.call("unknown", {}, { sessionId })).error.code,
     "NOT_SUPPORTED",
   );
   for (const [op, params] of [
+    ["fs.stat", { ref: { path: rt.root } }],
+    ["terminal.open", { shell: "cmd", command: "echo unexpected" }],
+    ["terminal.open", { shell: "cmd", singletonKey: "" }],
+    ["process.spawn", { executable: "cmd.exe", io: "pty" }],
+    [
+      "process.shell",
+      { shell: "cmd", command: "echo test", executable: "cmd.exe" },
+    ],
     ["job.stop", { id: uuid(), graceMs: 500 }],
     ["service.launch", { protocol: "stdio-framed-v1", startupTimeoutMs: 1000 }],
     ["fs.stat", { ref: { resourceId: uuid(), path: rt.root } }],
@@ -130,6 +178,7 @@ try {
   await sleep(150);
   const h2 = await rt.host();
   sessionId = ok(await h2.call("session.open", {}, { ...a, doc: uuid() }));
+  await confirmSavedAccess(h2,sessionId);
   call = async (op, p = {}, meta = {}) =>
     ok(await h2.call(op, p, { sessionId, ...meta }));
   for (let i = 0; i < 100; i++) {
@@ -141,7 +190,10 @@ try {
   console.log("PowerShell", direct.executable, direct.state, elapsed, "ms");
   if (direct.state !== "exited") {
     for (const channel of ["stdout", "stderr"])
-      console.log(channel, await admin.call("admin.logs", { id: job.id, channel }));
+      console.log(
+        channel,
+        await admin.call("admin.logs", { id: job.id, channel }),
+      );
     assert.fail("PowerShell did not finish: " + JSON.stringify(direct));
   }
   assert.ok(elapsed >= 700, "Start-Sleep must run before exit");
@@ -157,48 +209,22 @@ try {
   console.log(
     "PASS grant scope, profile, operationKey, host exit, reconnect, stdout, nonzero exit",
   );
-  const callback = String.raw`
-$ErrorActionPreference='Stop'
+  const loopback = String.raw`
+$ErrorActionPreference = 'Stop'
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try {
-  $l = [System.Net.HttpListener]::new()
-  $l.Prefixes.Add('http://localhost:1455/')
-  $l.Start()
-} catch {
-  Write-Output '__WEBSHARP_OAUTH__:{"listening":false,"error":"listener_unavailable"}'
-  return
-}
-Write-Output '__WEBSHARP_OAUTH__:{"listening":true}'
-try {
-  while ($true) {
-    $ctx = $l.GetContext()
-    $req = $ctx.Request
-    if ($req.Url.AbsolutePath -eq '/auth/callback') {
-      $code = $req.QueryString['code']
-      $state = $req.QueryString['state']
-      $err = $req.QueryString['error']
-      $html = '<!doctype html><html><meta charset="utf-8"><title>Web# OAuth</title><body>OK</body></html>'
-      $buf = [System.Text.Encoding]::UTF8.GetBytes($html)
-      $ctx.Response.ContentType = 'text/html; charset=utf-8'
-      $ctx.Response.ContentLength64 = $buf.Length
-      $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
-      $ctx.Response.Close()
-      $obj = @{ code = $code; state = $state; error = $err } | ConvertTo-Json -Compress
-      Write-Output ('__WEBSHARP_OAUTH__:' + $obj)
-      break
-    } else {
-      $ctx.Response.StatusCode = 404
-      $ctx.Response.Close()
-    }
+  try { $listener.Start() } catch {
+    if ($_.Exception.GetBaseException().SocketErrorCode -ne 'AccessDenied') { throw }
+    Write-Output 'LOOPBACK_DENIED'
+    return
   }
-} finally {
-  $l.Stop()
-}
+  Write-Output ("PORT=" + $listener.LocalEndpoint.Port)
+  if (-not [Net.IPAddress]::IsLoopback($listener.LocalEndpoint.Address)) { throw 'not loopback' }
+} finally { $listener.Stop() }
 `;
-  const listening = "Write-Output '__WEBSHARP_OAUTH__:{\"listening\":true}'";
   const runScript = async (command, env = {}) => {
-    const proc = await call("proc.start", {
+    const proc = await call("process.shell", {
       shell: "powershell",
-      io: "pipes",
       command,
       env,
       timeoutMs: 15000,
@@ -208,7 +234,6 @@ try {
     const logs = async (channel) =>
       (await admin.call("admin.logs", { id: proc.id, channel })).result?.text ||
       "";
-    let sent = false;
     for (let n = 0; n < 180; n++) {
       const status = await call("job.get", { id: proc.id });
       const text = await logs("stdout");
@@ -217,19 +242,6 @@ try {
         if (stderr && !text && !command.startsWith("Write-Error"))
           console.log(proc.executable, status.exitCode, stderr);
         return { text, exit: status.exitCode, stderr };
-      }
-      if (
-        command === callback &&
-        !sent &&
-        text.includes('__WEBSHARP_OAUTH__:{"listening":true}')
-      ) {
-        sent = true;
-        const response = await fetch(
-          "http://localhost:1455/auth/callback?code=fixture&state=local-test",
-          { redirect: "error", signal: AbortSignal.timeout(4000) },
-        );
-        assert.equal(response.status, 200);
-        await response.text();
       }
       await sleep(100);
     }
@@ -243,7 +255,7 @@ try {
       "Start-Sleep -Milliseconds 50",
       "if((Get-Location).ProviderPath.TrimEnd('\\') -ne [Environment]::CurrentDirectory.TrimEnd('\\')){throw 'invalid working directory'}",
       "Get-Location",
-      listening,
+      "Write-Output 'PIPE_READY'",
       "exit 7",
     ].join("; "),
   );
@@ -253,7 +265,7 @@ try {
   for (const path of paths)
     assert.match(path, /\\apps\\[a-f0-9]{32}\\(cache|data)($|\\)/i);
   assert.match(formatted.text, /Path\s+-+\s+(?:WebSharp|[a-z]):\\/i);
-  assert.match(formatted.text, /__WEBSHARP_OAUTH__:\{"listening":true\}/);
+  assert.match(formatted.text, /PIPE_READY/);
   const failed = await runScript("Write-Error 'cmdlet-failed'");
   assert.equal(failed.exit, 1);
   assert.match(failed.stderr, /cmdlet-failed/);
@@ -272,34 +284,28 @@ try {
     "custom-temp",
     "custom-cache",
   ]);
-  const auth = await runScript(callback);
-  assert.equal(auth.exit, 0, auth.stderr);
-  const events = auth.text
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => {
-      assert(line.startsWith("__WEBSHARP_OAUTH__:"));
-      return JSON.parse(line.split("__WEBSHARP_OAUTH__:")[1]);
-    });
-  if (events[0].listening) {
-    assert.equal(events[1].code, "fixture");
-    assert.equal(events[1].state, "local-test");
-  } else
-    assert.deepEqual(events, [
-      { listening: false, error: "listener_unavailable" },
-    ]);
-  console.log(
-    "PASS AppContainer cmdlets, EOF, profile writes, overrides, OAuth marker and callback",
-    events[0],
-  );
+  const probe = await runScript(loopback);
+  assert.equal(probe.exit, 0, probe.stderr);
+  if (probe.text.trim() === "LOOPBACK_DENIED") {
+    console.log("PASS sandbox reports OS loopback denial");
+  } else {
+    assert.match(probe.text.trim(), /^PORT=[1-9]\d*$/);
+    console.log("PASS sandbox loopback bind and release on a dynamic port");
+  }
+  console.log("PASS AppContainer cmdlets, EOF, profile writes, overrides and text pipes");
+  const env = await call("environment.inspect");
+  assert.equal(env.platform, "windows");
+  assert.ok(!("tools" in env));
+  assert.equal((await call("environment.resolve", { tool: "cmd.exe" })).available, true);
   const term = await call("terminal.open", {
     shell: "cmd",
     cols: 80,
     rows: 25,
   });
+  assert.equal(term.sandboxMode, "sandbox");
   await call("terminal.resize", { id: term.id, cols: 92, rows: 31 });
   await call("job.stop", { id: term.id, force: true });
-  const ref = { path: join(rt.root, "测试 workspace") };
+  const ref = { root: "app", path: "测试 workspace" };
   await call("fs.mkdir", { ref });
   assert.equal((await call("fs.stat", { ref })).kind, "directory");
   await call("fs.remove", { ref });
@@ -312,22 +318,53 @@ try {
   sessionId = ok(await h2.call("session.open", {}, a));
   const config = (category, policy) =>
     admin.call("grant.policy", { category, policy }, a).then(ok);
-  const open = { shell: "cmd", cols: 80, rows: 24, lifetime: "session" };
+  const open = { shell: "cmd", cols: 80, rows: 24, lifetime: "session", singletonKey: "console" };
   const prompt = await h2.call("terminal.open", open, { sessionId });
   assert.equal(prompt.error.category, "terminal");
+  assert.equal(prompt.error.sandboxMode, "sandbox");
   const current = await call("terminal.open", open, {
     decision: "once",
     revision: prompt.error.revision,
   });
+  const same = await call("terminal.open", open, {
+    decision: "once", revision: prompt.error.revision,
+  });
+  assert.equal(same.id, current.id);
+  assert.equal(same.reused, true);
+  const changed = { ...open, env: { SAMPLE: "other" } };
+  const changedPrompt = await h2.call("terminal.open", changed, { sessionId });
+  assert.equal((await h2.call("terminal.open", changed, {
+    sessionId, decision: "once", revision: changedPrompt.error.revision,
+  })).error.code, "CONFLICT");
   await config("tasks", "deny");
   ok(await h2.call("job.get", { id: current.id }, { sessionId }));
+  const secondTab = await rt.host();
+  const tab = {sessionId: ok(await secondTab.call("session.open", {}, {...a, doc:uuid()}))};
+  const secondPrompt = await secondTab.call("terminal.open", open, tab);
+  assert.equal(secondPrompt.error.code, "PERMISSION_REQUIRED");
+  const otherTerminal = ok(await secondTab.call("terminal.open", open, {
+    ...tab, decision: "once", revision: secondPrompt.error.revision,
+  }));
+  assert.notEqual(otherTerminal.id, current.id);
+  assert.equal((await secondTab.call("job.get", {id:current.id}, tab)).error.code, "DENIED");
+  assert.equal((await h2.call("job.get", {id:otherTerminal.id}, {sessionId})).error.code, "DENIED");
+  ok(await secondTab.call("session.close", {}, tab));
+  secondTab.close();
+  assert.equal((await call("job.get", {id:current.id})).state, "running");
+  console.log("PASS singleton reuse is session-local and checks launch parameters");
   assert.equal(
     (await h2.call("job.list", {}, { sessionId })).error.code,
     "DENIED",
   );
   await config("terminal", "deny");
   assert.equal(
-    (await h2.call("process.shell", {}, { sessionId })).error.code,
+    (
+      await h2.call(
+        "process.shell",
+        { shell: "cmd", command: "echo ok" },
+        { sessionId },
+      )
+    ).error.code,
     "DENIED",
   );
   assert.equal(
@@ -345,7 +382,7 @@ try {
   ok(await admin.call("admin.stop", { id: current.id, force: true }));
   const request = (op, params, meta = {}) =>
     h2.call(op, params, { sessionId, ...meta });
-  const subscribe = { ref: { path: rt.root }, recursive: false };
+  const subscribe = { ref: { root: "app", path: "" }, recursive: false };
   const monitor = await request("fs.watch.subscribe", subscribe);
   assert.equal(monitor.error.category, "monitor");
   const watch = ok(
@@ -360,10 +397,7 @@ try {
     (await request("fs.watch.subscribe", subscribe)).error.code,
     "DENIED",
   );
-  assert.equal(
-    (await request("fs.stat", subscribe)).error.code,
-    "PERMISSION_REQUIRED",
-  );
+  assert.equal((await request("fs.stat", subscribe)).result.kind, "directory");
   await config("monitor", "ask");
   assert.equal(
     (await request("fs.watch.subscribe", subscribe)).error.code,
@@ -441,7 +475,7 @@ try {
   const after = await rt.host();
   sessionId = ok(await after.call("session.open", {}, a));
   assert.equal(
-    (await after.call("process.spawn", {}, { sessionId })).error.code,
+    (await after.call("process.spawn", args, { sessionId })).error.code,
     "DENIED",
   );
   assert.equal(

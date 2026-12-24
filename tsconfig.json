@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "paths": { "@websharp/sdk": ["./packages/web-sdk/index.ts"] }
   },
-  "include": ["packages", "examples"]
+  "include": ["packages"]
 }

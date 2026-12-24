@@ -39,6 +39,9 @@ jobs:
       - if: steps.pw-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install chromium --no-shell
       - run: pnpm test:e2e
+      - run: node tests/directory.mjs
+        env:
+          FILE_COUNT: "3500"
       - env:
           WEBSHARP_SKIP_WEB_BUILD: "1"
         run: pnpm package:windows

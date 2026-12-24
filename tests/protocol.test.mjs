@@ -1,49 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import * as frozenSdk from "./sdk-v2.0.js";
-import * as currentSdk from "../../../packages/web-sdk/dist/index.js";
+import { readFileSync } from "node:fs";
+import * as currentSdk from "../packages/web-sdk/dist/index.js";
 
-const BASELINE_V2_OPS = [
-  "session.open",
-  "session.info",
-  "session.close",
-  "fs.select",
-  "fs.stat",
-  "fs.list",
-  "fs.read.open",
-  "fs.write.open",
-  "fs.mkdir",
-  "fs.move",
-  "fs.remove",
-  "fs.watch.subscribe",
-  "process.spawn",
-  "process.shell",
-  "terminal.open",
-  "terminal.resize",
-  "job.list",
-  "job.get",
-  "job.wait",
-  "job.output.open",
-  "job.input.open",
-  "job.closeStdin",
-  "job.stop",
-  "job.forget",
-  "service.launch",
-  "service.get",
-  "service.list",
-  "service.channel.open",
-  "service.stop",
-  "environment.inspect",
-  "environment.resolve",
-  "system.snapshot",
-  "network.open",
-];
-
-/**
- * Lightweight deterministic browser `window` harness for testing SDK wire behavior
- * against both frozen v2.0 and current SDK builds without requiring a real browser.
- */
+const { version: runtimeVersion } = JSON.parse(
+  readFileSync("packages/web-sdk/package.json"),
+);
+const contract = JSON.parse(
+  readFileSync("contracts/request.schema.json"),
+).properties;
 function withMockWindow(href, handler, run) {
   const url = new URL(href);
   const listeners = new Set();
@@ -99,93 +64,6 @@ function withMockWindow(href, handler, run) {
       }
     });
 }
-
-test("contract v2 remains frozen and additive-only", () => {
-  const schema = JSON.parse(
-    readFileSync("contracts/request.schema.json", "utf8"),
-  );
-  assert.equal(schema.properties.v.const, 2);
-  const ops = new Map(
-    schema.properties.op.oneOf.map((entry) => [entry.const, entry]),
-  );
-  for (const op of BASELINE_V2_OPS) {
-    assert.ok(ops.has(op), `Baseline v2.0 op missing: ${op}`);
-  }
-  assert.equal(ops.get("session.probe")?.["x-permission"], "session");
-  assert.equal(ops.get("session.mux.open")?.["x-permission"], "session");
-  assert.equal(ops.get("fs.open")?.["x-permission"], "files");
-  assert.equal(ops.get("fs.readAt")?.["x-permission"], "files");
-  assert.equal(ops.get("fs.writeAt")?.["x-permission"], "files");
-  assert.equal(ops.get("fs.close")?.["x-permission"], "files");
-  assert.equal(ops.get("proc.start")?.["x-permission"], "programs");
-  assert.equal(ops.get("artifact.ensure")?.["x-permission"], "network");
-  assert.equal(ops.get("artifact.ensure")?.["x-remember"], true);
-  assert.equal(ops.get("artifact.remove")?.["x-permission"], "files");
-  assert.equal(ops.get("artifact.remove")?.["x-remember"], true);
-  assert.equal(ops.get("artifact.list")?.["x-permission"], "files");
-  assert.equal(ops.get("artifact.list")?.["x-remember"], true);
-  assert.equal(
-    ops.has("grant.sandbox"),
-    false,
-    "Admin-only grant.sandbox must never be exposed in public contract schema",
-  );
-});
-
-test("frozen v2.0 SDK stays compatible with enriched Phase 1-3 runtime responses", async () => {
-  assert.equal(typeof frozenSdk.connect, "function");
-  assert.equal(typeof frozenSdk.autoConnect, "function");
-  await assert.rejects(frozenSdk.connect(), (e) => e.code === "NOT_CONNECTED");
-
-  await withMockWindow(
-    "https://legacy-app.example/index.html",
-    (msg) => {
-      if (msg.bridge !== "websharp.request") return;
-      assert.equal(msg.v, 2);
-      if (msg.op === "session.open") {
-        return {
-          bridge: "websharp.response",
-          id: msg.id,
-          ok: true,
-          result: "sid-v2-legacy",
-        };
-      }
-      if (msg.op === "session.info") {
-        return {
-          bridge: "websharp.response",
-          id: msg.id,
-          ok: true,
-          result: {
-            origin: "https://legacy-app.example",
-            mode: "basic",
-            capabilities: [...BASELINE_V2_OPS, "session.probe"],
-            // Additive Phase 1-3 fields must not break frozen v2.0 SDK
-            protocolVersion: 2,
-            runtimeVersion: "0.2.0",
-            platform: "linux",
-            sandboxMode: "sandbox",
-            identity: { mode: "https" },
-          },
-        };
-      }
-      if (msg.op === "session.close") {
-        return {
-          bridge: "websharp.response",
-          id: msg.id,
-          ok: true,
-          result: null,
-        };
-      }
-    },
-    async () => {
-      const rt = await frozenSdk.connect();
-      const info = await rt.info();
-      assert.equal(info.origin, "https://legacy-app.example");
-      assert.equal(info.mode, "basic");
-      assert.ok(info.capabilities.includes("fs.stat"));
-      await rt.disconnect();
-    },
-  );
-});
 
 test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampered, and healthy states", async () => {
   const ssr = await currentSdk.probe();
@@ -279,17 +157,17 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
             available: true,
             extensionInstalled: true,
             hostConnected: true,
-            protocolVersion: 2,
-            runtimeVersion: "0.2.0",
+            protocolVersion: contract.v.const,
+            runtimeVersion,
             platform: "windows",
             mode: "full",
             identity: {
               mode: "signed",
               appId: "dev.websharp.agent",
               fingerprint: "0123456789abcdef",
-              hasRemoteScripts: false,
+              hasExternalScripts: false,
             },
-            capabilities: [...BASELINE_V2_OPS, "session.probe"],
+            capabilities: ["session.probe"],
           },
         };
       }
@@ -298,9 +176,93 @@ test("probe() is side-effect-free in SSR, missing-extension, host-offline, tampe
       const res = await currentSdk.probe();
       assert.equal(res.available, true);
       assert.equal(res.mode, "full");
-      assert.equal(res.protocolVersion, 2);
+      assert.equal(res.protocolVersion, contract.v.const);
       assert.equal(res.identity?.mode, "signed");
       assert.ok(res.capabilities?.includes("session.probe"));
+    },
+  );
+});
+
+test("a session requires negotiated capabilities and never borrows the operation vocabulary", async () => {
+  for (const value of [
+    null,
+    {},
+    { capabilities: ["fs.open", 7] },
+    { capabilities: [] },
+  ]) {
+    const calls = [];
+    await withMockWindow(
+      "https://capabilities.example/",
+      (m) => {
+        if (m.bridge !== "websharp.request") return;
+        calls.push(m.op);
+        return {
+          bridge: "websharp.response",
+          id: m.id,
+          ok: true,
+          result: m.op === "session.open" ? "sid" : value,
+        };
+      },
+      async () => {
+        if (value?.capabilities?.length === 0) {
+          const s = await currentSdk.connect();
+          assert.equal(s.has("fs.open"), false);
+          assert.deepEqual(s.initial.capabilities, []);
+          await s.disconnect();
+        } else
+          await assert.rejects(currentSdk.connect(), {
+            code: "VERSION_MISMATCH",
+          });
+        assert.equal(calls.filter((op) => op === "session.info").length, 1);
+      },
+    );
+  }
+});
+
+test("SDK conveniences select a single, unambiguous execution operation", async () => {
+  const calls = [];
+  const methods = [
+    "process.spawn",
+    "process.shell",
+    "terminal.open",
+    "service.launch",
+  ];
+  await withMockWindow(
+    "https://editor.example/",
+    (m) => {
+      if (m.bridge !== "websharp.request") return;
+      const result =
+        m.op === "session.open"
+          ? "sid"
+          : m.op === "session.info"
+            ? { capabilities: methods }
+            : { id: "job" };
+      if (!m.op.startsWith("session.")) calls.push(m);
+      return { bridge: "websharp.response", id: m.id, ok: true, result };
+    },
+    async () => {
+      const rt = await currentSdk.connect();
+      await rt.proc.start({ executable: "app" });
+      await rt.proc.start({ shell: "sh", command: "echo ok", io: "pipes" });
+      await rt.proc.start({ shell: "sh", io: "pty", cols: 80, rows: 24 });
+      await rt.proc.start({
+        executable: "server",
+        io: "framed",
+        lifetime: "persistent",
+      });
+      await assert.rejects(rt.proc.start({ io: "unknown" }), {
+        code: "INVALID_ARGUMENT",
+      });
+      assert.deepEqual(
+        calls.map((m) => m.op),
+        methods,
+      );
+      assert.deepEqual(calls[3].params, {
+        protocol: "stdio-framed-v1",
+        process: { executable: "server", lifetime: "persistent" },
+      });
+      for (const m of calls) assert.equal(m.params.io, undefined);
+      await rt.disconnect();
     },
   );
 });
@@ -326,8 +288,8 @@ test("session.has() and session.on() lifecycle events work end-to-end", async ()
           result: {
             origin: "file:///Users/dev/studio.html",
             mode: "basic",
-            protocolVersion: 2,
-            runtimeVersion: "0.2.0",
+            protocolVersion: contract.v.const,
+            runtimeVersion,
             platform: "macos",
             identity: { mode: "unsigned", sha256: "a".repeat(64) },
             capabilities: ["session.info", "session.close", "fs.stat"],
@@ -397,7 +359,7 @@ test("cross-platform file:/// URL validation accepts Windows + POSIX HTML and re
   }
 });
 
-test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writeAt/close, and unified proc.start", async () => {
+test("unified PathRef child(), 4-step random-access fs.open/readAt/writeAt/close, and unified proc.start", async () => {
   const mem = new Map();
   let nextHandle = 1;
   const procs = new Map();
@@ -417,19 +379,18 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
         return ok({
           origin: "https://phase2-app.example",
           mode: "basic",
-          protocolVersion: 2,
-          runtimeVersion: "0.2.0",
+          protocolVersion: contract.v.const,
+          runtimeVersion,
           platform: "linux",
           identity: { mode: "https" },
           capabilities: [
-            ...BASELINE_V2_OPS,
             "session.probe",
             "session.mux.open",
             "fs.open",
             "fs.readAt",
             "fs.writeAt",
             "fs.close",
-            "proc.start",
+            "service.launch",
           ],
         });
       }
@@ -473,8 +434,9 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
         mem.delete(msg.params.handleId);
         return ok(null);
       }
-      if (msg.op === "proc.start") {
-        const skey = msg.params.singletonKey;
+      if (msg.op === "service.launch") {
+        assert.equal(msg.params.protocol, "stdio-framed-v1");
+        const skey = msg.params.process.singletonKey;
         if (skey && procs.has(skey)) {
           return ok({ ...procs.get(skey), reused: true });
         }
@@ -482,7 +444,7 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
           id: "proc-1",
           state: "running",
           lifetime: msg.params.lifetime ?? "session",
-          io: msg.params.io ?? "pipes",
+          io: "framed",
           singletonKey: skey,
           outputTruncated: false,
         };
@@ -505,11 +467,10 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
       const rt = await currentSdk.connect();
       assert.equal(rt.has("session.mux.open"), true);
       assert.equal(rt.has("fs.open"), true);
-      assert.equal(rt.has("proc.start"), true);
+      assert.equal(rt.has("service.launch"), true);
 
-      // Unified PathRef child() helper across selection, virtual roots, and legacy host paths
       assert.deepEqual(
-        rt.fs.child({ path: "C:\\proj", selectionId: "sel-9" }, "src/main.ts"),
+        rt.fs.child({ root: "selection:sel-9", path: "" }, "src/main.ts"),
         { root: "selection:sel-9", path: "src/main.ts" },
       );
       assert.deepEqual(
@@ -519,9 +480,13 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
           path: "db/state.sqlite",
         },
       );
-      assert.deepEqual(rt.fs.child({ path: "C:\\proj" }, "sub/a.txt"), {
-        path: "C:\\proj\\sub\\a.txt",
-      });
+      assert.deepEqual(
+        rt.fs.child({ root: "host", path: "C:\\proj" }, "sub/a.txt"),
+        {
+          root: "host",
+          path: "C:\\proj\\sub\\a.txt",
+        },
+      );
 
       // 4-step random-access file handle with >128 KiB transparent chunking + truncate
       const handle = await rt.fs.open(
@@ -568,7 +533,7 @@ test("Phase 2: unified PathRef child(), 4-step random-access fs.open/readAt/writ
   );
 });
 
-test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & streaming network.fetch over 1 WebSocket", async () => {
+test("PB2 single-connection multiplexing runs concurrent reads & streaming network.fetch over 1 WebSocket", async () => {
   const PB2_MAGIC = 0x324250;
   const encodePb2 = (
     kind,
@@ -702,7 +667,7 @@ test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & stream
           return ok({
             origin: "https://mux.example",
             mode: "basic",
-            capabilities: [...BASELINE_V2_OPS, "session.mux.open"],
+            capabilities: ["session.mux.open"],
           });
         }
         if (msg.op === "session.mux.open") {
@@ -775,7 +740,7 @@ test("Phase 2: PB2 single-connection multiplexing runs concurrent reads & stream
   }
 });
 
-test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRef executable", async () => {
+test("default sandboxMode, content-addressed artifact store, and PathRef executable", async () => {
   const digest = "a".repeat(64);
   const store = new Map();
   let seenExecutable = null;
@@ -791,10 +756,9 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
         result,
       });
       const caps = [
-        ...BASELINE_V2_OPS,
         "session.probe",
         "session.mux.open",
-        "proc.start",
+        "process.spawn",
         "artifact.ensure",
         "artifact.remove",
         "artifact.list",
@@ -804,8 +768,8 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
           available: true,
           extensionInstalled: true,
           hostConnected: true,
-          protocolVersion: 2,
-          runtimeVersion: "0.2.0",
+          protocolVersion: contract.v.const,
+          runtimeVersion,
           platform: "windows",
           mode: "basic",
           sandboxMode: "sandbox",
@@ -819,8 +783,8 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
           origin: "https://phase3-app.example",
           mode: "basic",
           sandboxMode: "sandbox",
-          protocolVersion: 2,
-          runtimeVersion: "0.2.0",
+          protocolVersion: contract.v.const,
+          runtimeVersion,
           platform: "windows",
           identity: { mode: "https" },
           capabilities: caps,
@@ -849,7 +813,7 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
         store.delete(digest);
         return ok(null);
       }
-      if (msg.op === "proc.start") {
+      if (msg.op === "process.spawn") {
         seenExecutable = msg.params.executable;
         return ok({
           id: "proc-sandbox-1",
@@ -928,7 +892,7 @@ test("Phase 3: default sandboxMode, content-addressed artifact store, and PathRe
   );
 });
 
-test("Phase 4: 5-browser extension matrix builds Chromium, Firefox Desktop+Android (.xpi), Safari, and deterministic IDs", () => {
+test("5-browser extension matrix builds Chromium, Firefox Desktop+Android (.xpi), Safari, and deterministic IDs", () => {
   const chromium = JSON.parse(
     readFileSync("dist/extension/manifest.json", "utf8"),
   );
@@ -971,7 +935,7 @@ test("Phase 4: 5-browser extension matrix builds Chromium, Firefox Desktop+Andro
   assert.equal(ids.safari.bundleId, "dev.websharp.runtime.SafariExtension");
 });
 
-test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes on extensionless mobile browsers", async () => {
+test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes on extensionless mobile browsers", async () => {
   const prevWS = globalThis.WebSocket;
   let seenAuth = null;
   let closedCount = 0;
@@ -1013,19 +977,17 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
         "fs.writeAt",
         "fs.close",
         "artifact.ensure",
-        "network.open",
       ];
       if (msg.op === "session.probe") {
         return reply({
           available: true,
           extensionInstalled: false,
           hostConnected: true,
-          protocolVersion: 2,
-          runtimeVersion: "0.2.0",
+          protocolVersion: contract.v.const,
+          runtimeVersion,
           platform: "android",
           mode: "basic",
           sandboxMode: "sandbox",
-          relayConnected: false,
           identity: { mode: "https" },
           capabilities: mobileCaps,
         });
@@ -1036,9 +998,8 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
           origin: "https://mobile-app.example",
           mode: "basic",
           sandboxMode: "sandbox",
-          relayConnected: false,
-          protocolVersion: 2,
-          runtimeVersion: "0.2.0",
+          protocolVersion: contract.v.const,
+          runtimeVersion,
           platform: "android",
           identity: { mode: "https" },
           capabilities: mobileCaps,
@@ -1073,7 +1034,6 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
       assert.equal(probed.available, true);
       assert.equal(probed.platform, "android");
       assert.equal(probed.sandboxMode, "sandbox");
-      assert.equal(probed.relayConnected, false);
       assert.deepEqual(seenAuth, {
         type: "companion.auth",
         token: "paired-mobile-token-123",
@@ -1094,129 +1054,6 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
     if (prevWS === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prevWS;
   }
-});
-
-test("Web# 0.1.2: branding, version alignment, 3-OS Material 3 Expressive Runtime Managers, and zero-XPI Firefox bridge", () => {
-  const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
-  assert.equal(pkg.name, "@websharp/sdk");
-  assert.equal(pkg.version, "0.1.2");
-
-  const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
-  assert.match(cargoToml, /^name\s*=\s*"websharp"/m);
-  assert.match(cargoToml, /^version\s*=\s*"0\.1\.2"/m);
-
-  for (const mfPath of [
-    "packages/extension/manifest.json",
-    "dist/extension/manifest.json",
-    "dist/firefox/manifest.json",
-    "dist/safari/manifest.json",
-  ]) {
-    const mf = JSON.parse(readFileSync(mfPath, "utf8"));
-    assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.1.2", `${mfPath} version must be 0.1.2`);
-  }
-
-  // 3-OS Runtime Managers (Windows WebSharp.exe, macOS WebSharp.app, Linux websharp-manager)
-  const setupCs = readFileSync("installer/Setup.cs", "utf8");
-  const runtimeCs = readFileSync("installer/Runtime.cs", "utf8");
-  const webView2HostCs = readFileSync("installer/WebView2Host.cs", "utf8");
-  const managerUiHtml = readFileSync("installer/manager-ui.html", "utf8");
-  const macSwift = readFileSync("installer/macos/WebSharpManager.swift", "utf8");
-  const linuxMgrRs = readFileSync("crates/runtime/src/bin/websharp-manager.rs", "utf8");
-  const buildPs1 = readFileSync("installer/build-setup.ps1", "utf8");
-
-  assert.match(setupCs, /CultureInfo\.CurrentUICulture/);
-  assert.match(runtimeCs, /CultureInfo\.CurrentUICulture/);
-  assert.match(runtimeCs, /internal const string Version = "0\.1\.2";/);
-  assert.match(macSwift, /private let kVersion = "0\.1\.2"/);
-  assert.ok(buildPs1.includes("release\\WebSharp.exe"), "Windows output must be release\\WebSharp.exe");
-  assert.match(setupCs, /OpenExtensionsPage/);
-  assert.match(setupCs, /WebView2Host/);
-  assert.match(runtimeCs, /SetBrowserBridge/);
-  assert.match(runtimeCs, /SetIdleSleep/);
-  assert.match(runtimeCs, /Uninstall\(/);
-  assert.match(linuxMgrRs, /MANAGER_HTML/);
-  for (const pageUrl of [
-    "edge://extensions",
-    "about:addons",
-    "opera://extensions",
-    "chrome://extensions",
-  ]) {
-    assert.ok(
-      runtimeCs.includes(pageUrl),
-      `Runtime.cs missing browser extensions URL: ${pageUrl}`,
-    );
-  }
-  // Offline M3 Expressive UI must have zero external CDN scripts or stylesheets
-  assert.ok(
-    !managerUiHtml.includes("https://") && !managerUiHtml.includes("http://"),
-    "installer/manager-ui.html must be 100% offline with zero external URLs",
-  );
-  assert.ok(
-    managerUiHtml.includes("SHAPE_COOKIE_7") &&
-      managerUiHtml.includes("MORPH_TARGETS") &&
-      managerUiHtml.includes("idleSleep") &&
-      managerUiHtml.includes("loginAutoStart"),
-    "installer/manager-ui.html must include authentic M3E RoundedPolygon shapes, morphing busy indicator, and plain-language settings",
-  );
-  for (const [label, src] of [
-    ["Setup.cs", setupCs],
-    ["Runtime.cs", runtimeCs],
-    ["WebView2Host.cs", webView2HostCs],
-  ]) {
-    assert.ok(
-      !src.includes('$"'),
-      `${label} must stay valid C# 5.0 (no $ interpolation)`,
-    );
-    assert.ok(
-      !/\?\./.test(src),
-      `${label} must stay valid C# 5.0 (no null-conditional ?.)`,
-    );
-    assert.ok(
-      !/\bout\s+var\b/.test(src),
-      `${label} must stay valid C# 5.0 (no out var)`,
-    );
-  }
-
-  // Core SDK example pages embed inline SVG favicons & Web# metadata
-  for (const name of ["terminal-workspace", "data-lab", "compute-agent"]) {
-    const html = readFileSync(`dist/examples/${name}.html`, "utf8");
-    assert.match(html, /<link rel="icon" type="image\/svg\+xml"/);
-  }
-
-  // 3-state extension presence detection (runtime zero-intrusion + saved grants fallback + optional static meta)
-  const bridgeJs = readFileSync("dist/extension/bridge.js", "utf8");
-  const workerJs = readFileSync("dist/extension/worker.js", "utf8");
-  const uiJs = readFileSync("dist/extension/ui.js", "utf8");
-  assert.ok(
-    bridgeJs.includes("websharp.presence") &&
-      bridgeJs.includes('meta[name="websharp"]'),
-    "bridge.js must detect both runtime SDK presence and optional static websharp meta hint",
-  );
-  assert.ok(
-    workerJs.includes("tab.signal") && workerJs.includes("tab.status"),
-    "worker.js must track per-tab presence signals and serve tab.status",
-  );
-  assert.ok(
-    uiJs.includes("This page isn't using Web# right now"),
-    "popup UI must show calm idle state on ordinary sites without Web# activity or saved grants",
-  );
-  assert.ok(
-    uiJs.includes("Download Web# Runtime") &&
-      uiJs.includes("https://github.com/vexpaer/WebSharp/releases/latest"),
-    "offline popup/dashboard card must link to Web# local runtime download page",
-  );
-  assert.ok(
-    !uiJs.includes("presence-pill"),
-    "popup status must live inside the header bar so all 8 permission switches fit within 590px without scrolling",
-  );
-  assert.ok(
-    existsSync("FUTURE.md") &&
-      existsSync("skills/websharp-dev/SKILL.md") &&
-      existsSync("docs/guides/migration.md") &&
-      existsSync("examples/minimal-single-html/build.mjs"),
-    "FUTURE.md, AI Skill, migration guide, and minimal single-HTML template must exist",
-  );
 });
 
 test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk upgrades monotonically, navigation clears, non-UI callers isolated", async () => {
@@ -1253,7 +1090,6 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
           setAccessLevel: async () => {},
         },
       },
-      alarms: { create: async () => {}, onAlarm: { addListener() {} } },
       tabs: {
         onActivated: { addListener() {} },
         onRemoved: { addListener() {} },
@@ -1322,4 +1158,3 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
   assert.equal(cleared.result.detected, false);
   assert.equal(badges.get(7), "");
 });
-

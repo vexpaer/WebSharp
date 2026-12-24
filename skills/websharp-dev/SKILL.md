@@ -9,7 +9,7 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 
 ## Core Architecture & Non-Negotiable Redlines
 
-1. **Frozen Protocol v2 & Stable Identifiers**:
+1. **Current SDK and runtime contract**:
    - The SDK package name is `@websharp/sdk` (local workspace or vendored SDK; exports `probe`, `connect`, `autoConnect`, `WebSharpError`).
    - Do **NOT** rename internal protocol names (`websharp.request`, `websharp.response`, `dev.websharp.runtime`, `WebSharpError` error codes).
    - Check optional features dynamically via `session.has("capability.name")` instead of branching on version numbers.
@@ -21,7 +21,7 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
    - Apps MUST work cleanly in a plain browser without Web# installed (e.g., IndexedDB drafts, File API downloads, Canvas/WebAudio), and upgrade seamlessly when `autoConnect()` or `connect()` succeeds.
 4. **Zero-Intrusion Extension Detection**:
    - Importing `@websharp/sdk` automatically announces passive presence to the Web# extension so the toolbar icon lights up without extra markup.
-   - If the app **lazy-loads** `@websharp/sdk` only on button click, optionally add `<meta name="websharp" content="v2">` in `<head>` so the extension recognizes the page immediately on load.
+   - If the app **lazy-loads** `@websharp/sdk` only on button click, optionally add `<meta name="websharp" content="runtime">` in `<head>` so the extension recognizes the page immediately on load.
 5. **Security Hygiene**:
    - Never persist raw API keys or secrets into `localStorage`.
    - Never pass untrusted user input directly into shell command strings; prefer `executable` + `args` arrays.
@@ -43,18 +43,17 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 ### Unified `PathRef` Model
 ```ts
 type PathRef = {
-  root?: "app" | "cache" | "host" | `selection:${string}` | `artifact:${string}`;
+  root: "app" | "cache" | "host" | `selection:${string}` | `artifact:${string}`;
   path: string;
-  selectionId?: string;
 };
 ```
 - Use `{ root: "app", path: "data.json" }` for persistent isolated app data (no picker prompt).
 - Use `{ root: "cache", path: "thumb.bin" }` for disposable caches.
-- Use `const dir = await rt.fs.select({ kind: "directory", access: "readwrite" })` and **`rt.fs.child(dir, "sub/file.txt")`** for user-selected files/folders. (There is NO `rt.fs.pickDir()`!)
+- Use `const dir = await rt.fs.select({ kind: "directory", access: "readwrite" })` and **`rt.fs.child(dir.ref, "sub/file.txt")`** for user-selected files/folders. (There is NO `rt.fs.pickDir()`!)
 - Use `root: "host"` ONLY when `info.sandboxMode === "unsandboxed"`.
 
 ### Filesystem (`rt.fs`)
-- `rt.fs.select({ kind: "file" | "directory", access: "read" | "readwrite" | "create" }): Promise<PathRef>`
+- `rt.fs.select({ kind: "file" | "directory", access: "read" | "readwrite" | "create" }): Promise<{ ref: PathRef, displayPath: string }>`
 - `rt.fs.child(parent: PathRef, relativePath: string): PathRef`
 - `rt.fs.list(ref, { cursor?, limit? }): Promise<{ items: FileEntry[]; next?: string }>`
 - `rt.fs.stat(ref): Promise<FileEntry>`
@@ -71,7 +70,8 @@ type PathRef = {
   - Options: `{ executable?: string | PathRef, args?: string[], shell?: "powershell"|"cmd"|"bash"|"wsl"|"sh"|"zsh", command?: string, cwd?: string | PathRef, env?, io?: "pipes"|"pty"|"framed", cols?, rows?, lifetime?: "session"|"persistent", singletonKey?: string, stdin?: "pipe"|"closed", timeoutMs?, window?: "default"|"native" }`
 - `proc.output({ channel?, from?, follow?: boolean, signal? }): AsyncIterable<OutputEvent>`
 - `proc.write(bytes | string)`, `proc.openStdin(signal?)`, `proc.closeStdin()`, `proc.resize(cols, rows)`, `proc.wait()`, `proc.stop({ force? })`
-- `rt.environment.inspect()` and `rt.environment.resolve(toolName)`
+- `singletonKey` reuses a running process only in the same session with the same launch parameters and isolation mode. A conflicting launch returns `CONFLICT`.
+- `rt.environment.inspect()` returns system metadata. Use `rt.environment.resolve(toolName)` to look up a specific tool.
 - `rt.system.snapshot()` and `rt.system.watch(signal?)`
 
 ### Controlled Streaming HTTP (`rt.network`)
@@ -102,11 +102,11 @@ type PathRef = {
 ## Single-HTML Build & Distribution Workflow
 
 1. Start from `examples/minimal-single-html/` (Vite library IIFE bundle + inline CSS/JS into one zero-CDN `.html` file).
-2. Add inline SVG favicon (`data:image/svg+xml,...`) and optional `<meta name="websharp" content="v2">`.
+2. Add inline SVG favicon (`data:image/svg+xml,...`) and optional `<meta name="websharp" content="runtime">`.
 3. Test both **without extension** (pure browser fallback) and **with Web# connected** (sandboxed `app` + `selection:*` + `proc` + `network`).
-4. For public single-HTML releases, sign with Ed25519 so updates and file moves keep user grants and `root: "app"` data:
+4. By default, identical local HTML files share permissions and private data by SHA-256. To preserve that identity across updates, optionally sign local releases with the same Ed25519 key and app ID. Generate the private key only once and keep it outside the project. HTTPS pages must confirm reuse of existing grants when their contents cannot be verified.
    ```bash
    websharp keygen --out dev.key
-   websharp sign dist/app.html --key dev.key --app-id com.example.myapp
+   websharp sign dist/app.html --key dev.key --app com.example.myapp
    websharp verify dist/app.html
    ```

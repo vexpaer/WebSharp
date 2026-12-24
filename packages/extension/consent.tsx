@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  TriangleAlert,
   FileText,
   FolderOpen,
   FolderSearch,
@@ -18,7 +19,10 @@ import {
 import type { AppIdentity, FileSelection } from "../web-sdk/types";
 
 type Intent = {
+  invalidSignature?: false;
+  review?: { full: boolean };
   category: Category;
+  sandboxMode: "sandbox" | "unsandboxed";
   canRemember: boolean;
   background?: boolean;
   identity?: AppIdentity;
@@ -51,7 +55,10 @@ function formatExecutable(
   if (typeof exe === "string") return exe;
   return exe.root ? `${exe.root}/${exe.path ?? ""}` : exe.path;
 }
-function description({ op, params, background }: Intent, t: Translate) {
+function description(
+  { op, params, background, sandboxMode }: Intent,
+  t: Translate,
+) {
   if (op === "artifact.ensure") {
     const hash = params.sha256
       ? ` · SHA-256 ${params.sha256.slice(0, 12)}`
@@ -196,13 +203,10 @@ function description({ op, params, background }: Intent, t: Translate) {
       p.tool,
     ],
     "environment.inspect": [
-      t(
-        "View system, hardware and developer tool information?",
-        "允许查看系统、硬件和开发工具信息吗？",
-      ),
+      t("View system and hardware information?", "允许查看系统与硬件信息吗？"),
     ],
   };
-  if (op === "terminal.open" || (op === "proc.start" && p.io === "pty"))
+  if (op === "terminal.open")
     return {
       Icon: SquareTerminal,
       title: background
@@ -216,8 +220,12 @@ function description({ op, params, background }: Intent, t: Translate) {
           ),
       warning:
         t(
-          "The site can run commands, read and change files outside this folder, and use the network.",
-          "网站能持续执行命令、读写文件和联网。访问范围不限于当前文件夹。",
+          sandboxMode === "sandbox"
+            ? "The terminal runs in the site sandbox and can use the files shared with it."
+            : "This terminal runs without a sandbox and can access your files and network.",
+          sandboxMode === "sandbox"
+            ? "终端在网站沙箱中运行，可使用你共享的文件。"
+            : "终端将在沙箱外运行，可读写你的文件并联网。",
         ) +
         (!background
           ? t(" Closing the page ends this terminal.", "关闭网页后终端结束。")
@@ -227,13 +235,8 @@ function description({ op, params, background }: Intent, t: Translate) {
             )),
       target: typeof p.cwd === "string" ? p.cwd : undefined,
     };
-  if (
-    ["process.shell", "process.spawn", "service.launch", "proc.start"].includes(
-      op,
-    )
-  ) {
-    const isShell =
-      op === "process.shell" || (op === "proc.start" && !!p.shell);
+  if (["process.shell", "process.spawn", "service.launch"].includes(op)) {
+    const isShell = op === "process.shell";
     const title = isShell
       ? t(
           "Run a " + program + " command?",
@@ -252,8 +255,12 @@ function description({ op, params, background }: Intent, t: Translate) {
         : title,
       warning:
         t(
-          "The program can read and change files, use the network and exchange data with the site.",
-          "程序能以你的身份读写文件和联网，网站能向它发送输入并接收结果。",
+          sandboxMode === "sandbox"
+            ? "The program runs in the site sandbox and can send results to the site."
+            : "This program runs without a sandbox and can access your files and network.",
+          sandboxMode === "sandbox"
+            ? "程序在网站沙箱中运行，网站可以接收运行结果。"
+            : "程序将在沙箱外运行，可读写你的文件并联网。",
         ) +
         (background
           ? t(
@@ -312,7 +319,9 @@ const focusTitle = (title: HTMLHeadingElement | null) =>
   title?.focus({ preventScroll: true });
 
 export function Consent() {
-  const [intent, setIntent] = useState<Intent>();
+  const [intent, setIntent] = useState<
+    Intent | { invalidSignature: true; origin: string }
+  >();
   const [lang, language] = useState(
     navigator.language.startsWith("zh") ? "zh" : "en",
   );
@@ -339,16 +348,39 @@ export function Consent() {
         <h1>Web#</h1>
       </main>
     );
+  const answer = (value: string) => channel.current?.postMessage(value);
+  if (intent.invalidSignature)
+    return (
+      <main className="consent" lang={lang}>
+        <div className="request">
+          <div className="symbol">
+            <TriangleAlert size={22} />
+          </div>
+          <div>
+            <b dir="ltr">{displaySite(intent.origin)}</b>
+            <h1 tabIndex={-1} ref={focusTitle}>
+              {t("Invalid signature", "应用签名无效")}
+            </h1>
+          </div>
+        </div>
+        <p className="warning">
+          {t(
+            "Connection blocked. Get a new copy from the publisher.",
+            "已阻止连接。请从开发者处重新获取此文件。",
+          )}
+        </p>
+        <button className="primary" onClick={() => answer("close")}>
+          {t("Close", "关闭")}
+        </button>
+      </main>
+    );
   const { op, origin, params, identity } = intent;
   const { title, warning, target, Icon } = description(intent, t);
   const p = op === "service.launch" ? (params.process ?? {}) : params;
   const shell =
-    op === "process.shell" ||
-    op === "process.spawn" ||
-    op === "service.launch" ||
-    op === "proc.start";
+    op === "process.shell" || op === "process.spawn" || op === "service.launch";
   const detail = shell
-    ? (op === "process.shell" || (op === "proc.start" && p.command)
+    ? (op === "process.shell"
         ? [p.command]
         : [
             formatExecutable(p.executable),
@@ -359,7 +391,63 @@ export function Consent() {
         .map(clean)
         .join(" ")
     : "";
-  const answer = (value: string) => channel.current?.postMessage(value);
+  if (intent.review) {
+    const warning =
+      identity?.mode === "https"
+        ? t(
+            "Same website, but this page’s version could not be verified.",
+            "网站来源相同，但无法核实本次加载的内容是否有变。",
+          )
+        : t(
+            "This file could not be verified. Its location matches a previous app.",
+            "只能确认文件位置相同，无法核实当前内容。",
+          );
+    const category = categoryName(intent.category, t);
+    const scope = [
+      t(`This page requested ${category}.`, `本页正在申请「${category}」。`),
+      intent.review.full &&
+        t("The previous grant includes full access.", "原授权包括完全访问。"),
+      intent.sandboxMode === "unsandboxed" &&
+        t(
+          "Isolation was disabled. Programs can run as you.",
+          "原授权已关闭沙箱，程序可用你的系统权限运行。",
+        ),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <main className="consent" lang={lang}>
+        <div className="request">
+          <div className="symbol">
+            <TriangleAlert size={22} />
+          </div>
+          <div>
+            <b dir="ltr">{displaySite(origin).replace(/^https:\/\//, "")}</b>
+            <h1 tabIndex={-1} ref={focusTitle}>
+              {t(
+                "Identity uncertain. Keep permissions?",
+                "身份存疑，沿用原有授权吗？",
+              )}
+            </h1>
+          </div>
+        </div>
+        <p className="warning">
+          {warning} {scope}
+        </p>
+        <div className="choices">
+          <button onClick={() => answer("keep")}>
+            {t("Keep for page", "本页沿用")}
+          </button>
+          <button className="primary" onClick={() => answer("fresh")}>
+            {t("Ask again", "重新询问")}
+          </button>
+          <button className="decline" onClick={() => answer("reject")}>
+            {t("Deny", "拒绝")}
+          </button>
+        </div>
+      </main>
+    );
+  }
   return (
     <main
       className="consent"
@@ -376,38 +464,49 @@ export function Consent() {
               ? `${identity.appId} (${identity.fingerprint.slice(0, 8)}…)`
               : displaySite(origin).replace(/^https:\/\//, "")}
           </b>
-          {identity && identity.mode !== "https" && (
-            <small className="identity-meta">
-              {identity.mode === "signed"
-                ? t("Signed local app", "已签名本地应用")
-                : identity.mode === "unsigned" && identity.sha256
-                  ? t(
-                      "Unsigned local file · SHA-256 " +
-                        identity.sha256.slice(0, 8),
-                      "未签名本地文件 · SHA-256 " + identity.sha256.slice(0, 8),
-                    )
-                  : t("Unsigned local file", "未签名本地文件")}
-            </small>
-          )}
+          {identity &&
+            identity.mode !== "https" &&
+            identity.mode !== "unverified" && (
+              <small className="identity-meta">
+                {identity.mode === "signed"
+                  ? t("Signed local app", "已签名本地应用")
+                  : identity.mode === "unsigned" && identity.sha256
+                    ? t(
+                        "Unsigned local file · SHA-256 " +
+                          identity.sha256.slice(0, 8),
+                        "未签名本地文件 · SHA-256 " +
+                          identity.sha256.slice(0, 8),
+                      )
+                    : t("Unsigned local file", "未签名本地文件")}
+              </small>
+            )}
           <h1 tabIndex={-1} ref={focusTitle}>
             {title}
           </h1>
         </div>
       </div>
+      {identity?.mode === "unverified" && (
+        <p className="warning">
+          {t(
+            "The file could not be verified. Only allow this request if you trust its source.",
+            "文件身份存疑。仅在信任来源时允许本次操作。",
+          )}
+        </p>
+      )}
       {identity?.mode === "unsigned" && identity.contentChanged && (
         <p className="warning identity-warn">
           {t(
-            "This local HTML file has changed since you last granted permissions. Previous automatic approvals are paused until you confirm again.",
-            "此本地 HTML 文件的内容自上次授权后已发生变化，原有自动授权已暂停，请重新确认。",
+            "This file has changed. Please review its request again.",
+            "文件内容已更改，请重新确认权限。",
           )}
         </p>
       )}
       {(identity?.mode === "signed" || identity?.mode === "unsigned") &&
-        identity.hasRemoteScripts && (
+        identity.hasExternalScripts && (
           <p className="warning">
             {t(
-              "Note: this local file loads external scripts from the network.",
-              "注意：此本地文件加载了来自网络的外部脚本。",
+              "This file references external scripts. Access is limited to this request.",
+              "此文件引用了外部脚本，只能允许本次操作。",
             )}
           </p>
         )}

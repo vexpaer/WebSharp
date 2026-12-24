@@ -7,10 +7,10 @@ extern "C" {
 
 typedef struct WebSharpMobileRuntime WebSharpMobileRuntime;
 
-/** Creates a shared Protocol v2 mobile runtime ("android" or "ios"). */
+/** Creates a shared protocol mobile runtime ("android" or "ios"). */
 WebSharpMobileRuntime *websharp_mobile_create(const char *platform, const char *home_dir);
 
-/** Evaluates a single Protocol v2 JSON request for `origin` and returns a UTF-8 JSON response. */
+/** Evaluates a single protocol JSON request for `origin` and returns a UTF-8 JSON response. */
 char *websharp_mobile_handle_json(
     WebSharpMobileRuntime *rt,
     const char *origin,

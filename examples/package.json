@@ -1,0 +1,11 @@
+{
+  "name": "websharp-examples",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xterm/xterm": "5.5.0",
+    "@websharp/sdk": "workspace:*",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  }
+}

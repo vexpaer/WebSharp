@@ -3,10 +3,9 @@ import Foundation
 import Security
 import WebKit
 
-private let kVersion = "0.1.2"
+private let kVersion = "0.1.3"
 private let kHostName = "dev.websharp.runtime"
 private let kFirefoxGecko = "websharp@vexpaer.com"
-private let kStudioUrl = "https://vexpaer.github.io/websharp-studio/"
 private let kReleasesApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest"
 private let kReleasesPage = "https://github.com/vexpaer/WebSharp/releases/latest"
 
@@ -319,7 +318,7 @@ final class MacRuntimeManager {
 
         try stopSupervisor()
 
-        for bin in ["websharp", "supervisor", "websharp-host", "websharp-backend"] {
+        for bin in ["websharp", "supervisor", "websharp-host"] {
             let src = bundleMacOS.appendingPathComponent(bin)
             if fm.fileExists(atPath: src.path) {
                 let dst = binUrl(bin)
@@ -596,9 +595,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 let snap = self.manager.snapshot(dark: dark, latestVersion: self.latestVersion, releaseUrl: self.releaseUrl)
                 self.sendReply(id: id, ok: true, state: snap)
             }
-        case "openStudio":
-            openUrl(kStudioUrl)
-            sendReply(id: id, ok: true)
         case "openRelease":
             let u = (body["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? kReleasesPage
             openUrl(u)

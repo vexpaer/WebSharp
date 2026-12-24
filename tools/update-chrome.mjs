@@ -34,7 +34,7 @@ function buildRuntime() {
   });
 }
 
-export async function updateChrome() {
+export async function updateChrome({ check = false } = {}) {
   console.log("正在同步本机运行时和 Chrome 扩展…");
   buildRuntime();
   const output = resolve("dist/dev/UpdateChrome.exe");
@@ -42,11 +42,14 @@ export async function updateChrome() {
     "update",
     [
       "packages/extension/*",
+      "packages/web-sdk/site.ts",
       "contracts/*.json",
       "packages/ui/*",
       "installer/*.*",
       "tools/UpdateChrome.cs",
-      "target/debug/*.exe",
+      "target/debug/websharp.exe",
+      "target/debug/websharp-host.exe",
+      "target/debug/supervisor.exe",
     ],
     [output],
   );
@@ -54,7 +57,7 @@ export async function updateChrome() {
     await packageUpdate();
     cache.record();
   }
-  run(output);
+  if (!check) run(output);
 }
 
 async function packageUpdate() {
@@ -65,7 +68,6 @@ async function packageUpdate() {
     "websharp",
     "websharp-host",
     "supervisor",
-    "websharp-backend",
   ])
     zip.file(
       "bin/" + name + ".exe",

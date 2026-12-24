@@ -45,7 +45,7 @@ if (Test-Path -LiteralPath $extensions) {
 }
 $lnk=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Web#.lnk'
 if (Test-Path -LiteralPath $lnk -PathType Leaf) { Remove-Item -LiteralPath $lnk -Confirm:$false }
-foreach ($file in 'WebSharp.exe','bin\websharp.exe','bin\websharp-host.exe','bin\supervisor.exe','bin\websharp-backend.exe','config\install.json','state\websharp.sqlite','state\websharp.sqlite-wal','state\websharp.sqlite-shm','state\lock','Start.ps1','Uninstall.ps1') {
+foreach ($file in 'WebSharp.exe','bin\websharp.exe','bin\websharp-host.exe','bin\supervisor.exe','config\install.json','state\websharp.sqlite','state\websharp.sqlite-wal','state\websharp.sqlite-shm','state\lock','Start.ps1','Uninstall.ps1') {
  $path=Join-Path $root $file
  if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Confirm:$false }
 }

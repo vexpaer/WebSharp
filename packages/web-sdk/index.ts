@@ -1,3 +1,4 @@
+import { siteKey } from "./site";
 import schema from "../../contracts/request.schema.json";
 import type {
   Session,
@@ -23,11 +24,11 @@ import {
   readable,
   writable,
   type Ticket,
+  type MuxTicket,
 } from "./pb";
 export type * from "./types";
 export { WebSharpError };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const defaultCapabilities = schema.properties.op.oneOf.map((o) => o.const);
 const INLINE_IO_CHUNK = 131072;
 
 function toBase64(bytes: Uint8Array): string {
@@ -49,31 +50,10 @@ function fromBase64(b64: string): Uint8Array {
   return out;
 }
 
-function isSupportedLocalPath(pathname: string) {
-  if (/%(?:00|2f|5c)/i.test(pathname)) return false;
-  if (!/\.html?$/i.test(pathname)) return false;
-  if (pathname.split("/").includes("..")) return false;
-  const isWindowsDrive = /^\/[a-z]:\/.+$/i.test(pathname);
-  const isPosixAbs =
-    pathname.startsWith("/") &&
-    !pathname.startsWith("//") &&
-    pathname.length > 6 &&
-    pathname[2] !== ":";
-  return isWindowsDrive || isPosixAbs;
-}
-
 function isSupportedDocument() {
-  if (typeof window === "undefined" || self !== top) return false;
-  if (location.protocol === "https:") return true;
-  if (location.protocol === "file:") {
-    try {
-      const url = new URL(location.href);
-      return !url.host && isSupportedLocalPath(url.pathname);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return (
+    typeof window !== "undefined" && self === top && !!siteKey(location.href)
+  );
 }
 
 type ControlTransport = {
@@ -308,7 +288,7 @@ export function probe(options: ConnectOptions = {}): Promise<ProbeResult> {
 export async function connect(options: ConnectOptions = {}): Promise<Session> {
   if (!isSupportedDocument()) throw new WebSharpError("NOT_CONNECTED");
   let sessionId = "";
-  let knownCapabilities = new Set<string>(defaultCapabilities);
+  let knownCapabilities = new Set<string>();
   let closed = false;
   const listeners: {
     [K in keyof SessionEventMap]: Set<(payload: SessionEventMap[K]) => void>;
@@ -357,6 +337,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
     call: LaunchOptions = {},
   ): Promise<T> {
     return new Promise((resolve, reject) => {
+      if (closed) return reject(new WebSharpError("SESSION_EXPIRED"));
       const id = crypto.randomUUID();
       let unsub = () => {};
       const done = (code?: string, value?: T, message?: string) => {
@@ -385,7 +366,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         done(
           op === "session.open"
             ? "NOT_CONNECTED"
-            : /spawn|shell|launch|proc\.start|terminal\.open|fs\.(move|remove|mkdir)/.test(
+            : /spawn|shell|launch|terminal\.open|fs\.(move|remove|mkdir)/.test(
                   op,
                 )
               ? "COMMIT_UNKNOWN"
@@ -440,25 +421,32 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
       });
     });
   }
-  const mux = new MuxClient(() => rpc<Ticket>("session.mux.open"));
-  const activeMux = () =>
-    knownCapabilities.has("session.mux.open") ? mux : undefined;
+  const mux = new MuxClient(() => rpc<MuxTicket>("session.mux.open"));
+  async function readInfo(call?: CallOptions): Promise<SessionInfo> {
+    const info = await rpc<SessionInfo>("session.info", {}, call);
+    if (
+      !Array.isArray(info?.capabilities) ||
+      !info.capabilities.every((op) => typeof op === "string")
+    )
+      throw new WebSharpError("VERSION_MISMATCH");
+    knownCapabilities = new Set(info.capabilities);
+    return info;
+  }
+  let initial: SessionInfo;
   try {
     sessionId = await rpc<string>("session.open", {}, options);
+    initial = await readInfo(options);
   } catch (err) {
+    if (sessionId && !closed) {
+      await rpc("session.close", {}, { timeoutMs: 500 }).catch(() => {});
+    }
+    mux.close();
     unsubState();
     transport.close();
     throw err;
   }
-  try {
-    const initial = await rpc<SessionInfo>("session.info", {}, options);
-    if (Array.isArray(initial?.capabilities))
-      knownCapabilities = new Set(initial.capabilities);
-  } catch {
-    /* Keep schema capability fallback if connected to a minimal mock bridge. */
-  }
   async function* packets(ticket: Ticket, signal?: AbortSignal) {
-    const reader = (await readable(ticket, signal, activeMux())).getReader();
+    const reader = (await readable(ticket, signal, mux)).getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -476,11 +464,11 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         { id },
         o,
       );
-      const input = await readable(t.read, o?.signal, activeMux());
+      const input = await readable(t.read, o?.signal, mux);
       try {
         return {
           readable: input,
-          writable: await writable(t.write, o?.signal, activeMux()),
+          writable: await writable(t.write, o?.signal, mux),
         };
       } catch (error) {
         await input.cancel().catch(() => {});
@@ -539,7 +527,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         return writable(
           await rpc("job.input.open", { id }, { signal }),
           signal,
-          activeMux(),
+          mux,
         );
       },
       async write(bytes) {
@@ -566,10 +554,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
   }
   function childRef(parent: PathRef, relativePath: string): PathRef {
     const cleanRel = relativePath.replace(/^\/+/, "");
-    if (parent.selectionId) {
-      return { root: `selection:${parent.selectionId}`, path: cleanRel };
-    }
-    if (parent.root && parent.root !== "host") {
+    if (parent.root !== "host") {
       const base = parent.path.replace(/\/+$/, "");
       return {
         root: parent.root,
@@ -580,7 +565,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
     const base = parent.path.replace(/[\\/]+$/, "");
     const rel = cleanRel.replace(/\//g, sep);
     return {
-      ...(parent.root ? { root: parent.root } : {}),
+      root: parent.root,
       path: base ? (rel ? `${base}${sep}${rel}` : base) : rel,
     };
   }
@@ -680,12 +665,8 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
     };
   }
   return {
-    async info() {
-      const info = await rpc<SessionInfo>("session.info");
-      if (Array.isArray(info?.capabilities))
-        knownCapabilities = new Set(info.capabilities);
-      return info;
-    },
+    initial,
+    info: () => readInfo(),
     has: (capability: string) => knownCapabilities.has(capability),
     on(event, listener) {
       listeners[event].add(listener);
@@ -778,7 +759,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
           streamBody,
           method,
           signal,
-          activeMux(),
+          mux,
         );
       },
     },
@@ -797,10 +778,27 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
       list: () => rpc("artifact.list"),
     },
     proc: {
-      start: async (p, o) => job((await rpc<JobInfo>("proc.start", p, o)).id),
-      list: (p) => rpc("job.list", p),
-      get: async (id) => job((await rpc<JobInfo>("job.get", { id })).id),
-      forget: (id) => rpc("job.forget", { id }),
+      async start({ io = "pipes", ...p }, o) {
+        if (!["pipes", "pty", "framed"].includes(io))
+          throw new WebSharpError("INVALID_ARGUMENT");
+        if (io === "framed")
+          return job(
+            (
+              await rpc<ServiceInfo>(
+                "service.launch",
+                { protocol: "stdio-framed-v1", process: p },
+                o,
+              )
+            ).id,
+          );
+        const op =
+          io === "pty"
+            ? "terminal.open"
+            : p.shell
+              ? "process.shell"
+              : "process.spawn";
+        return job((await rpc<JobInfo>(op, p, o)).id);
+      },
     },
     process: {
       spawn: async (p, o) =>
@@ -843,14 +841,14 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         return readable(
           await rpc("fs.read.open", { ref, ...p }, { signal }),
           signal,
-          activeMux(),
+          mux,
         );
       },
       async write(ref, { signal, ...p }) {
         return writable(
           await rpc("fs.write.open", { ref, ...p }, { signal }),
           signal,
-          activeMux(),
+          mux,
         );
       },
       async *watch(ref, { recursive, signal } = {}) {
@@ -893,7 +891,7 @@ export function autoConnect(
     pending = true;
     try {
       const session = await connect();
-      const { mode } = await session.info();
+      const { mode } = session.initial;
       if (id === generation) {
         waiting = false;
         update(session, mode);

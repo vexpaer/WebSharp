@@ -1,20 +1,30 @@
 # Web#
 
-**Web# 0.1.2** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
+Web# 让第三方网页在用户授权后使用本机文件、进程、终端和网络。网页通过 `@websharp/sdk` 发起请求。浏览器验证当前页面并展示授权面板，Rust 运行时执行权限检查和原生操作。
 
-0.1.2 统一三端 **Material 3 Expressive Runtime 管理器**（Windows `WebSharp.exe` / macOS `WebSharp.app` 原生 `WKWebView` / Linux `websharp-manager` 桌面入口），全平台共享离线 M3E 界面与正版 `RoundedPolygon` 形变徽章，支持零托盘常驻、按需唤醒与空闲自动休眠、Firefox 零 `.xpi` 即时桥接，以及独立仓库 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio) 里的全套单文件 Studio 应用与开发者迁移指南 / AI Skill / 最小模板。
+**开发版 0.1.3** 使用控制协议 v3 和 PB2 数据通道。SDK、扩展和运行时需要一起更新，离线 HTML 需要重新打包。开发阶段允许删除旧接口，不迁移旧数据。详见 [架构边界](ARCHITECTURE.md)、[API](docs/API.md) 和[操作表](contracts/request.schema.json)。
 
-> **十年向后兼容与版本规则**：底层通信协议信封（`websharp.*`）、本机主机 ID（`dev.websharp.runtime`）、Firefox 扩展 ID（`websharp@vexpaer.com`）与包名 `@websharp/sdk` 自 `0.1.0` 起长期保持稳定；项目版本统一从 **`0.1.0`** 起步，后续每次发布/改动均按 **`0.1.(i+1)`** 顺序递增（`0.1.0` → `0.1.1` → `0.1.2` → …），详见 [CONTRIBUTING.md](CONTRIBUTING.md#3-versioning-policy--版本管理规则)。
+Windows 使用 AppContainer，macOS 和 Linux 有各自的进程隔离实现。Android 与 iOS 仅提供移动核心及容器接入代码。以会话返回的能力为准。完全访问和无沙箱分别控制授权与隔离，请仅对你掌握并信任的代码使用。
 
-**默认全部站点运行在 OS 内核沙箱（`sandbox`）中；只对自己控制并审查过的网页授予 Full 或在管理中心手动开启无沙箱（`unsandboxed`）。** 同源后续代码、第三方脚本或 XSS 都可能利用已授权限操作本机。不要将 Full 或无沙箱授给公共演示站、公共托管域名或共享开发服务器。
+开发前先读[开发规范](DEVELOPMENT.md)。[贡献指南](CONTRIBUTING.md)列出构建与测试命令，[验收手册](docs/HANDOFF.md)说明不同改动需要验证的场景。
 
 ## Windows 开发快速启动
 
-在已具备下方开发依赖的 Windows 电脑上双击 `快速启动.cmd`。每次启动都从本地工作区检查并构建运行时和扩展，调用项目安装器同步当前用户的 Chrome 版 Web#，随后打开独立的测试浏览器和 Code。已有任务会阻止替换正在使用的运行时。请先保存工作再退出旧窗口。此命令不执行 Git 拉取。
+准备 Node.js、pnpm、Rust 和 Playwright Chromium 后，双击 `快速启动.cmd`。它会编译工作区代码、调用安装器更新当前用户的 Chrome 运行时与扩展，使用该工作区独立的 Chromium 开发配置打开启动页。浏览器配置保存在 `%LOCALAPPDATA%\WebSharp-Dev` 下，重复启动保留已记住的授权和浏览器数据。同一工作区一次只能打开一个测试浏览器。重新启动前先关闭上一次的测试窗口。已有任务可能阻止替换运行时。命令不会执行 Git 拉取。
 
-在命令行按 1–5 切换代码、Agent、文稿、演示和剪辑。应用源码保存后自动构建，按 F5 载入。扩展和 Rust 改动需要重启启动器。**每次启动使用全新的临时测试配置。** 当前测试窗口里记住的权限和网页草稿不会带到下次启动。请先导出重要内容。P 打开当前测试应用的权限管理中心，Q 关闭测试窗口。普通浏览器仍可跨会话记住选择。
+可在仓库根目录放一份仅本机使用的 `quick-start.local.json`，双击后直接打开指定网页。示例配置适用于已安装依赖的本地项目。
 
-启动器在测试浏览器中直接响应五个独立的 `https://应用名.websharp.test/` 来源。资源来自本机构建，无需开放端口或安装证书。仅在这个浏览器的测试来源中准备回环 WebSocket 所需的浏览器许可。文件、程序和终端等操作仍由 Web# 判权。日常 Chrome 中已加载的旧扩展可能需要在扩展管理页重新加载并确认 Chrome 要求的权限。
+```json
+{
+  "root": "../my-web-app",
+  "page": "dist/index.html",
+  "buildScript": "build"
+}
+```
+
+`page` 相对 `root` 解析。设置 `buildScript` 后，启动器在目标项目目录执行 `node --run <脚本名>`。由目标项目判断是否需要重建并验证完整产物。只对可信项目启用。打开静态 HTML 时省略该字段。启动器等待扩展就绪后再打开网页，不预先授予设备权限。
+
+`快速启动.cmd --check` 只编译、打包并用临时 Chromium 验证扩展和启动页加载，不执行安装。未配置启动页时使用 `https://starter.websharp.test/`，不监听本机 HTTP 端口。浏览器本地回环许可仅用于这个测试来源。
 
 ## 安装向导（Windows / macOS / Linux）
 
@@ -56,17 +66,19 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 「文件与文件夹」能查看已记住的访问方式和当前选中的项目。重置会结束该网站对所有已选项目的访问。也可选「仅限所选项目」，拒绝该范围之外的文件请求。终端与运行应用程序有独立权限，能够访问项目以外的文件。对不受信任的网站请保持这两项关闭。完全访问会跳过分类权限判断，仅在管理中心的权限模式中提供。
 
-需要询问时，WebSharp 从浏览器工具栏弹出授权面板。浏览器不允许自动展开时，点带问号的扩展图标即可查看。命令内容默认折叠。PowerShell 终端可以在文件夹以外读写、运行命令和联网，只有信任该网站时才允许。
+需要询问时，WebSharp 从浏览器工具栏弹出授权面板。浏览器不允许自动展开时，点带问号的扩展图标即可查看。命令内容默认折叠。PowerShell 能执行命令。沙箱内的文件与网络访问受系统隔离限制，手动关闭沙箱后可能访问所选文件夹以外的资源。请只向可信站点授权。
 
-工具栏图标绿点表示正常，紫点表示正在使用额外权限、刚完成调用或仍有活动任务，红点表示服务异常。浏览器可在空闲时挂起扩展后台，网页请求和定期检查会唤醒它。使用 SDK 的页面无需手动连接。
+工具栏图标绿点表示正常，紫点表示正在使用额外权限、刚完成调用或仍有活动任务，红点表示服务异常。浏览器可在空闲时挂起扩展后台。有活动任务时扩展按需检查状态。使用 SDK 的页面无需手动连接。
 
 ## 直接打开本地 HTML
 
-1. 安装或更新 0.2.0 的运行时、扩展和网页。已加载的扩展在管理页点一次「重新加载」。
+1. 同时更新运行时、扩展和网页。已加载的扩展在管理页点一次「重新加载」。
 2. 在浏览器的 WebSharp 扩展详情中开启「允许访问文件网址」。解压 WebSharp-Studio.zip，双击任意 HTML。
 3. 页面自动连接。申请具体操作时核对弹窗里的文件路径和操作内容。
 
-仅允许顶层本地盘符路径的 .html / .htm 文件。不会授予整个目录或所有 file: 页面本机权限。若原文件被替换，新内容将继承同路径授权。Full 允许当前文档的全部脚本操作本机，包括网页引入的远程脚本。请只授权你信任的文件。连接模型仍受服务端 CORS 限制。
+仅允许顶层本地绝对路径的 HTML 文档。默认以完整文件的 SHA-256 识别应用。相同内容使用同一份授权，修改内容会得到新身份。频繁更新的单文件应用可以选择[开发者签名](docs/guides/packaging-and-signing.md)。签名校验失败会阻止连接。
+
+HTTPS 来源相同但无法核实网页版本，或本地文件暂时无法读取时，沿用原许可前会出现[身份风险提示](docs/permissions.md)。网页报告的版本号和摘要都不能作为授权依据。
 
 ## 从 Windows ZIP 手动安装 Chrome 版
 
@@ -96,8 +108,10 @@ Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏�
 
 ## 基础 SDK 示例
 
+在源码目录运行 `pnpm build` 和 `pnpm build:examples`，然后打开 `dist/examples` 中的页面。安装包只包含平台组件，示例及演示后端单独构建。
+
 - `terminal-workspace.html` 选择目录、分页浏览、编辑不超过 1 MiB 的 UTF-8 文件，使用 xterm.js 连接 ConPTY。
-- `data-lab.html` 将后端路径设为安装目录 bin 下的 websharp-backend.exe 完整路径。读取 64 KiB 分页预览，对简单数字 CSV 的行数、总和和均值做原生聚合。未支持引号、转义或嵌套换行。
+- `data-lab.html` 在 Windows 上将后端路径设为 `examples/native-backend/target/debug/websharp-backend.exe` 的绝对路径。读取 64 KiB 分页预览，对简单数字 CSV 的行数、总和和均值做原生聚合。未支持引号、转义或嵌套换行。
 - `compute-agent.html` 可指定 Python、工作目录和 JSON 参数列表。模型请求为可选的 HTTPS POST，仅发送输入的 prompt，不自动执行返回文本。Restore last job 使用当前来源保存在 localStorage 的任务 ID。
 
 ## SDK
@@ -120,7 +134,7 @@ await rt.disconnect()
 
 ## 开发构建
 
-使用 Windows 11 x64、Rust GNU 工具链及 MinGW-w64 GCC。实测 Rust 1.96.0、Node 22.23.1、pnpm 11.5.0。工具链文件选择 stable GNU，CI 使用指定版本。原生代码集中在 crates/runtime，按二进制和模块划分。数据通道使用独立阻塞线程和每块确认。SDK、扩展、示例由 Vite 构建并在本地打包。
+使用 Windows 11 x64、Rust GNU 工具链及 MinGW-w64 GCC。实测 Rust 1.96.0、Node 22.23.1、pnpm 11.5.0。工具链文件选择 stable GNU，CI 使用指定版本。原生代码集中在 crates/runtime，按二进制和模块划分。每个会话按需建立一条多路复用数据通道。SDK 和扩展由 Vite 构建并在本地打包。
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -138,8 +152,8 @@ pnpm benchmark
 
 ## 安全、贡献与开源协议
 
-- **版本规则**：从 **`0.1.0`** 起步，每次发布/改动按 **`0.1.(i+1)`** 递增（`0.1.0` → `0.1.1` → `0.1.2` → …），详见 [CONTRIBUTING.md](CONTRIBUTING.md#3-versioning-policy--版本管理规则)。
+- 开发版本和构建检查见 [贡献指南](CONTRIBUTING.md)。
 - **开源协议**：本项目基于 **[MIT License](LICENSE)** 开源。
 - **安全策略**：发现沙箱逃逸、权限绕过或本机通道安全问题，请勿公开提交 Issue，请按 [SECURITY.md](SECURITY.md) 通过 GitHub Security Advisories 私密报告。
-- **参与贡献**：欢迎提交 Issue 与 PR，贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 中的 Protocol v2 兼容红线与本地测试说明。
+- **参与贡献**：欢迎提交 Issue 与 PR，贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 中的 协议演进规则与本地测试说明。
 

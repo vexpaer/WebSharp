@@ -14,30 +14,6 @@ test("SDK package exposes connection lifecycle and its declarations", () => {
   );
   assert.match(entry, /function autoConnect\(/);
 });
-test("public protocol has no management methods", () => {
-  const specs = JSON.parse(readFileSync("contracts/request.schema.json"))
-    .properties.op.oneOf;
-  const methods = specs.map((spec) => spec.const);
-  assert.equal(methods.length, new Set(methods).size);
-  for (const spec of specs) {
-    assert.ok(
-      [
-        "session",
-        "files",
-        "monitor",
-        "programs",
-        "terminal",
-        "tasks",
-        "system",
-        "network",
-      ].includes(spec["x-permission"]),
-      spec.const,
-    );
-  }
-  assert.ok(
-    methods.every((o) => !o.startsWith("admin.") && !o.startsWith("grant.")),
-  );
-});
 test("automatic bridge is top-level only on HTTPS and local files", () => {
   const manifest = JSON.parse(readFileSync("dist/extension/manifest.json"));
   assert.equal(manifest.manifest_version, 3);

@@ -33,6 +33,9 @@ class Check {
             rt.Install(new[]{"Edge"});
             Require(rt.Registrations.Count==1);
             Require(rt.IsInstalled);
+            var binaries = Directory.GetFiles(Path.Combine(root,"bin"), "*.exe").Select(executable => Path.GetFileName(executable));
+            Require(new HashSet<string>(binaries, StringComparer.OrdinalIgnoreCase).SetEquals(
+                new[] { "websharp.exe", "websharp-host.exe", "supervisor.exe" }));
             var json=new JavaScriptSerializer();
             var schema=json.Deserialize<dynamic>(File.ReadAllText("contracts/request.schema.json"));
             var hello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"]});

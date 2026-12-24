@@ -208,11 +208,6 @@ internal class Setup : Form {
             SendReply(id, true, null, null, snap);
             return;
         }
-        if (action == "openStudio") {
-            OpenUrl(Runtime.StudioUrl);
-            SendReply(id, true, null, null, null);
-            return;
-        }
         if (action == "openRelease") {
             string url = GetString(msg, "url");
             if (String.IsNullOrEmpty(url)) url = Runtime.ReleasesLatestPage;

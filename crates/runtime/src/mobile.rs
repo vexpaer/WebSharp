@@ -1,13 +1,9 @@
-//! Shared mobile core (Android & iOS) embedded via JNI / Swift C-ABI.
-//!
-//! Reuses the exact frozen Protocol v2 envelope, unified `PathRef` (`app`,
-//! `cache`, `selection:<id>`, `artifact:<sha256>`), 4-step random-access file
-//! handles, and content-addressed artifact store while declaring honest
-//! platform capabilities and optional encrypted Desktop Relay capabilities.
+//! Local mobile primitives exposed through the C ABI. Only advertise operations
+//! dispatched here. A companion transport must negotiate its own session.
 use crate::{
     artifact::{self, ArtifactRequest, DEFAULT_MAX_STORE_BYTES},
     handles::{HandleStore, OpenMode},
-    pathref::{resolve_contained, resolve_virtual, PathRef, PathRoot},
+    pathref::{resolve_virtual, PathRef, PathRoot},
     platform::SandboxMode,
     protocol_version,
 };
@@ -44,67 +40,18 @@ impl MobilePlatform {
         }
     }
 
-    /// Honest local capabilities strictly respecting mobile OS security rules.
-    /// When `relay_connected` is true, full desktop execution capabilities are
-    /// transparently added via the encrypted desktop relay.
-    pub fn capabilities(self, relay_connected: bool) -> Vec<&'static str> {
-        let mut caps = vec![
-            "session.probe",
-            "session.open",
-            "session.info",
-            "session.close",
-            "fs.select",
-            "fs.stat",
-            "fs.list",
-            "fs.mkdir",
-            "fs.move",
-            "fs.remove",
-            "fs.open",
-            "fs.readAt",
-            "fs.writeAt",
-            "fs.close",
-            "network.open",
-        ];
-        if self == Self::Android {
-            caps.extend(["artifact.ensure", "artifact.remove", "artifact.list"]);
-        }
-        if relay_connected {
-            caps.extend([
-                "session.mux.open",
-                "proc.start",
-                "process.spawn",
-                "process.shell",
-                "terminal.open",
-                "terminal.resize",
-                "job.list",
-                "job.get",
-                "job.wait",
-                "job.output.open",
-                "job.input.open",
-                "job.closeStdin",
-                "job.stop",
-                "job.forget",
-                "service.launch",
-                "service.get",
-                "service.list",
-                "service.channel.open",
-                "service.stop",
-                "environment.inspect",
-                "environment.resolve",
-                "system.snapshot",
-            ]);
-            if self == Self::Ios {
-                caps.extend(["artifact.ensure", "artifact.remove", "artifact.list"]);
-            }
-        }
-        caps
+    pub fn capabilities(self) -> Vec<&'static str> {
+        crate::REQUEST_SCHEMA["properties"]["op"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|spec| {
+                let support = spec["x-mobile"].as_str();
+                support == Some("both") || support == Some(self.as_str())
+            })
+            .filter_map(|spec| spec["const"].as_str())
+            .collect()
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct RelayConfig {
-    pub endpoint: String,
-    pub device_name: String,
 }
 
 struct MobileSession {
@@ -116,9 +63,8 @@ struct MobileSession {
 pub struct MobileRuntime {
     platform: MobilePlatform,
     home: PathBuf,
-    relay: Mutex<Option<RelayConfig>>,
     sessions: Mutex<HashMap<String, MobileSession>>,
-    selections: Mutex<HashMap<String, PathBuf>>,
+    capabilities: Vec<&'static str>,
     handles: HandleStore<()>,
 }
 
@@ -127,23 +73,10 @@ impl MobileRuntime {
         Self {
             platform,
             home,
-            relay: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
-            selections: Mutex::new(HashMap::new()),
+            capabilities: platform.capabilities(),
             handles: HandleStore::default(),
         }
-    }
-
-    pub fn set_relay(&self, relay: Option<RelayConfig>) {
-        *self.relay.lock().unwrap() = relay;
-    }
-
-    /// Registers a native SAF (Android) or Document Picker Security-Scoped
-    /// Bookmark (iOS) path under a portable `selection:<id>` root.
-    pub fn register_selection(&self, path: PathBuf) -> String {
-        let sel_id = uuid::Uuid::new_v4().to_string();
-        self.selections.lock().unwrap().insert(sel_id.clone(), path);
-        sel_id
     }
 
     fn resolve_ref(&self, app_key: &str, raw: &V, writable: bool) -> Result<PathBuf> {
@@ -154,24 +87,14 @@ impl MobileRuntime {
                 ensure!(!writable, "ACCESS_DENIED");
                 resolve_virtual(&self.home, app_key, &parsed)
             }
-            PathRoot::Selection(sel_id) => {
-                let base = self
-                    .selections
-                    .lock()
-                    .unwrap()
-                    .get(sel_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("REVOKED"))?;
-                let rel = crate::pathref::normalize_rel_path(&parsed.path)?;
-                resolve_contained(&base, &rel)
-            }
+            PathRoot::Selection(_) => bail!("NOT_SUPPORTED"),
             // Mobile OSes strictly run inside OS Sandbox; direct host roots are forbidden.
             PathRoot::Host => bail!("SANDBOX_RESTRICTED"),
         }
     }
 
-    /// Evaluates a single Protocol v2 control JSON message for `origin` and
-    /// returns a Protocol v2 response JSON object.
+    /// Evaluates a single protocol control JSON message for `origin` and
+    /// returns a protocol response JSON object.
     pub fn handle_request(&self, origin: &str, request: &V) -> V {
         let req_id = request["id"].clone();
         match self.dispatch(origin, request) {
@@ -212,8 +135,8 @@ impl MobileRuntime {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("INVALID_ARGUMENT"))?;
         let params = &request["params"];
-        let relay = self.relay.lock().unwrap().clone();
-        let caps = self.platform.capabilities(relay.is_some());
+        let caps = &self.capabilities;
+        ensure!(caps.contains(&op), "NOT_SUPPORTED");
 
         match op {
             "session.probe" => Ok(json!({
@@ -225,7 +148,6 @@ impl MobileRuntime {
                 "platform": self.platform.as_str(),
                 "mode": "basic",
                 "sandboxMode": SandboxMode::Sandbox.as_str(),
-                "relayConnected": relay.is_some(),
                 "identity": { "mode": "https" },
                 "capabilities": caps,
             })),
@@ -243,10 +165,18 @@ impl MobileRuntime {
                 Ok(json!(sid))
             }
             "session.close" => {
-                if let Some(sid) = request["sessionId"].as_str() {
-                    self.sessions.lock().unwrap().remove(sid);
-                    self.handles.close_conn(sid);
-                }
+                let sid = request["sessionId"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("INVALID_ARGUMENT"))?;
+                let mut sessions = self.sessions.lock().unwrap();
+                ensure!(
+                    sessions
+                        .get(sid)
+                        .is_some_and(|session| session.origin == origin),
+                    "DENIED"
+                );
+                sessions.remove(sid);
+                self.handles.close_conn(sid);
                 Ok(V::Null)
             }
             "session.info" => {
@@ -265,7 +195,6 @@ impl MobileRuntime {
                     "protocolVersion": protocol_version(),
                     "runtimeVersion": env!("CARGO_PKG_VERSION"),
                     "platform": self.platform.as_str(),
-                    "relayConnected": relay.is_some(),
                     "identity": { "mode": "https" },
                     "capabilities": caps,
                 }))
@@ -363,7 +292,6 @@ impl MobileRuntime {
                         self.handles.close(sid, hid)
                     }
                     "artifact.ensure" => {
-                        ensure!(caps.contains(&"artifact.ensure"), "NOT_SUPPORTED");
                         let req = ArtifactRequest::parse(params)?;
                         artifact::ensure_artifact(
                             &self.home,
@@ -373,16 +301,12 @@ impl MobileRuntime {
                         )
                     }
                     "artifact.remove" => {
-                        ensure!(caps.contains(&"artifact.remove"), "NOT_SUPPORTED");
                         let sha = params["sha256"]
                             .as_str()
                             .ok_or_else(|| anyhow::anyhow!("INVALID_ARGUMENT"))?;
                         artifact::remove_artifact(&self.home, &app_key, sha)
                     }
-                    "artifact.list" => {
-                        ensure!(caps.contains(&"artifact.list"), "NOT_SUPPORTED");
-                        artifact::list_artifacts(&self.home, &app_key)
-                    }
+                    "artifact.list" => artifact::list_artifacts(&self.home, &app_key),
                     _ => unreachable!(),
                 }
             }
@@ -447,7 +371,7 @@ pub unsafe extern "C" fn websharp_mobile_create(
     Box::into_raw(Box::new(MobileRuntime::new(plat, PathBuf::from(home_str))))
 }
 
-/// Evaluates one Protocol v2 JSON request and returns a newly allocated UTF-8
+/// Evaluates one protocol JSON request and returns a newly allocated UTF-8
 /// C string. Caller MUST release it via [`websharp_mobile_free_string`].
 ///
 /// # Safety
@@ -519,7 +443,6 @@ mod tests {
         assert_eq!(probe_ios["ok"], true);
         assert_eq!(probe_ios["result"]["platform"], "ios");
         assert_eq!(probe_ios["result"]["sandboxMode"], "sandbox");
-        assert_eq!(probe_ios["result"]["relayConnected"], false);
         let caps: Vec<&str> = probe_ios["result"]["capabilities"]
             .as_array()
             .unwrap()
@@ -530,24 +453,15 @@ mod tests {
         assert!(!caps.contains(&"proc.start"));
         assert!(!caps.contains(&"artifact.ensure"));
 
-        // 2. Enabling encrypted Desktop Relay unlocks full desktop capabilities
-        ios.set_relay(Some(RelayConfig {
-            endpoint: "wss://desktop-relay.example/mux".into(),
-            device_name: "Studio MacBook".into(),
-        }));
-        let probe_relay = ios.handle_request(
-            "https://studio.example",
-            &json!({"v": protocol_version(), "id": "p2", "op": "session.probe", "params": {}}),
-        );
-        assert_eq!(probe_relay["result"]["relayConnected"], true);
-        let relay_caps: Vec<&str> = probe_relay["result"]["capabilities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect();
-        assert!(relay_caps.contains(&"proc.start"));
-        assert!(relay_caps.contains(&"terminal.open"));
+        for unsupported in [
+            "network.open",
+            "fs.select",
+            "fs.move",
+            "job.list",
+            "terminal.open",
+        ] {
+            assert!(!caps.contains(&unsupported));
+        }
 
         // 3. Android local session: app root random-access works, host root blocked
         let android = MobileRuntime::new(MobilePlatform::Android, tmp.path().to_path_buf());
@@ -557,6 +471,11 @@ mod tests {
         );
         let sid = open["result"].as_str().unwrap().to_owned();
 
+        let foreign_close = android.handle_request(
+            "https://other.example",
+            &json!({"v":protocol_version(),"op":"session.close","sessionId":sid}),
+        );
+        assert_eq!(foreign_close["error"]["code"], "DENIED");
         let host_blocked = android.handle_request(
             "https://app.example",
             &json!({"v": protocol_version(), "id": "h1", "op": "fs.stat", "sessionId": sid, "params": {"ref": {"root": "host", "path": "/etc/passwd"}}}),

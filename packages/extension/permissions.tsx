@@ -49,7 +49,8 @@ export type Status = {
   snapshot: SystemSnapshot;
   version: string;
   origins: string[];
-  identities?: Record<string, { grantOrigin: string; identity?: AppIdentity }>;
+  identities: Record<string, { location: string; identity?: AppIdentity }>;
+  labels: Map<string, string>;
   grants: Grant[];
   selections: {
     id: string;
@@ -70,8 +71,46 @@ type Controls = {
 };
 export const running = (j: JobInfo) =>
   ["running", "stopping"].includes(j.state);
-const siteLabel = (origin: string) =>
-  displaySite(origin).replace(/^https:\/\//, "");
+// Index each snapshot once. Two open tabs can refer to different versions
+// of the same file. Identical copies have just one grant key.
+export function siteLabels({
+  grants,
+  identities,
+}: Pick<Status, "grants" | "identities">) {
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const grant of grants) {
+    if (grant.origin.startsWith("sha256:") && grant.lastOrigin)
+      labels.set(grant.origin, displaySite(grant.lastOrigin));
+  }
+  for (const [key, live] of Object.entries(identities)) {
+    if (key.startsWith("sha256:")) labels.set(key, displaySite(live.location));
+  }
+  for (const path of labels.values())
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  for (const [key, path] of labels) {
+    if (counts.get(path)! > 1) labels.set(key, key.slice(7, 15) + " · " + path);
+  }
+  return labels;
+}
+function siteLabel(origin: string, status: Status) {
+  return (
+    status.labels.get(origin) ?? displaySite(origin).replace(/^https:\/\//, "")
+  );
+}
+function identityFor(status: Status, origin: string) {
+  return (
+    status.identities[origin]?.identity ??
+    status.grants.find((g) => g.origin === origin)?.identity
+  );
+}
+function limitedAccess(status: Status, origin: string) {
+  const id = identityFor(status, origin);
+  return (
+    id?.mode === "unverified" ||
+    !!(id && "hasExternalScripts" in id && id.hasExternalScripts)
+  );
+}
 
 function siteMode(mode: Grant["mode"], t: Translate) {
   if (mode === "full") return t("Full access", "完全访问");
@@ -110,7 +149,7 @@ function PermissionRow({
   const enabled = managed && policy !== "deny";
   const meta = categories[group];
   const Icon = byCategory ? Globe : meta.Icon;
-  const title = byCategory ? siteLabel(origin) : categoryName(group, t);
+  const title = byCategory ? siteLabel(origin, status) : categoryName(group, t);
   const rules = Object.values(grant?.rules ?? {}).filter(
     (r) => r.category === group || (group === "background" && r.background),
   );
@@ -176,7 +215,7 @@ function PermissionRow({
     t("Allow requests for ", "允许申请") +
     categoryName(group, t) +
     " · " +
-    siteLabel(origin);
+    siteLabel(origin, status);
   return (
     <div className={"permission " + group}>
       <div className="permission-line">
@@ -228,7 +267,12 @@ function PermissionRow({
                       <option value="ask">
                         {t("Ask when needed", "按需询问")}
                       </option>
-                      <option value={meta.option[0]}>
+                      <option
+                        value={meta.option[0]}
+                        disabled={
+                          group !== "files" && limitedAccess(status, origin)
+                        }
+                      >
                         {t(meta.option[1], meta.option[2])}
                       </option>
                     </select>
@@ -372,11 +416,11 @@ function SitePermissions(
     if (
       next === "full" &&
       !confirm(
-        displaySite(origin) +
+        siteLabel(origin, status) +
           "\n\n" +
           t(
-            "All scripts on this site can run commands, change files and use the network without asking again, even after restart. Allow full access?",
-            "此网站的所有脚本都能直接执行命令、修改文件和联网，重启后依然有效。允许完全访问吗？",
+            "Allow full access for all pages on this site? They can use Web# without further prompts, even after restart. Sandbox settings stay unchanged.",
+            "允许整个网站完全访问吗？所有同源页面都能免确认使用 Web#，重启后仍有效。沙箱设置保持不变。",
           ),
       )
     )
@@ -399,11 +443,11 @@ function SitePermissions(
     if (next === "unsandboxed") {
       if (
         !confirm(
-          displaySite(origin) +
+          siteLabel(origin, status) +
             "\n\n" +
             t(
-              "Step 1/2: Disable OS kernel sandbox (AppContainer) for this app?\n\nUnsandboxed apps run with your full OS user privileges and can access root:'host' paths and arbitrary files. Only enable this for software you built or completely trust.",
-              "确认 1/2：要为此应用关闭 OS 内核沙箱（AppContainer）吗？\n\n无沙箱模式将以当前操作系统用户的完整权限运行，并开放 root:'host' 完整宿主路径。仅建议对你自己开发或完全信任的软件开启。",
+              "Step 1/2: Disable isolation? Programs will run with your system privileges and can access your files. For websites this applies to every page of the same origin.",
+              "确认 1/2：关闭沙箱后，程序将使用你的系统权限，可以访问你的本机文件。对于网站，此设置影响所有同源页面。",
             ),
         )
       )
@@ -420,10 +464,8 @@ function SitePermissions(
     }
     change("sandbox", { origin, sandboxMode: next });
   };
-  const activeIdentity = Object.values(status.identities ?? {}).find(
-    (entry) => entry.grantOrigin === origin,
-  )?.identity;
-  const identity = activeIdentity ?? grant?.identity;
+  const identity = identityFor(status, origin);
+  const limited = limitedAccess(status, origin);
   const identityLabel =
     identity?.mode === "signed"
       ? t("Signed local app", "已签名本地应用")
@@ -443,7 +485,7 @@ function SitePermissions(
     <section className="site-permissions">
       <div className="site-heading">
         <span className="grow">
-          <h2 dir="ltr">{siteLabel(origin)}</h2>
+          <h2 dir="ltr">{siteLabel(origin, status)}</h2>
           <small>
             {status.origins.includes(origin)
               ? t("Connected", "已连接")
@@ -461,7 +503,7 @@ function SitePermissions(
             onChange={(e) => setMode(e.target.value)}
           >
             {(["basic", "blocked", "full"] as const).map((m) => (
-              <option key={m} value={m}>
+              <option key={m} value={m} disabled={limited && m === "full"}>
                 {siteMode(m, t)}
               </option>
             ))}
@@ -500,18 +542,26 @@ function SitePermissions(
             <option value="sandbox">
               {t("OS Sandbox (Default)", "OS 沙箱（默认）")}
             </option>
-            <option value="unsandboxed">
+            <option value="unsandboxed" disabled={limited}>
               {t("Unsandboxed (Full Trust)", "无沙箱（完全信任）")}
             </option>
           </select>
         </div>
       )}
+      {limited && (
+        <p className="notice">
+          {t(
+            "This file cannot be fully verified. Only one-time approvals are available.",
+            "无法完整核实此文件及其脚本，仅支持单次授权。",
+          )}
+        </p>
+      )}
       {identity?.mode === "unsigned" && identity.contentChanged && (
         <div className="notice identity-warn">
           <p>
             {t(
-              "This local HTML file changed on disk. Automatic permissions are paused until you re-confirm.",
-              "此本地 HTML 文件已在磁盘上变更，自动授权已暂停，请重新确认后再继续。",
+              "The contents of this file changed. Review its new permission requests.",
+              "此文件的内容已变更，请重新确认权限。",
             )}
           </p>
         </div>
@@ -566,7 +616,7 @@ function SitePermissions(
                 onClick={() => {
                   if (
                     confirm(
-                      displaySite(origin) +
+                      siteLabel(origin, status) +
                         "\n" +
                         (stop
                           ? t(
@@ -618,7 +668,9 @@ export function Permissions(props: Controls & { initial: string }) {
   }, [site, current]);
   const byCategory = view ? view === "categories" : !current;
   const matches = sites.filter((origin) =>
-    displaySite(origin).toLowerCase().includes(search.toLowerCase().trim()),
+    siteLabel(origin, status)
+      .toLowerCase()
+      .includes(search.toLowerCase().trim()),
   );
   const address = grantKey(search.trim());
   const selectSite = (origin: string) => {
@@ -695,7 +747,7 @@ export function Permissions(props: Controls & { initial: string }) {
               >
                 <Plus />
                 <span className="grow" dir="ltr">
-                  {siteLabel(address)}
+                  {siteLabel(address, status)}
                 </span>
               </button>
             )}
@@ -716,7 +768,7 @@ export function Permissions(props: Controls & { initial: string }) {
               >
                 <Globe />
                 <span className="grow" dir="ltr">
-                  {siteLabel(origin)}
+                  {siteLabel(origin, status)}
                 </span>
                 {status.origins.includes(origin) && (
                   <span className="online" title={t("Connected", "已连接")} />

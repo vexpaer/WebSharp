@@ -61,25 +61,28 @@ export interface ArtifactInfo {
   lastUsedAt?: string;
 }
 export type ProcIo = "pipes" | "pty" | "framed";
-export interface ProcStartOptions {
-  executable?: string | PathRef;
-  args?: string[];
-  shell?: ShellKind;
-  command?: string;
-  distribution?: string;
+type LaunchBase = Omit<SpawnOptions, "executable" | "args" | "cwd"> & {
   cwd?: string | PathRef;
-  env?: Env;
-  inheritEnv?: boolean;
-  io?: ProcIo;
-  cols?: number;
-  rows?: number;
-  lifetime?: Lifetime;
-  /** Reuses an already-running process for the same app with the same key. */
+  /** Reuse a running process with the same launch parameters in this session only. */
   singletonKey?: string;
-  stdin?: "pipe" | "closed";
-  timeoutMs?: number;
-  window?: "default" | "native";
-}
+};
+export type ProcStartOptions = LaunchBase &
+  (
+    | {
+        executable: string | PathRef;
+        args?: string[];
+        io?: "pipes" | "framed";
+        shell?: never;
+      }
+    | { shell: ShellKind; distribution?: string; command: string; io?: "pipes" }
+    | {
+        shell: ShellKind;
+        distribution?: string;
+        cols: number;
+        rows: number;
+        io: "pty";
+      }
+  );
 export interface JobInfo {
   shell?: ShellKind;
   id: string;
@@ -92,13 +95,12 @@ export interface JobInfo {
   lifetime: Lifetime;
   outputTruncated: boolean;
   io?: ProcIo;
-  sandboxMode?: SandboxMode;
+  sandboxMode: SandboxMode;
   singletonKey?: string;
   reused?: boolean;
   protocol?: ServiceLaunch["protocol"];
   jobId?: string;
 }
-export type ProcInfo = JobInfo;
 export interface OutputEvent {
   channel: "stdout" | "stderr" | "pty";
   offset: Offset;
@@ -139,11 +141,12 @@ export type PathRoot =
   | `selection:${string}`
   | `artifact:${string}`;
 export interface PathRef {
-  /** Omit for legacy host paths; set to `"app"`, `"cache"`, `"selection:<id>"`, `"artifact:<sha256>"`, or `"host"`. */
-  root?: PathRoot;
+  root: PathRoot;
   path: string;
-  /** Returned by `fs.select()` so apps can address items portably via `root: "selection:<selectionId>"`. */
-  selectionId?: string;
+}
+export interface SelectedPath {
+  readonly ref: PathRef;
+  readonly displayPath: string;
 }
 export type FileOpenMode = "read" | "readwrite" | "create" | "truncate";
 export interface FileHandle {
@@ -190,13 +193,12 @@ export interface NetworkOptions {
 
 export type AppIdentity =
   | { mode: "https" }
+  | { mode: "unverified" }
   | {
       mode: "unsigned";
-      sha256?: string;
-      hasRemoteScripts?: boolean;
+      sha256: string;
+      hasExternalScripts?: boolean;
       contentChanged?: boolean;
-      previousSha256?: string;
-      migratedFrom?: string;
     }
   | {
       mode: "signed";
@@ -205,7 +207,7 @@ export type AppIdentity =
       fingerprint: string;
       sha256?: string;
       fileSha256?: string;
-      hasRemoteScripts?: boolean;
+      hasExternalScripts?: boolean;
     }
   | {
       mode: "invalid_signature";
@@ -219,8 +221,6 @@ export interface SessionInfo {
   mode: "full" | "basic";
   /** OS kernel isolation level (`"sandbox"` by default; only toggleable in Dashboard). */
   sandboxMode?: SandboxMode;
-  /** True when a mobile container is actively paired to a desktop WebSharp relay. */
-  relayConnected?: boolean;
   /** Operations implemented by the runtime. Each request still needs authorization. */
   capabilities: string[];
   protocolVersion?: number;
@@ -238,7 +238,6 @@ export interface ProbeResult {
   platform?: string;
   mode?: "full" | "basic" | "blocked";
   sandboxMode?: SandboxMode;
-  relayConnected?: boolean;
   identity?: AppIdentity;
   capabilities?: string[];
   reason?: string;
@@ -251,6 +250,7 @@ export type SessionEventMap = {
 };
 
 export interface Session {
+  readonly initial: SessionInfo;
   info(): Promise<SessionInfo>;
   /** Synchronously checks whether an operation is supported by the connected runtime. */
   has(capability: string): boolean;
@@ -273,15 +273,9 @@ export interface Session {
     remove(sha256: string): Promise<void>;
     list(): Promise<ArtifactInfo[]>;
   };
-  /** Unified process, terminal, job, and framed-service primitive with optional `singletonKey` reuse. */
+  /** Convenience entry point for process, terminal and framed-service launches. */
   proc: {
     start(options: ProcStartOptions, call?: LaunchOptions): Promise<Proc>;
-    list(options?: {
-      cursor?: string;
-      limit?: number;
-    }): Promise<{ items: ProcInfo[]; next?: string }>;
-    get(id: string): Promise<Proc>;
-    forget(id: string): Promise<void>;
   };
   process: {
     spawn(options: SpawnOptions, call?: LaunchOptions): Promise<Job>;
@@ -311,7 +305,7 @@ export interface Session {
   };
   fs: {
     /** Ask for access, then let the user pick a local item for this page. */
-    select(options: FileSelection): Promise<PathRef>;
+    select(options: FileSelection): Promise<SelectedPath>;
     /** Build a portable child `PathRef` relative to a virtual or picked root. */
     child(parent: PathRef, relativePath: string): PathRef;
     /** Open a 4-step random-access file handle (`open / readAt / writeAt / close`). */
@@ -389,7 +383,6 @@ export interface EnvironmentInfo {
   arch: string;
   runtimeVersion: string;
   osVersion: string;
-  tools: ToolInfo[];
   gpu: unknown[];
 }
 export interface SystemSnapshot {

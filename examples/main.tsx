@@ -1,4 +1,10 @@
-import { autoConnect, connect, type Session, type Job } from "@websharp/sdk";
+import {
+  autoConnect,
+  connect,
+  type Session,
+  type Job,
+  type SelectedPath,
+} from "@websharp/sdk";
 import { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
@@ -9,7 +15,8 @@ const workspace = location.pathname.includes("terminal"),
 function Example() {
   const [rt, set] = useState<Session>(),
     [err, error] = useState(""),
-    [file, path] = useState(""),
+    [file, path] = useState<SelectedPath>(),
+    [folder, selectFolder] = useState<SelectedPath>(),
     [dir, cwd] = useState(""),
     [rows, items] = useState<string[]>([]),
     [cursor, next] = useState<string>(),
@@ -40,26 +47,33 @@ function Example() {
     error("");
     f().catch((e) => error(e.message));
   };
-  async function save(value: string, to: string) {
+  async function save(value: string, to?: SelectedPath) {
+    const ref =
+      to?.ref ??
+      rt!.fs.child(
+        (await rt!.fs.select({ kind: "directory", access: "create" })).ref,
+        "summary.json",
+      );
     const w = (
-      await rt!.fs.write({ path: to }, { mode: "replace" })
+      await rt!.fs.write(ref, { mode: to ? "replace" : "create" })
     ).getWriter();
     await w.write(new TextEncoder().encode(value));
     await w.close();
   }
-  async function list(folder: string, from?: string) {
-    const page = await rt!.fs.list({ path: folder }, { cursor: from });
-    cwd(folder);
+  async function list(folder: SelectedPath, from?: string) {
+    const page = await rt!.fs.list(folder.ref, { cursor: from });
+    cwd(folder.displayPath);
+    selectFolder(folder);
     items(page.items.map((x) => x.name + (x.kind === "directory" ? "/" : "")));
     next(page.next);
   }
-  async function load(f: string, position = 0) {
+  async function load(f: SelectedPath, position = 0) {
     setPage(position);
-    path("");
-    const stream = await rt!.fs.read(
-      { path: f },
-      { offset: String(position), length: lab ? "65536" : "1048577" },
-    );
+    path(undefined);
+    const stream = await rt!.fs.read(f.ref, {
+      offset: String(position),
+      length: lab ? "65536" : "1048577",
+    });
     const bytes = await new Response(stream).arrayBuffer();
     if (bytes.byteLength > 1048576) throw Error("Editor limit 1 MiB");
     edit(new TextDecoder("utf-8", { fatal: !lab }).decode(bytes));
@@ -114,7 +128,9 @@ function Example() {
       const read = async () =>
         JSON.parse(new TextDecoder().decode((await r.read()).value));
       if (!(await read()).ready) throw Error("Backend not ready");
-      await w.write(new TextEncoder().encode(JSON.stringify({ path: file })));
+      await w.write(
+        new TextEncoder().encode(JSON.stringify({ path: file?.displayPath })),
+      );
       output(JSON.stringify(await read(), null, 2));
       await w.close();
       await r.cancel();
@@ -172,12 +188,10 @@ function Example() {
                   onClick={() =>
                     run(async () =>
                       list(
-                        (
-                          await rt.fs.select({
-                            kind: "directory",
-                            access: "readwrite",
-                          })
-                        ).path!,
+                        await rt.fs.select({
+                          kind: "directory",
+                          access: "readwrite",
+                        }),
                       ),
                     )
                   }
@@ -213,19 +227,21 @@ function Example() {
                 </button>
               </div>
               <div ref={box} style={{ overflow: "auto" }} />
-              {dir && (
+              {folder && (
                 <div className="actions">
                   {rows.map((x) => {
                     const sep = dir.includes("\\") ? "\\" : "/";
-                    const child = dir.replace(/[\\/]+$/, "") + sep;
+                    const name = x.replace(/\/$/, "");
+                    const child = {
+                      ref: rt.fs.child(folder.ref, name),
+                      displayPath: dir.replace(/[\\/]+$/, "") + sep + name,
+                    };
                     return (
                       <button
                         key={x}
                         onClick={() =>
                           run(async () =>
-                            x.endsWith("/")
-                              ? list(child + x.slice(0, -1))
-                              : load(child + x),
+                            x.endsWith("/") ? list(child) : load(child),
                           )
                         }
                       >
@@ -234,7 +250,7 @@ function Example() {
                     );
                   })}
                   {cursor && (
-                    <button onClick={() => run(() => list(dir, cursor))}>
+                    <button onClick={() => run(() => list(folder, cursor))}>
                       Next page
                     </button>
                   )}
@@ -242,14 +258,14 @@ function Example() {
               )}
               {file && (
                 <>
-                  <code>{file}</code>
+                  <code>{file.displayPath}</code>
                   <textarea
                     value={text}
                     onChange={(e) => edit(e.target.value)}
                   />
                   <button
                     onClick={() =>
-                      confirm("Replace " + file + "?") &&
+                      confirm("Replace " + file.displayPath + "?") &&
                       run(() => save(text, file))
                     }
                   >
@@ -275,27 +291,24 @@ function Example() {
                       onClick={() =>
                         run(async () =>
                           load(
-                            (
-                              await rt.fs.select({
-                                kind: "file",
-                                access: "read",
-                              })
-                            ).path!,
+                            await rt.fs.select({
+                              kind: "file",
+                              access: "read",
+                            }),
                           ),
                         )
                       }
                     >
                       Open CSV
                     </button>
-                    {file}
+                    {file?.displayPath}
                     <button disabled={!file} onClick={() => run(analyze)}>
                       Aggregate numeric cells
                     </button>
                     <button
                       disabled={!result}
                       onClick={() =>
-                        confirm("Replace summary?") &&
-                        run(() => save(result, file + ".summary.json"))
+                        confirm("Replace summary?") && run(() => save(result))
                       }
                     >
                       Save summary
@@ -304,14 +317,14 @@ function Example() {
                   <div className="actions">
                     <button
                       disabled={!file || !page}
-                      onClick={() => run(() => load(file, page - 65536))}
+                      onClick={() => run(() => load(file!, page - 65536))}
                     >
                       Previous
                     </button>
                     <small>Preview · offset {page} bytes</small>
                     <button
                       disabled={!file || !text}
-                      onClick={() => run(() => load(file, page + 65536))}
+                      onClick={() => run(() => load(file!, page + 65536))}
                     >
                       Next 64 KiB
                     </button>

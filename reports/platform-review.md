@@ -8,7 +8,7 @@
 2. [扩展](../packages/extension/worker.ts) 和本机端读取同一份[操作表](../contracts/request.schema.json)。浏览器提供请求文档的身份，[适配模块](../packages/extension/browser.ts) 处理文档标识、可信存储与弹窗差异。网页无权发送管理指令。
 3. [本机权限模块](../crates/runtime/src/bin/supervisor/permissions.rs) 校验来源、站点模式、类别、目标和任务归属。普通连接不建立持久授权。选择文件时先判权，选择完成后再检查会话和撤销状态。授予终端或本机程序执行权限后，程序可在 Windows 允许的范围内自行读写文件和联网。
 4. [数据通道](../crates/runtime/src/bin/supervisor/streams.rs) 检查来源、会话、票据及授权状态。文件监视、任务结束和[滚动日志](../crates/runtime/src/bin/supervisor/output.rs)通过已建立的连接交付。慢读者保留自己的偏移。目录事件积压超过 512 条会收到重读通知。
-5. [公共构建函数](../tools/bundle.mjs) 与[扩展打包](../installer/extensions.mjs)分开。快速启动器中的测试域名和浏览器配置只用于开发。Windows 的管道和文件操作集中在[系统模块](../crates/runtime/src/bin/supervisor/windows.rs)、[文件选择](../crates/runtime/src/bin/supervisor/selection.rs)和[任务管理](../crates/runtime/src/bin/supervisor/jobs.rs)。
+5. [公共构建函数](../tools/bundle.mjs) 与[扩展打包](../installer/extensions.mjs)分开。快速启动器中的测试域名和浏览器配置只用于开发。Windows 的管道和文件操作集中在[系统模块](../crates/runtime/src/platform/windows.rs)、[文件选择](../crates/runtime/src/bin/supervisor/selection.rs)和[任务管理](../crates/runtime/src/bin/supervisor/jobs.rs)。
 
 ## 实测对照
 

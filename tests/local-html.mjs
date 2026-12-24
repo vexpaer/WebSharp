@@ -120,13 +120,13 @@ try {
     admin = await rt.host(creds);
   }
   await start();
-  const sdkIife = readFileSync("packages/web-sdk/dist/index.iife.js", "utf8").replace(
-    /<\/script/gi,
-    "<\\/script",
-  );
+  const sdkIife = readFileSync(
+    "packages/web-sdk/dist/index.iife.js",
+    "utf8",
+  ).replace(/<\/script/gi, "<\\/script");
   const makeLocalFixtureHtml = (title) => `<!doctype html>
 <html>
-<head><meta charset="utf-8"><meta name="websharp" content="v2"><title>${title}</title></head>
+<head><meta charset="utf-8"><meta name="websharp" content="runtime"><title>${title}</title></head>
 <body>
 <div id="status">Connecting</div>
 <textarea id="cmd"></textarea>
@@ -332,12 +332,22 @@ document.getElementById("send").onclick = async () => {
       window.rt = await WebSharp.connect();
     });
   };
+  // Explicitly enable host paths only for these exact-path permission tests.
+  async function enableHost(origin) {
+    const reply = await admin.call(
+      "grant.sandbox",
+      { sandboxMode: "unsandboxed" },
+      { origin },
+    );
+    assert.ok(reply.ok, reply.error?.code);
+  }
+  await enableHost(origin);
   await sdk();
   const output = join(rt.root, "本地文件.txt");
   const write = prompt("Only this time", /Create a file/);
   await app.evaluate(async (path) => {
     const writer = (
-      await window.rt.fs.write({ path }, { mode: "create" })
+      await window.rt.fs.write({ root: "host", path }, { mode: "create" })
     ).getWriter();
     await writer.write(new TextEncoder().encode("Local HTML · 读写"));
     await writer.close();
@@ -345,13 +355,24 @@ document.getElementById("send").onclick = async () => {
   await write;
   const read = (path) =>
     app.evaluate(
-      async (path) => new Response(await window.rt.fs.read({ path })).text(),
+      async (path) =>
+        new Response(await window.rt.fs.read({ root: "host", path })).text(),
       path,
     );
+  // No artificial delay between permission requests, including popup teardown.
+  const pair = app.evaluate(async (path) => {
+    const read = async () =>
+      new Response(await window.rt.fs.read({ root: "host", path })).text();
+    return [await read(), await read()];
+  }, output);
+  await prompt("Only this time", /Read this file/);
+  await prompt("Only this time", /Read this file/);
+  assert.deepEqual(await pair, ["Local HTML · 读写", "Local HTML · 读写"]);
+  console.log("PASS consecutive prompts without a pause");
   const dismissed = prompt("dismiss", /Read this file/);
   await assert.rejects(read(output), /CANCELLED/);
   await dismissed;
-  assert.deepEqual(await grants(), []);
+  assert.deepEqual((await grants())[0].rules ?? {}, {});
   console.log("PASS toolbar dismissal cancels without a grant or denial");
   const allow = prompt("Always", /Read this file/);
   assert.equal(await read(output), "Local HTML · 读写");
@@ -417,19 +438,21 @@ document.getElementById("send").onclick = async () => {
   const secondFile = join(rt.root, "second.html");
   writeFileSync(secondFile, makeLocalFixtureHtml("Web# Local Second"));
   const second = pathToFileURL(secondFile).href;
+  await enableHost(second);
   await other.goto(second);
   await other.getByText(/^(已连接|Connected)$/).waitFor();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
   const denied = prompt("Deny", /Read this file/);
   await assert.rejects(
     other.evaluate(
-      async (path) => (await WebSharp.connect()).fs.read({ path }),
+      async (path) =>
+        (await WebSharp.connect()).fs.read({ root: "host", path }),
       output,
     ),
     /DENIED/,
   );
   await denied;
-  assert.equal((await grants()).find((g) => g.origin === second).mode, "basic");
+  assert.equal((await grants()).find((g) => g.lastOrigin === second).mode, "basic");
   assert(
     (
       await ui.evaluate(
@@ -446,7 +469,7 @@ document.getElementById("send").onclick = async () => {
     "DENIED",
   );
   assert.equal(
-    (await grants()).find((g) => g.origin === second).mode,
+    (await grants()).find((g) => g.lastOrigin === second).mode,
     "blocked",
   );
   console.log("PASS independent paths and explicit site block");
@@ -454,7 +477,10 @@ document.getElementById("send").onclick = async () => {
   await enableTestLoopback(https, ["https://example.test"]);
   const httpsFixtureHtml = makeLocalFixtureHtml("Web# HTTPS Test");
   await https.route("https://example.test/**", (r) =>
-    r.fulfill({ contentType: "text/html; charset=utf-8", body: httpsFixtureHtml }),
+    r.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: httpsFixtureHtml,
+    }),
   );
   await https.goto("https://example.test/one");
   await https.getByText(/^(已连接|Connected)$/).waitFor();
@@ -552,12 +578,16 @@ document.getElementById("send").onclick = async () => {
   await row.locator("summary").click();
   await row.getByRole("combobox").selectOption("metrics");
   await row.locator("summary").getByText("Allow device activity").waitFor();
+  await https.bringToFront();
+  const policyReview = prompt("Keep for page", /Identity uncertain[\s\S]*System information/);
   assert.equal(
     await https.evaluate(
       async () => typeof (await window.rt.system.snapshot()).cpu.usage,
     ),
     "number",
   );
+  await policyReview;
+  await ui.bringToFront();
   await row.getByRole("button", { name: "All site permissions" }).click();
   assert.equal(await ui.getByRole("switch").count(), 8);
   const input = ui.getByRole("textbox", { name: "Search or add a website" });
@@ -576,11 +606,19 @@ document.getElementById("send").onclick = async () => {
     "PASS popup, website and category views, live block, scoped allowance and preconfiguration",
   );
   await https.bringToFront();
+  await enableHost(example);
+  await https.evaluate(async () => {
+    window.rt = await WebSharp.connect();
+  });
+  const confirmRisk = prompt("Keep for page", /Identity uncertain[\s\S]*System information[\s\S]*Isolation was disabled/);
+  await https.evaluate(()=>window.rt.system.snapshot());
+  await confirmRisk;
+  console.log("PASS unverified HTTPS document reviews previous access before use");
   const uncommitted = join(rt.root, "uncommitted.txt");
   const writeOnce = prompt("Only this time", /Create a file/);
   await https.evaluate(async (path) => {
     window.upload = (
-      await window.rt.fs.write({ path }, { mode: "create" })
+      await window.rt.fs.write({ root: "host", path }, { mode: "create" })
     ).getWriter();
     await window.upload.write(new TextEncoder().encode("test"));
   }, uncommitted);
@@ -721,7 +759,7 @@ document.getElementById("send").onclick = async () => {
       /private-body|private-key/,
     );
     const changePath = prompt("Only this time", /Get data from this address/);
-    // The v2 network policy explicitly rejects redirects by default.
+    // The network policy explicitly rejects redirects by default.
     const [redirect] = await Promise.all([fetchLocal("/redirect"), changePath]);
     assert.equal(redirect, "DENIED");
     const stream = prompt("Only this time", /Get data from this address/);
@@ -769,6 +807,38 @@ document.getElementById("send").onclick = async () => {
     server.closeAllConnections();
     server.close();
   }
+
+  // A review decision belongs to one document. Dismissing or declining must
+  // never promote saved access. Starting fresh must restore the sandbox.
+  for (const choice of ["dismiss", "Deny", "Ask again", "Keep for page"]) {
+    await https.reload();
+    await https.getByText(/^(已连接|Connected)$/).waitFor();
+    const reviewing = prompt(choice,/Identity uncertain[\s\S]*Keep for page/);
+    const request = https.evaluate(async fresh => {
+      try {
+        if (fresh) await sess.fs.stat({root:"host",path:"C:\\Windows"});
+        else await sess.system.snapshot();
+        return "ok";
+      } catch(e) {return e.code;}
+    },choice==="Ask again");
+    await reviewing;
+    const result=await request;
+    if (choice === "dismiss") assert.equal(result,"CANCELLED");
+    if (choice === "Deny") assert.equal(result,"DENIED");
+    if (choice === "Ask again") assert.equal(result,"SANDBOX_RESTRICTED");
+    if (choice === "Keep for page") assert.equal(result,"ok");
+  }
+  console.log("PASS document review dismiss, decline, fresh sandbox, retained permissions");
+
+  const invalid=await ctx.newPage();
+  const damaged=join(rt.root,"invalid.html");
+  writeFileSync(damaged,makeLocalFixtureHtml("invalid")+"\n<!-- websharp-sig:v1 invalid -->\n");
+  const blocked=prompt("Close",/Invalid signature[\s\S]*Connection blocked/);
+  await invalid.goto(pathToFileURL(damaged).href);
+  await blocked;
+  assert.equal(await invalid.evaluate(()=>WebSharp.connect().catch(e=>e.code)),"SIGNATURE_INVALID");
+  await invalid.close();
+  console.log("PASS invalid signature is blocked with a notice, no approval option");
 
   // Two unrelated pages using just the public SDK, with a deliberately
   // misleading button. Only the extension describes the actual capability.
@@ -859,6 +929,54 @@ document.getElementById("send").onclick = async () => {
   assert.deepEqual((await admin.call("admin.status")).result.selections, []);
   console.log(
     "PASS first-use picker prompt, verified origins, cancel, remembered denial, reset and isolation",
+  );
+  // The path may be identical while the two open documents have different bytes.
+  const sharedPath = join(rt.root, "versions.html");
+  const sharedUrl = pathToFileURL(sharedPath).href;
+  const versions = [];
+  for (const name of ["First version", "Second version"]) {
+    writeFileSync(sharedPath, makeLocalFixtureHtml(name));
+    const id = (
+      await admin.call(
+        "grant.approve",
+        { mode: "basic" },
+        { origin: sharedUrl },
+      )
+    ).result.origin;
+    const page = await ctx.newPage();
+    await page.goto(sharedUrl);
+    await page.getByText(/^(已连接|Connected)$/).waitFor();
+    const tabId = await ui.evaluate(
+      async () =>
+        (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id,
+    );
+    versions.push({ id, page, tabId });
+  }
+  await ui.bringToFront();
+  await input.fill("versions.html");
+  const rows = ui
+    .locator("button.nav-item")
+    .filter({ hasText: "versions.html" });
+  await rows.nth(1).waitFor();
+  assert.equal(await rows.count(), 2);
+  for (const v of versions) {
+    const presence = await ui.evaluate(
+      (tabId) => chrome.runtime.sendMessage({ op: "tab.status", tabId }),
+      v.tabId,
+    );
+    assert.equal(presence.result.grantOrigin, v.id);
+    const short = v.id.slice(7, 15);
+    await rows.filter({ hasText: short }).click();
+    await ui.getByRole("heading", { name: new RegExp(short) }).waitFor();
+  }
+  await ui.evaluate(
+    (origin) => chrome.runtime.sendMessage({ op: "revoke", origin }),
+    versions[0].id,
+  );
+  assert((await grants()).some((g) => g.origin === versions[1].id));
+  assert(!(await grants()).some((g) => g.origin === versions[0].id));
+  console.log(
+    "PASS same path, two versions, tab-specific identity and independent revocation",
   );
 } finally {
   stop = true;

@@ -1,13 +1,14 @@
 # Web# (WebSharp)
 
-> Web# is a cross-platform local runtime foundation (Windows / macOS / Linux / Android / iOS × Chrome / Edge / Opera / Firefox / Safari) that lets authorized HTTPS sites and standalone single-file HTML apps safely access local files, random-access handles, unified processes/terminals, controlled streaming HTTP, and content-addressed read-only artifacts inside an OS kernel sandbox.
+> Web# lets HTTPS sites and local HTML apps request native capabilities. The SDK, extension and desktop runtime use control protocol v3 and PB2. Mobile support is limited to the subset advertised by the Rust mobile core.
 
 ## Core Documentation
-- [ARCHITECTURE.md](ARCHITECTURE.md): Platform architecture, 4 foundation rules, unified `PathRef`, 5 orthogonal primitives, dual-mode OS sandbox, and `file://` Ed25519 signing.
+- [DEVELOPMENT.md](DEVELOPMENT.md) defines engineering rules and review criteria for contributors.
+- [ARCHITECTURE.md](ARCHITECTURE.md) describes platform boundaries, lifecycle and permissions.
 - [FUTURE.md](FUTURE.md): Web# Native Browser architecture for zero-copy 3A GPU rendering (`<websharp-surface>`, DirectComposition/IOSurface/DMA-BUF, Direct Flip, Chunked CAS streaming, Game Input).
 - [docs/API.md](docs/API.md): Complete `@websharp/sdk` API specification.
 - [docs/permissions.md](docs/permissions.md): Security model, permission categories, and consent rules.
-- [contracts/request.schema.json](contracts/request.schema.json): Frozen Protocol v2 request schema (single source of truth).
+- [contracts/request.schema.json](contracts/request.schema.json): Current public request schema (single source of truth).
 
 ## Developer Guides & AI Skill
 - [docs/guides/quickstart.md](docs/guides/quickstart.md): 5-minute quickstart for building progressive Web# HTML apps.

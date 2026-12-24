@@ -1,12 +1,10 @@
-import { bundle, html } from "./tools/bundle.mjs";
+import "./tools/sync-release.mjs";
+import { bundle } from "./tools/bundle.mjs";
 import { buildExtensions } from "./installer/extensions.mjs";
-import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-execFileSync(process.execPath, [
-  "node_modules/typescript/bin/tsc",
-  "-p",
-  "packages/web-sdk",
-]);
+const tsc = "node_modules/typescript/bin/tsc";
+for (const project of [".", "packages/web-sdk"])
+  execFileSync(process.execPath, [tsc, "-p", project], {stdio:"inherit"});
 await buildExtensions();
 await bundle(
   "packages/web-sdk/index.ts",
@@ -15,12 +13,3 @@ await bundle(
   "WebSharp",
   { formats: ["es", "iife"] },
 );
-await bundle(
-  "examples/main.tsx",
-  "dist/examples",
-  "examples",
-  "WebSharpExamples",
-);
-for (const name of ["terminal-workspace", "data-lab", "compute-agent"])
-  writeFileSync("dist/examples/" + name + ".html", html(name, "examples"));
-

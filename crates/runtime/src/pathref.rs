@@ -22,37 +22,20 @@ pub enum PathRoot {
 pub struct PathRef {
     pub root: PathRoot,
     pub path: String,
-    /// True when the caller used legacy `{ path }` without an explicit `root` field.
-    pub legacy_host: bool,
 }
 
 impl PathRef {
     /// Strictly parse a `PathRef` JSON object.
-    /// Accepts `{ path }` (legacy host) or `{ root, path }` (plus optional `selectionId`
-    /// echoed back when callers pass the object returned by `fs.select()` directly).
     pub fn parse(v: &V) -> Result<Self> {
         let obj = v.as_object().ok_or_else(|| anyhow!("INVALID_ARGUMENT"))?;
-        ensure!(!obj.is_empty() && obj.len() <= 3, "INVALID_ARGUMENT");
-        for key in obj.keys() {
-            ensure!(
-                matches!(key.as_str(), "path" | "root" | "selectionId"),
-                "INVALID_ARGUMENT"
-            );
-        }
+        ensure!(obj.len() == 2, "INVALID_ARGUMENT");
         let path = obj
             .get("path")
             .and_then(V::as_str)
             .filter(|s| !s.contains('\0'))
             .ok_or_else(|| anyhow!("INVALID_ARGUMENT"))?;
 
-        let Some(root_val) = obj.get("root") else {
-            return Ok(Self {
-                root: PathRoot::Host,
-                path: path.to_owned(),
-                legacy_host: true,
-            });
-        };
-
+        let root_val = obj.get("root").ok_or_else(|| anyhow!("INVALID_ARGUMENT"))?;
         let root_str = root_val
             .as_str()
             .filter(|s| !s.contains('\0'))
@@ -89,7 +72,6 @@ impl PathRef {
         Ok(Self {
             root,
             path: path.to_owned(),
-            legacy_host: false,
         })
     }
 
@@ -140,6 +122,19 @@ pub fn app_storage_dir(home: &Path, app_key: &str, bucket: &str) -> Result<PathB
     Ok(dir)
 }
 
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 /// Resolve a normalized relative path inside `base`, verifying that no existing
 /// directory or file component inside `base` is a symlink/reparse point.
 pub fn resolve_contained(base: &Path, rel: &Path) -> Result<PathBuf> {
@@ -150,7 +145,7 @@ pub fn resolve_contained(base: &Path, rel: &Path) -> Result<PathBuf> {
                 cur.push(seg);
                 match fs::symlink_metadata(&cur) {
                     Ok(meta) => {
-                        ensure!(!meta.file_type().is_symlink(), "DENIED");
+                        ensure!(!is_link(&meta), "DENIED");
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(e.into()),
@@ -183,9 +178,9 @@ pub fn resolve_virtual(home: &Path, app_key: &str, pref: &PathRef) -> Result<Pat
     }
 }
 
-/// Evict oldest files in a `cache` directory (LRU by mtime) until total bytes <= `max_bytes`.
+/// Evict oldest files in a `cache` directory (by last modification time) until total bytes <= `max_bytes`.
 /// Returns the number of bytes reclaimed.
-pub fn evict_cache_lru(cache_dir: &Path, max_bytes: u64) -> Result<u64> {
+pub fn trim_cache(cache_dir: &Path, max_bytes: u64) -> Result<u64> {
     let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     collect_files(cache_dir, &mut files)?;
     let mut total: u64 = files.iter().map(|(_, sz, _)| *sz).sum();
@@ -215,7 +210,7 @@ fn collect_files(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) -> Resul
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
+        if is_link(&meta) {
             continue;
         }
         if meta.is_dir() {
@@ -234,10 +229,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_unified_and_legacy_pathrefs_and_rejects_unknown_fields() -> Result<()> {
-        let legacy = PathRef::parse(&json!({"path": "C:\\work\\a.txt"}))?;
-        assert_eq!(legacy.root, PathRoot::Host);
-        assert!(legacy.legacy_host);
+    fn requires_an_explicit_root_and_rejects_unknown_fields() -> Result<()> {
+        assert!(PathRef::parse(&json!({"path":"file"})).is_err());
+        assert!(PathRef::parse(&json!({"root":"app","path":"file","selectionId":"x"})).is_err());
 
         let app = PathRef::parse(&json!({"root": "app", "path": "db/state.sqlite"}))?;
         assert_eq!(app.root, PathRoot::App);
@@ -309,7 +303,7 @@ mod tests {
         fs::write(&f1, vec![1u8; 600])?;
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(&f2, vec![2u8; 600])?;
-        let reclaimed = evict_cache_lru(&cache, 700)?;
+        let reclaimed = trim_cache(&cache, 700)?;
         assert_eq!(reclaimed, 600);
         assert!(!f1.exists());
         assert!(f2.exists());

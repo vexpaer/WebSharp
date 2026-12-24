@@ -8,14 +8,14 @@ export class WebSharpError extends Error {
   }
 }
 export interface Ticket {
-  url: string;
   ticket: string;
+}
+export interface MuxTicket extends Ticket {
+  url: string;
   sessionId: string;
-  protocol?: string;
 }
 
 const MAX_CHUNK = 1048576;
-const PB1_MAGIC = 0x314250;
 const PB2_MAGIC = 0x324250;
 export const PB2_FLAG_FIN = 0x01;
 export const PB2_KIND = {
@@ -103,29 +103,17 @@ export interface MuxStream {
 
 /**
  * Single persistent full-duplex PB2 multiplexed WebSocket per session.
- * Transparently falls back to legacy PB1 when talking to older runtimes.
  */
 export class MuxClient {
   private socket?: WebSocket;
   private connecting?: Promise<void>;
   private nextId = 1;
   private streams = new Map<number, MuxStreamState>();
-  private pingTimer?: ReturnType<typeof setInterval>;
-  private pingSeq = 1n;
   private closed = false;
-  private unsupported = false;
 
-  constructor(private readonly fetchTicket: () => Promise<Ticket>) {}
-
-  get canMultiplex() {
-    return !this.unsupported && !this.closed;
-  }
+  constructor(private readonly fetchTicket: () => Promise<MuxTicket>) {}
 
   private teardown(code: string) {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = undefined;
-    }
     const err = new WebSharpError(code);
     for (const s of this.streams.values()) {
       s.failure ??= err;
@@ -155,17 +143,8 @@ export class MuxClient {
     if (this.connecting) return this.connecting;
 
     this.connecting = (async () => {
-      let ticket: Ticket;
-      try {
-        ticket = await this.fetchTicket();
-      } catch (e) {
-        const code = (e as { code?: string }).code;
-        if (code === "NOT_SUPPORTED" || code === "DENIED")
-          this.unsupported = true;
-        throw e;
-      }
+      const ticket = await this.fetchTicket();
       if (!/^ws:\/\/127\.0\.0\.1:\d+\/mux$/.test(ticket.url)) {
-        this.unsupported = true;
         throw new WebSharpError("DATA_CHANNEL_BLOCKED");
       }
       await new Promise<void>((resolve, reject) => {
@@ -195,19 +174,6 @@ export class MuxClient {
               if (frame.kind === PB2_KIND.OPEN_OK && frame.streamId === 0) {
                 ready = true;
                 this.socket = ws;
-                this.pingTimer = setInterval(() => {
-                  if (this.socket?.readyState === WebSocket.OPEN) {
-                    this.socket.send(
-                      encodePb2Frame(
-                        PB2_KIND.PING,
-                        0,
-                        undefined,
-                        0,
-                        this.pingSeq++,
-                      ),
-                    );
-                  }
-                }, 20000);
                 resolve();
               } else {
                 fail("INVALID_ARGUMENT");
@@ -385,114 +351,6 @@ export class MuxClient {
   }
 }
 
-// ============================================================================
-// Legacy PB1 Single-Stream Transport (Fallback for older runtimes)
-// ============================================================================
-
-function packet(
-  kind: number,
-  pos: bigint,
-  data = new Uint8Array(0) as Uint8Array,
-) {
-  const buf = new Uint8Array(24 + data.length),
-    v = new DataView(buf.buffer);
-  v.setUint32(0, PB1_MAGIC, true);
-  buf[4] = kind;
-  v.setBigUint64(8, pos, true);
-  v.setUint32(16, data.length, true);
-  buf.set(data, 24);
-  return buf;
-}
-async function openPb1(t: Ticket, signal?: AbortSignal) {
-  if (signal?.aborted) throw new WebSharpError("CANCELLED");
-  if (!/^ws:\/\/127\.0\.0\.1:\d+$/.test(t.url))
-    throw new WebSharpError("DATA_CHANNEL_BLOCKED");
-  const socket = new WebSocket(t.url);
-  socket.binaryType = "arraybuffer";
-  let pos = 0n,
-    failure: Error | undefined,
-    ready = false;
-  const queue: Uint8Array[] = [];
-  let wake: (() => void) | undefined;
-  const fail = (code: string) => {
-    failure ??= new WebSharpError(code);
-    wake?.();
-    socket.close();
-  };
-  const abort = () => fail("CANCELLED");
-  signal?.addEventListener("abort", abort, { once: true });
-  socket.onopen = () =>
-    socket.send(JSON.stringify({ ticket: t.ticket, sessionId: t.sessionId }));
-  socket.onmessage = (e) => {
-    queue.push(new Uint8Array(e.data));
-    wake?.();
-  };
-  socket.onerror = () => fail(ready ? "STREAM_CLOSED" : "DATA_CHANNEL_BLOCKED");
-  socket.onclose = () => {
-    signal?.removeEventListener("abort", abort);
-    fail(ready ? "STREAM_CLOSED" : "DATA_CHANNEL_BLOCKED");
-  };
-  async function next() {
-    if (!queue.length && !failure)
-      await new Promise<void>((r) => {
-        wake = r;
-      });
-    const b = queue.shift();
-    if (!b) throw failure;
-    const v = new DataView(b.buffer);
-    if (
-      b.length < 24 ||
-      v.getUint32(0, true) !== PB1_MAGIC ||
-      b[5] ||
-      v.getUint16(6, true) ||
-      v.getUint32(20, true) ||
-      (b[4] !== 5 && v.getBigUint64(8, true) !== pos) ||
-      v.getUint32(16, true) !== b.length - 24 ||
-      b.length > 1048600
-    ) {
-      socket.close();
-      throw new WebSharpError("INVALID_ARGUMENT");
-    }
-    if (b[4] === 5)
-      throw new WebSharpError(
-        JSON.parse(new TextDecoder().decode(b.subarray(24))).code,
-      );
-    return b;
-  }
-  async function expect(kind: number) {
-    const b = await next();
-    if (b[4] !== kind) throw new WebSharpError("STREAM_CLOSED");
-  }
-  await expect(2);
-  ready = true;
-  return {
-    next,
-    expect,
-    send: (kind: number, data?: Uint8Array) =>
-      socket.send(packet(kind, pos, data)),
-    advance: (n: number) => (pos += BigInt(n)),
-    abort,
-  };
-}
-
-function downloadPb1(c: Awaited<ReturnType<typeof openPb1>>, ack = false) {
-  return new ReadableStream<Uint8Array>({
-    async pull(ctrl) {
-      if (ack) c.send(2);
-      const b = await c.next();
-      if (b[4] === 3) {
-        ctrl.close();
-        return;
-      }
-      if (b[4] !== 1) throw new WebSharpError("INVALID_ARGUMENT");
-      ctrl.enqueue(b.subarray(24));
-      c.advance(b.length - 24);
-      ack = true;
-    },
-    cancel: c.abort,
-  });
-}
-
 function downloadMux(stream: MuxStream, initialFin = false) {
   let done = initialFin;
   return new ReadableStream<Uint8Array>({
@@ -524,28 +382,12 @@ function downloadMux(stream: MuxStream, initialFin = false) {
   });
 }
 
-async function tryMux(
-  mux: MuxClient | undefined,
-  t: Ticket,
-  signal?: AbortSignal,
-) {
-  if (!mux || !mux.canMultiplex) return undefined;
-  try {
-    return await mux.openStream(t, signal);
-  } catch (e) {
-    if (!mux.canMultiplex) return undefined;
-    throw e;
-  }
-}
-
 export async function readable(
   t: Ticket,
-  signal?: AbortSignal,
-  mux?: MuxClient,
+  signal: AbortSignal | undefined,
+  mux: MuxClient,
 ) {
-  const s = await tryMux(mux, t, signal);
-  if (s) return downloadMux(s);
-  return downloadPb1(await openPb1(t, signal));
+  return downloadMux(await mux.openStream(t, signal));
 }
 
 function buildResponse(
@@ -577,70 +419,26 @@ function buildResponse(
 export async function networkResponse(
   t: Ticket,
   metaPayload: Uint8Array,
-  streamBody?: Uint8Array | ReadableStream<Uint8Array>,
+  streamBody: undefined | Uint8Array | ReadableStream<Uint8Array>,
   method = "GET",
-  signal?: AbortSignal,
-  mux?: MuxClient,
+  signal: AbortSignal | undefined,
+  mux: MuxClient,
 ) {
-  const s = await tryMux(mux, t, signal);
-  if (s) {
-    try {
-      if (!streamBody) {
-        await s.sendData(metaPayload, true);
-      } else {
-        await s.sendData(metaPayload, false);
-        if (streamBody instanceof Uint8Array) {
-          if (streamBody.byteLength === 0) {
-            s.sendEnd();
-          } else {
-            for (let i = 0; i < streamBody.byteLength; i += MAX_CHUNK) {
-              const part = streamBody.subarray(i, i + MAX_CHUNK);
-              const last = i + MAX_CHUNK >= streamBody.byteLength;
-              await s.sendData(part, last);
-            }
-          }
-        } else {
-          const reader = streamBody.getReader();
-          try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              for (let i = 0; i < value.byteLength; i += MAX_CHUNK) {
-                await s.sendData(value.subarray(i, i + MAX_CHUNK), false);
-              }
-            }
-            s.sendEnd();
-          } finally {
-            reader.releaseLock();
-          }
-        }
-      }
-      const head = await s.next();
-      if (head.kind !== PB2_KIND.DATA)
-        throw new WebSharpError("INVALID_ARGUMENT");
-      const meta = JSON.parse(new TextDecoder().decode(head.payload));
-      s.grantCredit(head.payload.byteLength);
-      const body = downloadMux(s, (head.flags & PB2_FLAG_FIN) !== 0);
-      return buildResponse(meta, body, method);
-    } catch (error) {
-      s.cancel();
-      throw error;
-    }
-  }
-
-  // PB1 fallback
-  const c = await openPb1(t, signal);
+  const s = await mux.openStream(t, signal);
   try {
-    c.send(1, metaPayload);
-    if (streamBody) {
-      c.advance(metaPayload.byteLength);
-      await c.expect(2);
+    if (!streamBody) {
+      await s.sendData(metaPayload, true);
+    } else {
+      await s.sendData(metaPayload, false);
       if (streamBody instanceof Uint8Array) {
-        for (let i = 0; i < streamBody.byteLength; i += MAX_CHUNK) {
-          const part = streamBody.subarray(i, i + MAX_CHUNK);
-          c.send(1, part);
-          c.advance(part.byteLength);
-          await c.expect(2);
+        if (streamBody.byteLength === 0) {
+          s.sendEnd();
+        } else {
+          for (let i = 0; i < streamBody.byteLength; i += MAX_CHUNK) {
+            const part = streamBody.subarray(i, i + MAX_CHUNK);
+            const last = i + MAX_CHUNK >= streamBody.byteLength;
+            await s.sendData(part, last);
+          }
         }
       } else {
         const reader = streamBody.getReader();
@@ -649,85 +447,55 @@ export async function networkResponse(
             const { done, value } = await reader.read();
             if (done) break;
             for (let i = 0; i < value.byteLength; i += MAX_CHUNK) {
-              const part = value.subarray(i, i + MAX_CHUNK);
-              c.send(1, part);
-              c.advance(part.byteLength);
-              await c.expect(2);
+              await s.sendData(value.subarray(i, i + MAX_CHUNK), false);
             }
           }
+          s.sendEnd();
         } finally {
           reader.releaseLock();
         }
       }
-      c.send(3);
     }
-    const head = await c.next();
-    if (head[4] !== 1) throw new WebSharpError("INVALID_ARGUMENT");
-    const meta = JSON.parse(new TextDecoder().decode(head.subarray(24)));
-    c.advance(head.length - 24);
-    const body = downloadPb1(c, true);
+    const head = await s.next();
+    if (head.kind !== PB2_KIND.DATA)
+      throw new WebSharpError("INVALID_ARGUMENT");
+    const meta = JSON.parse(new TextDecoder().decode(head.payload));
+    s.grantCredit(head.payload.byteLength);
+    const body = downloadMux(s, (head.flags & PB2_FLAG_FIN) !== 0);
     return buildResponse(meta, body, method);
   } catch (error) {
-    c.abort();
+    s.cancel();
     throw error;
   }
 }
 
 export async function writable(
   t: Ticket,
-  signal?: AbortSignal,
-  mux?: MuxClient,
+  signal: AbortSignal | undefined,
+  mux: MuxClient,
 ) {
-  const s = await tryMux(mux, t, signal);
-  if (s) {
-    return new WritableStream<Uint8Array>({
-      async write(b) {
-        for (let i = 0; i < b.byteLength; i += MAX_CHUNK) {
-          await s.sendData(b.subarray(i, i + MAX_CHUNK), false);
-        }
-      },
-      async close() {
-        s.sendEnd();
-        try {
-          const fin = await s.next();
-          if (fin.kind !== PB2_KIND.END)
-            throw new WebSharpError("COMMIT_UNKNOWN");
-        } catch (e) {
-          if (
-            e instanceof WebSharpError &&
-            ["IO_ERROR", "REVOKED", "CANCELLED"].includes(e.code)
-          )
-            throw e;
-          throw new WebSharpError("COMMIT_UNKNOWN");
-        }
-      },
-      abort: () => s.cancel(),
-    });
-  }
-
-  const c = await openPb1(t, signal);
+  const s = await mux.openStream(t, signal);
   return new WritableStream<Uint8Array>({
     async write(b) {
-      for (let i = 0; i < b.length; i += MAX_CHUNK) {
-        const part = b.subarray(i, i + MAX_CHUNK);
-        c.send(1, part);
-        c.advance(part.length);
-        await c.expect(2);
+      for (let i = 0; i < b.byteLength; i += MAX_CHUNK) {
+        await s.sendData(b.subarray(i, i + MAX_CHUNK), false);
       }
     },
     async close() {
-      c.send(3);
+      s.sendEnd();
       try {
-        await c.expect(3);
+        const fin = await s.next();
+        if (fin.kind !== PB2_KIND.END)
+          throw new WebSharpError("COMMIT_UNKNOWN");
       } catch (e) {
         if (
           e instanceof WebSharpError &&
-          ["IO_ERROR", "REVOKED"].includes(e.code)
+          ["IO_ERROR", "REVOKED", "CANCELLED"].includes(e.code)
         )
           throw e;
         throw new WebSharpError("COMMIT_UNKNOWN");
       }
     },
-    abort: c.abort,
+    abort: () => s.cancel(),
   });
 }

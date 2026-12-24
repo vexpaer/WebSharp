@@ -2,13 +2,6 @@ use super::*;
 use notify::Watcher;
 use permissions::Scope;
 use streams::Resource;
-pub struct Cursor {
-    pub owner: String,
-    path: PathBuf,
-    modified: std::time::SystemTime,
-    entries: std::iter::Peekable<fs::ReadDir>,
-    pub expires: Instant,
-}
 fn tool(name: &str) -> V {
     let path = which::which(name).ok();
     json!({"name":name,"available":path.is_some(),"resolvedPath":path,"reason":if path.is_none(){Some("TOOL_MISSING")}else{None}})
@@ -29,6 +22,36 @@ fn offset(p: &V, k: &str, def: u64) -> Result<u64> {
     }
 }
 const MAX_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+
+// Coalesce writes per application. Eviction never holds the control or queue lock.
+fn schedule_cache_trim(dir: PathBuf) {
+    use std::collections::HashSet;
+    #[derive(Default)]
+    struct CacheQueue {
+        dirty: HashSet<PathBuf>,
+        running: bool,
+    }
+    static QUEUE: std::sync::OnceLock<Mutex<CacheQueue>> = std::sync::OnceLock::new();
+    let queue = QUEUE.get_or_init(Default::default);
+    let mut state = queue.lock().unwrap();
+    state.dirty.insert(dir);
+    if state.running {
+        return;
+    }
+    state.running = true;
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(2));
+        let dirs = std::mem::take(&mut queue.lock().unwrap().dirty);
+        for dir in dirs {
+            let _ = websharp::pathref::trim_cache(&dir, MAX_CACHE_BYTES);
+        }
+        let mut state = queue.lock().unwrap();
+        if state.dirty.is_empty() {
+            state.running = false;
+            break;
+        }
+    });
+}
 
 pub fn execute_handle_io(
     handles: &websharp::handles::HandleStore<Scope>,
@@ -82,7 +105,7 @@ impl State {
         }
         self.snapshot.clone()
     }
-    fn resolve_path_ref(
+    pub(super) fn resolve_path_ref(
         &self,
         conn: &str,
         app: &str,
@@ -100,7 +123,7 @@ impl State {
                 let resolved = pathref::resolve_virtual(&home(), app, &pref)?;
                 if writable && pref.root == PathRoot::Cache {
                     if let Ok(cache_dir) = pathref::app_storage_dir(&home(), app, "cache") {
-                        let _ = pathref::evict_cache_lru(&cache_dir, MAX_CACHE_BYTES);
+                        schedule_cache_trim(cache_dir);
                     }
                 }
                 Ok((resolved, pref.root))
@@ -115,7 +138,23 @@ impl State {
             }
         }
     }
+    #[cfg(test)]
     pub fn request(&mut self, conn: &str, profile: &str, q: &V) -> Result<V> {
+        if let Some(work) = self.directory(conn, q)? {
+            return match work.execute(conn, &q["params"])? {
+                Some(page) => self.publish_page(conn, page),
+                None => Ok(V::Null),
+            };
+        }
+        self.dispatch(conn, profile, q, site::Site::resolve(q)?)
+    }
+    pub fn dispatch(
+        &mut self,
+        conn: &str,
+        profile: &str,
+        q: &V,
+        site: Option<site::Site>,
+    ) -> Result<V> {
         let op = s(q, "op")?;
         let p = &q["params"];
         let prefix = format!("{profile}|");
@@ -145,8 +184,8 @@ impl State {
                 {
                     if let Some(page_origin) = ss["origin"].as_str() {
                         identities.insert(
-                            page_origin.to_owned(),
-                            json!({"grantOrigin": grant_origin, "identity": ss["identity"]}),
+                            grant_origin.to_owned(),
+                            json!({"location":page_origin, "identity": ss["identity"]}),
                         );
                     }
                 }
@@ -195,17 +234,11 @@ impl State {
                 json!({"text":String::from_utf8_lossy(&b),"next":(start+b.len() as u64).to_string()}),
             );
         }
-        if matches!(
-            op,
-            "grant.approve"
-                | "grant.revoke"
-                | "grant.sandbox"
-                | "session.open"
-                | "session.probe"
-                | "grant.policy"
-                | "grant.release"
-        ) {
-            return self.manage_site(conn, &prefix, q);
+        if op == "grant.review" {
+            return self.review(conn, q);
+        }
+        if let Some(site) = site {
+            return self.manage_site(conn, &prefix, q, site);
         }
         let session = self
             .sessions
@@ -239,9 +272,10 @@ impl State {
         if op == "session.info" {
             return Ok(json!({
                 "origin": session["origin"],
+                "grantOrigin": session["grantOrigin"],
                 "mode": session["mode"],
                 "sandboxMode": session["sandboxMode"].as_str().unwrap_or("sandbox"),
-                "capabilities": permissions::capabilities().collect::<Vec<_>>(),
+                "capabilities": permissions::capabilities(s(&session,"sandboxMode")?).collect::<Vec<_>>(),
                 "protocolVersion": protocol_version(),
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
                 "platform": std::env::consts::OS,
@@ -252,117 +286,106 @@ impl State {
             self.close(conn);
             return Ok(V::Null);
         }
-        match op {
-            "artifact.ensure" => {
-                let req_art = websharp::artifact::ArtifactRequest::parse(p)?;
-                websharp::artifact::ensure_artifact(
-                    &home(),
-                    app,
-                    &req_art,
-                    websharp::artifact::DEFAULT_MAX_STORE_BYTES,
+        if let Some(launch) = jobs::Launch::plan(op, p) {
+            let proc_params = launch.params;
+            let resolved_cwd = if proc_params["cwd"].is_object() {
+                Some(
+                    self.resolve_path_ref(conn, app, &proc_params["cwd"], false)?
+                        .0,
                 )
-            }
+            } else {
+                None
+            };
+            let resolved_exe = if proc_params["executable"].is_object() {
+                Some(
+                    self.resolve_path_ref(conn, app, &proc_params["executable"], false)?
+                        .0,
+                )
+            } else {
+                None
+            };
+            let sandbox_mode = match session["sandboxMode"].as_str() {
+                Some("unsandboxed") => websharp::platform::SandboxMode::Unsandboxed,
+                _ => websharp::platform::SandboxMode::Sandbox,
+            };
+            let sandbox_spec = if sandbox_mode.is_sandboxed() {
+                let app_dir = websharp::pathref::app_storage_dir(&home(), app, "data")?;
+                let cache_dir = websharp::pathref::app_storage_dir(&home(), app, "cache")?;
+                let artifacts_dir = websharp::artifact::artifacts_root(&home())?;
+                let selections = self
+                    .selections
+                    .get(conn)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| websharp::platform::SandboxGrant {
+                                path: item.path.clone(),
+                                writable: item.access != "read",
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let allow_network = self
+                    .grants
+                    .get(app)
+                    .and_then(|g| g["policies"]["network"].as_str())
+                    != Some("deny");
+                Some(websharp::platform::SandboxSpec {
+                    app_key: app.to_owned(),
+                    mode: sandbox_mode,
+                    app_dir,
+                    cache_dir,
+                    artifacts_dir,
+                    selections,
+                    allow_network,
+                })
+            } else {
+                None
+            };
+            let launch_ctx = jobs::LaunchContext {
+                resolved_cwd: resolved_cwd.as_deref(),
+                resolved_exe: resolved_exe.as_deref(),
+                sandbox_spec: sandbox_spec.as_ref(),
+            };
+            return if let Some(key) = q["operationKey"].as_str() {
+                let payload = launch.fingerprint();
+                if self.db.execute(
+                    "INSERT OR IGNORE INTO operations VALUES(?,?,?,NULL)",
+                    params![app, key, payload],
+                )? == 0
+                {
+                    let (old, res): (String, Option<String>) = self.db.query_row(
+                        "SELECT payload,result FROM operations WHERE app=? AND key=?",
+                        [app, key],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?;
+                    ensure!(old == payload, "CONFLICT");
+                    return Ok(serde_json::from_str(
+                        &res.ok_or(anyhow::anyhow!("COMMIT_UNKNOWN"))?,
+                    )?);
+                }
+                let result = jobs::Job::launch(self, app, owner, launch, launch_ctx)?;
+                self.db.execute(
+                    "UPDATE operations SET result=? WHERE app=? AND key=?",
+                    params![result.to_string(), app, key],
+                )?;
+                Ok(result)
+            } else {
+                jobs::Job::launch(self, app, owner, launch, launch_ctx)
+            };
+        }
+        match op {
             "artifact.remove" => websharp::artifact::remove_artifact(&home(), app, s(p, "sha256")?),
             "artifact.list" => websharp::artifact::list_artifacts(&home(), app),
             "system.snapshot" => Ok(self.snapshot()),
             "environment.resolve" => Ok(tool(s(p, "tool")?)),
-            "environment.inspect" => Ok(
-                json!({"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtimeVersion":env!("CARGO_PKG_VERSION"),"osVersion":sysinfo::System::long_os_version(),"tools":(["pwsh","powershell","cmd","bash","zsh","sh","wsl","python3","python","conda","node","git","nvcc"].map(tool)),"gpu":self.snapshot()["gpu"]}),
-            ),
-            "proc.start" | "process.spawn" | "process.shell" | "terminal.open"
-            | "service.launch" => {
-                let proc_params = if op == "service.launch" {
-                    &p["process"]
-                } else {
-                    p
-                };
-                let resolved_cwd = if proc_params["cwd"].is_object() {
-                    Some(
-                        self.resolve_path_ref(conn, app, &proc_params["cwd"], false)?
-                            .0,
-                    )
-                } else {
-                    None
-                };
-                let resolved_exe = if proc_params["executable"].is_object() {
-                    Some(
-                        self.resolve_path_ref(conn, app, &proc_params["executable"], false)?
-                            .0,
-                    )
-                } else {
-                    None
-                };
-                let sandbox_mode = match session["sandboxMode"].as_str() {
-                    Some("unsandboxed") => websharp::platform::SandboxMode::Unsandboxed,
-                    _ => websharp::platform::SandboxMode::Sandbox,
-                };
-                let sandbox_spec = if sandbox_mode.is_sandboxed() {
-                    let app_dir = websharp::pathref::app_storage_dir(&home(), app, "data")?;
-                    let cache_dir = websharp::pathref::app_storage_dir(&home(), app, "cache")?;
-                    let artifacts_dir = websharp::artifact::artifacts_root(&home())?;
-                    let selections = self
-                        .selections
-                        .get(conn)
-                        .map(|items| {
-                            items
-                                .iter()
-                                .map(|item| websharp::platform::SandboxGrant {
-                                    path: item.path.clone(),
-                                    writable: item.access != "read",
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let allow_network = self
-                        .grants
-                        .get(app)
-                        .and_then(|g| g["policies"]["network"].as_str())
-                        != Some("deny");
-                    Some(websharp::platform::SandboxSpec {
-                        app_key: app.to_owned(),
-                        mode: sandbox_mode,
-                        app_dir,
-                        cache_dir,
-                        artifacts_dir,
-                        selections,
-                        allow_network,
-                    })
-                } else {
-                    None
-                };
-                let launch_ctx = jobs::LaunchContext {
-                    resolved_cwd: resolved_cwd.as_deref(),
-                    resolved_exe: resolved_exe.as_deref(),
-                    sandbox_spec: sandbox_spec.as_ref(),
-                };
-                if let Some(key) = q["operationKey"].as_str() {
-                    use sha2::{Digest, Sha256};
-                    let payload = format!("{:x}", Sha256::digest(json!([op, p]).to_string()));
-                    if self.db.execute(
-                        "INSERT OR IGNORE INTO operations VALUES(?,?,?,NULL)",
-                        params![app, key, payload],
-                    )? == 0
-                    {
-                        let (old, res): (String, Option<String>) = self.db.query_row(
-                            "SELECT payload,result FROM operations WHERE app=? AND key=?",
-                            [app, key],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )?;
-                        ensure!(old == payload, "CONFLICT");
-                        return Ok(serde_json::from_str(
-                            &res.ok_or(anyhow::anyhow!("COMMIT_UNKNOWN"))?,
-                        )?);
-                    }
-                    let result = jobs::Job::launch(self, app, owner, op, p, launch_ctx)?;
-                    self.db.execute(
-                        "UPDATE operations SET result=? WHERE app=? AND key=?",
-                        params![result.to_string(), app, key],
-                    )?;
-                    Ok(result)
-                } else {
-                    jobs::Job::launch(self, app, owner, op, p, launch_ctx)
-                }
-            }
+            "environment.inspect" => Ok(json!({
+                "platform": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "runtimeVersion": env!("CARGO_PKG_VERSION"),
+                "osVersion": sysinfo::System::long_os_version(),
+                "gpu": self.snapshot()["gpu"]
+            })),
             "job.list" | "service.list" => {
                 let mut items: Vec<_> = self
                     .jobs
@@ -446,9 +469,6 @@ impl State {
                     _ => Ok(j.info.clone()),
                 }
             }
-            "fs.readAt" | "fs.writeAt" | "fs.close" => {
-                execute_handle_io(&self.data.handles, conn, op, p)
-            }
             "fs.open" => {
                 let mode = websharp::handles::OpenMode::parse(s(p, "mode")?)?;
                 let (path, _) = self.resolve_path_ref(conn, app, &p["ref"], mode.is_writable())?;
@@ -466,28 +486,15 @@ impl State {
                 Ok(V::Null)
             }
             _ if op.starts_with("fs.") => {
-                let writable = matches!(op, "fs.mkdir" | "fs.remove" | "fs.write.open");
+                let writable = matches!(op, "fs.mkdir" | "fs.write.open");
                 let (path, _) = self.resolve_path_ref(conn, app, &p["ref"], writable)?;
                 match op {
                     "fs.stat" => entry(&path),
-                    "fs.list" => self.list_dir(conn, p, path),
                     "fs.mkdir" => {
                         if flag(p, "recursive") {
                             fs::create_dir_all(path)?
                         } else {
                             fs::create_dir(path)?
-                        }
-                        Ok(V::Null)
-                    }
-                    "fs.remove" => {
-                        if path.is_dir() {
-                            if flag(p, "recursive") {
-                                fs::remove_dir_all(path)?
-                            } else {
-                                fs::remove_dir(path)?
-                            }
-                        } else {
-                            fs::remove_file(path)?
                         }
                         Ok(V::Null)
                     }
@@ -542,48 +549,6 @@ impl State {
             }
             _ => bail!("NOT_SUPPORTED"),
         }
-    }
-    fn list_dir(&mut self, conn: &str, p: &V, path: PathBuf) -> Result<V> {
-        let now = Instant::now();
-        self.cursors.retain(|_, x| x.expires > now);
-        let modified = path.metadata()?.modified()?;
-        let mut cursor = if p["cursor"].is_null() {
-            Cursor {
-                owner: conn.into(),
-                entries: fs::read_dir(&path)?.peekable(),
-                path,
-                modified,
-                expires: now,
-            }
-        } else {
-            let key = s(p, "cursor")?;
-            ensure!(
-                self.cursors
-                    .get(key)
-                    .is_some_and(|x| x.owner == conn && x.path == path && x.modified == modified),
-                "CONFLICT"
-            );
-            self.cursors.remove(key).unwrap()
-        };
-        let limit = p["limit"].as_u64().unwrap_or(200).clamp(1, 1000) as usize;
-        let mut items = Vec::new();
-        let mut bytes = 0;
-        while let Some(row) = cursor.entries.peek() {
-            let dirent = row.as_ref().map_err(|_| anyhow::anyhow!("IO_ERROR"))?;
-            let m = dirent.metadata()?;
-            let value = json!({"name":dirent.file_name().to_string_lossy(),"kind":if m.is_file(){"file"}else if m.is_dir(){"directory"}else{"other"},"size":m.len().to_string(),"modifiedAt":m.modified().ok().map(chrono::DateTime::<chrono::Utc>::from).map(|x|x.to_rfc3339())});
-            bytes += value.to_string().len() + 1;
-            if bytes > 220000 || items.len() >= limit {
-                let key = id();
-                cursor.expires = now + Duration::from_secs(120);
-                self.cursors.insert(key.clone(), cursor);
-                self.wake_monitor();
-                return Ok(json!({"items":items,"next":key}));
-            }
-            items.push(value);
-            cursor.entries.next();
-        }
-        Ok(json!({"items":items}))
     }
     fn read_file(&mut self, conn: &str, p: &V, f: File) -> Result<V> {
         let start = offset(p, "offset", 0)?;

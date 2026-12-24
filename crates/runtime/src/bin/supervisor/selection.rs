@@ -3,16 +3,7 @@
 use super::*;
 use std::path::{Component, Path};
 
-#[cfg(windows)]
-type FileIdentity = (u32, u32, u32);
-#[cfg(unix)]
-type FileIdentity = (u64, u64);
-
-struct InspectedMeta {
-    is_dir: bool,
-    identity: FileIdentity,
-    nlink: u64,
-}
+use os::{inspect, FileIdentity};
 
 pub struct Selection {
     pub id: String,
@@ -20,63 +11,6 @@ pub struct Selection {
     pub access: String,
     directory: bool,
     identity: FileIdentity,
-}
-
-#[cfg(windows)]
-fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::*;
-    let file = fs::OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the file owns a valid handle and info is an initialized out buffer.
-    ensure!(
-        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0,
-        "IO_ERROR"
-    );
-    ensure!(
-        info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-        "DENIED"
-    );
-    Ok((
-        file,
-        InspectedMeta {
-            is_dir: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-            identity: (
-                info.dwVolumeSerialNumber,
-                info.nFileIndexHigh,
-                info.nFileIndexLow,
-            ),
-            nlink: info.nNumberOfLinks as u64,
-        },
-    ))
-}
-
-#[cfg(unix)]
-fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let lmeta = fs::symlink_metadata(path)?;
-    ensure!(!lmeta.file_type().is_symlink(), "DENIED");
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
-    let fmeta = file.metadata()?;
-    ensure!(
-        (fmeta.dev(), fmeta.ino()) == (lmeta.dev(), lmeta.ino()),
-        "REVOKED"
-    );
-    Ok((
-        file,
-        InspectedMeta {
-            is_dir: fmeta.is_dir(),
-            identity: (fmeta.dev(), fmeta.ino()),
-            nlink: fmeta.nlink(),
-        },
-    ))
 }
 
 // Validate before prompting. Only these two fields may become a saved scope.
@@ -146,34 +80,11 @@ impl Selection {
             ensure!(norm.as_os_str().is_empty(), "DENIED");
             return Ok(self.path.clone());
         }
-        Ok(if norm.as_os_str().is_empty() {
-            self.path.clone()
-        } else {
-            self.path.join(norm)
-        })
+        websharp::pathref::resolve_contained(&self.path, &norm)
     }
 
     // Keep directory handles alive through the operation (including write
     // commit). Never follow a junction/symlink or infer scope from a string prefix.
-    pub fn cover(&self, op: &str, p: &V) -> Result<Option<Vec<File>>> {
-        let Some(raw) = p["ref"]["path"].as_str() else {
-            return Ok(None);
-        };
-        if let Some(root) = p["ref"]["root"].as_str() {
-            if let Some(sel_id) = root.strip_prefix("selection:") {
-                if sel_id != self.id {
-                    return Ok(None);
-                }
-                let resolved = self.resolve_rel(raw)?;
-                return self.cover_path(op, p, &resolved);
-            }
-            if root != "host" {
-                return Ok(None);
-            }
-        }
-        self.cover_path(op, p, Path::new(raw))
-    }
-
     pub fn cover_path(&self, op: &str, p: &V, path: &Path) -> Result<Option<Vec<File>>> {
         let allowed = match op {
             "fs.read.open" | "fs.stat" => self.access != "create",
@@ -327,12 +238,19 @@ mod tests {
         required(&mut st, "a", &edit);
         required(&mut st, "a", &picker(&sid, "directory", "create"));
         let peer = open(&mut st, "b", "p", site)?;
-        st.authorize("b", &picker(&peer, "directory", "read"))?;
-        required(
-            &mut st,
-            "b",
-            &json!({"op":"fs.list","sessionId":peer,"params":{"ref":{"path":tmp.path()}}}),
+        let again = picker(&peer, "directory", "read");
+        assert_eq!(
+            st.authorize("b", &again).unwrap_err().to_string(),
+            "IDENTITY_REVIEW_REQUIRED"
         );
+        let revision = st.sessions["b"]["revision"].clone();
+        st.review(
+            "b",
+            &json!({"sessionId":peer,"revision":revision,"params":{"choice":"keep"}}),
+        )?;
+        st.authorize("b", &again)?;
+        let selected = format!("selection:{}", st.selections["a"][0].id);
+        assert_eq!(st.authorize("b",&json!({"op":"fs.list","sessionId":peer,"params":{"ref":{"root":selected,"path":""}}})).unwrap_err().to_string(),"DENIED");
         for (profile, origin) in [
             ("p", "https://first.test"),
             ("p", "https://another.test"),
@@ -390,10 +308,34 @@ mod tests {
         state.authorize("one", &select)?;
         assert!(state.selections.is_empty());
         let item = Selection::new(project.clone(), true, "readwrite")?;
-        state.accept_selection("one", &select, item)?;
-        let request = |op: &str, path: &Path| json!({"op":op,"sessionId":sid,"params":{"ref":{"path":path},"mode":"replace"}});
+        let selected = state.accept_selection("one", &select, item)?;
+        assert_eq!(selected["displayPath"], project.to_str().unwrap());
+        let request = |op: &str, path: &Path| {
+            let r = json!({"root":selected["ref"]["root"],"path":path.strip_prefix(&project).unwrap_or(path).to_string_lossy().replace('\\',"/")});
+            let params = match op {
+                "process.shell" => json!({"shell":"cmd","command":"echo ok"}),
+                "terminal.open" => json!({"shell":"cmd"}),
+                "fs.move" => json!({"from":r,"to":r}),
+                _ => json!({"ref":r,"mode":"replace"}),
+            };
+            json!({"op":op,"sessionId":sid,"params":params})
+        };
+        let artifacts = json!({"op":"artifact.list","sessionId":sid,"params":{}});
+        assert_eq!(
+            state.authorize("one", &artifacts).unwrap_err().to_string(),
+            "PERMISSION_REQUIRED"
+        );
         let mut list = request("fs.list", &project);
         list["params"]["limit"] = 1.into();
+        // Simulate a revoke between the directory read and publication.
+        let work = state.directory("one", &list)?.unwrap();
+        let pending = work.execute("one", &list["params"])?.unwrap();
+        state.revoke_streams("one", |scope| scope.affected("files"));
+        assert_eq!(
+            state.publish_page("one", pending).unwrap_err().to_string(),
+            "REVOKED"
+        );
+        assert!(state.cursors.is_empty());
         let page = state.request("one", "profile", &list)?;
         assert!(page["next"].is_string());
         list["params"]["cursor"] = page["next"].clone();
@@ -405,6 +347,7 @@ mod tests {
             "fs.remove",
             "fs.move",
             "fs.watch.subscribe",
+            #[cfg(windows)]
             "terminal.open",
             "process.shell",
             "environment.inspect",
@@ -437,7 +380,21 @@ mod tests {
             &json!({"doc":"b", "op":"session.open","origin":"https://code.test"}),
         )?;
         assert!(state.request("two", "profile", &read).is_err());
+        // The confirmation is valid at preparation, but disconnect precedes commit.
+        let mut remove = request("fs.remove", &file);
+        remove["revision"] = state.sessions["one"]["revision"].clone();
+        remove["decision"] = "once".into();
+        let pending = state.directory("one", &remove)?.unwrap();
         state.close("one");
+        assert_eq!(
+            pending
+                .execute("one", &remove["params"])
+                .err()
+                .unwrap()
+                .to_string(),
+            "REVOKED"
+        );
+        assert_eq!(fs::read(&file)?, b"Hello");
         assert!(state.selections.is_empty() && state.data.tickets.lock().unwrap().is_empty());
         let late = Selection::new(project, true, "readwrite")?;
         assert!(state.accept_selection("one", &select, late).is_err());
@@ -459,7 +416,6 @@ mod tests {
         policy(&mut st, "selected")?;
         let root = tempfile::tempdir()?;
         let file = |name: &str| root.path().join(name);
-        let read = |name: &str| json!({"op":"fs.read.open","sessionId":sid,"params":{"ref":{"path":file(name)}}});
         let mut select =
             json!({"op":"fs.select","sessionId":sid,"params":{"kind":"file","access":"read"}});
         assert_eq!(
@@ -473,6 +429,8 @@ mod tests {
             st.accept_selection("conn", &select, Selection::new(file(name), false, "read")?)?;
         }
         let key = st.selections["conn"][0].id.clone();
+        let second = st.selections["conn"][1].id.clone();
+        let read = |name: &str| json!({"op":"fs.read.open","sessionId":sid,"params":{"ref":{"root":format!("selection:{}",if name=="first"{&key}else{&second}),"path":""}}});
         let release = json!({"op":"grant.release","origin":origin,"params":{"id":key}});
         assert!(st.request("ui", "other", &release).is_err());
         st.request("conn", "profile", &read("first"))?;
@@ -495,11 +453,12 @@ mod tests {
             "DENIED"
         );
         policy(&mut st, "ask")?;
+        // Revoking a selection invalidates its reference permanently.
         assert_eq!(
             st.request("conn", "profile", &read("second"))
                 .unwrap_err()
                 .to_string(),
-            "PERMISSION_REQUIRED"
+            "DENIED"
         );
         Ok(())
     }
@@ -514,27 +473,30 @@ mod tests {
         let folder = Selection::new(root.clone(), true, "read")?;
         let single = Selection::new(file.clone(), false, "readwrite")?;
         let export = Selection::new(root.clone(), true, "create")?;
-        let reference = |path: &Path| json!({"ref":{"path":path},"mode":"replace"});
-        assert!(folder.cover("fs.write.open", &reference(&file))?.is_none());
-        assert!(single.cover("fs.read.open", &reference(&file))?.is_some());
-        assert!(single
-            .cover("fs.read.open", &reference(&root.join("two")))?
-            .is_none());
+        let replace = json!({"mode":"replace"});
         assert!(folder
-            .cover("fs.list", &reference(&tmp.path().join("project-two")))?
+            .cover_path("fs.write.open", &replace, &file)?
             .is_none());
-        assert!(export.cover("fs.read.open", &reference(&file))?.is_none());
+        assert!(single
+            .cover_path("fs.read.open", &replace, &file)?
+            .is_some());
+        assert!(single.resolve_rel("two").is_err());
+        assert!(folder.resolve_rel("../project-two").is_err());
         assert!(export
-            .cover(
+            .cover_path("fs.read.open", &replace, &file)?
+            .is_none());
+        assert!(export
+            .cover_path(
                 "fs.write.open",
-                &json!({"ref":{"path":root.join("new")},"mode":"create"})
+                &json!({"mode":"create"}),
+                &root.join("new")
             )?
             .is_some());
         fs::hard_link(&file, tmp.path().join("outside"))?;
-        assert!(folder.cover("fs.read.open", &reference(&file)).is_err());
+        assert!(folder.cover_path("fs.read.open", &replace, &file).is_err());
         fs::rename(&root, tmp.path().join("old"))?;
         fs::create_dir(&root)?;
-        assert!(folder.cover("fs.list", &reference(&root)).is_err());
+        assert!(folder.cover_path("fs.list", &replace, &root).is_err());
         Ok(())
     }
 }

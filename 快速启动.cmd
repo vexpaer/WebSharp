@@ -10,7 +10,15 @@ if errorlevel 1 (
     popd
     exit /b 1
 )
-node.exe tools\quick-start.mjs
+if not exist node_modules\playwright\package.json (
+    call corepack.cmd pnpm install --frozen-lockfile
+    if errorlevel 1 (
+        pause
+        popd
+        exit /b 1
+    )
+)
+node.exe tools\quick-start.mjs %*
 set "result=%errorlevel%"
 if not "%result%"=="0" pause
 popd

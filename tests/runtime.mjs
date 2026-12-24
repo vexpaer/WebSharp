@@ -24,7 +24,6 @@ export async function runtime(extension = "a".repeat(32)) {
     "websharp",
     "websharp-host",
     "supervisor",
-    "websharp-backend",
   ])
     copyFileSync(
       (process.env.WEBSHARP_BIN ?? "target/debug") + "/" + name + ".exe",
@@ -133,4 +132,13 @@ export async function runtime(extension = "a".repeat(32)) {
     return { hello, call, close: () => child.stdin.end() };
   }
   return { root, bin, host, close, config, restart };
+}
+
+// Simulate the explicit browser decision in tests that use direct native IPC.
+export async function confirmSavedAccess(host,sessionId) {
+  const {error}=await host.call("system.snapshot",{},{sessionId});
+  if(error?.code!=="IDENTITY_REVIEW_REQUIRED" || !error.review?.full)
+    throw Error("Expected review of full access, got "+error?.code);
+  const reply=await host.call("grant.review",{choice:"keep"},{sessionId,revision:error.revision});
+  if(!reply.ok)throw Error(reply.error.code);
 }

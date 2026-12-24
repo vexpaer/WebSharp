@@ -32,6 +32,7 @@ use windows_sys::Win32::{
         FILE_GENERIC_READ,
     },
     System::{
+        Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON},
         Pipes::CreatePipe,
         Threading::{
             CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
@@ -39,7 +40,8 @@ use windows_sys::Win32::{
             UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED,
             CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
             PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+            STARTF_USESTDHANDLES, STARTUPINFOEXW,
         },
     },
 };
@@ -382,12 +384,45 @@ fn build_env_block(spec: &SandboxSpec, req: &SpawnRequest) -> Result<Vec<u16>> {
     Ok(block)
 }
 
+pub struct Console(HPCON);
+impl Console {
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        let size = COORD {
+            X: cols as i16,
+            Y: rows as i16,
+        };
+        ensure!(
+            unsafe { ResizePseudoConsole(self.0, size) } >= 0,
+            "PROCESS_FAILED"
+        );
+        Ok(())
+    }
+}
+impl Drop for Console {
+    fn drop(&mut self) {
+        unsafe {
+            ClosePseudoConsole(self.0);
+        }
+    }
+}
+
 pub struct WindowsSandbox;
 
 impl PlatformSandbox for WindowsSandbox {
     type Child = SandboxedProcess;
 
     fn spawn_sandboxed(&self, spec: &SandboxSpec, req: &SpawnRequest) -> Result<Self::Child> {
+        Ok(self.spawn(spec, req, None)?.0)
+    }
+}
+
+impl WindowsSandbox {
+    pub fn spawn(
+        &self,
+        spec: &SandboxSpec,
+        req: &SpawnRequest,
+        terminal: Option<(u16, u16)>,
+    ) -> Result<(SandboxedProcess, Option<Console>)> {
         let sid = ensure_app_container_sid(&spec.container_name())?;
         for grant in spec.effective_grants() {
             grant_sid_access(&grant.path, sid.0, grant.writable)?;
@@ -442,37 +477,76 @@ impl PlatformSandbox for WindowsSandbox {
         ensure!(ok != 0, "SANDBOX_UNAVAILABLE");
 
         let (stdout_parent, stdout_child) = create_pipe(false)?;
-        let (stderr_parent, stderr_child) = create_pipe(false)?;
-        // STARTF_USESTDHANDLES requires three valid handles even without a
-        // console. Closing the writer gives non-interactive readers EOF.
         let (stdin_child, writer) = create_pipe(true)?;
-        let stdin_parent = req.stdin_piped.then_some(writer);
+        let mut si = STARTUPINFOEXW::default();
+        si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        let stderr = if terminal.is_none() {
+            Some(create_pipe(false)?)
+        } else {
+            None
+        };
         let handles = [
             stdin_child.as_raw_handle(),
             stdout_child.as_raw_handle(),
-            stderr_child.as_raw_handle(),
+            stderr
+                .as_ref()
+                .map(|(_, child)| child.as_raw_handle())
+                .unwrap_or(ptr::null_mut()),
         ];
-        ensure!(
-            unsafe {
-                UpdateProcThreadAttribute(
-                    attr_list.as_ptr(),
-                    0,
-                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    handles.as_ptr().cast(),
-                    std::mem::size_of_val(&handles),
-                    ptr::null_mut(),
-                    ptr::null(),
-                )
-            } != 0,
-            "SANDBOX_UNAVAILABLE"
-        );
-
-        let mut si = STARTUPINFOEXW::default();
-        si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
-        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        si.StartupInfo.hStdOutput = stdout_child.as_raw_handle();
-        si.StartupInfo.hStdError = stderr_child.as_raw_handle();
-        si.StartupInfo.hStdInput = stdin_child.as_raw_handle();
+        // The second attribute selects either a console or private stdio handles.
+        // Both use the same AppContainer and suspended process creation.
+        let console = if let Some((cols, rows)) = terminal {
+            // Prevent redirected supervisor handles from taking precedence over ConPTY.
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+            si.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+            si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+            let mut handle = 0;
+            let size = COORD {
+                X: cols as i16,
+                Y: rows as i16,
+            };
+            ensure!(
+                unsafe { CreatePseudoConsole(size, handles[0], handles[1], 0, &mut handle) } >= 0,
+                "SANDBOX_UNAVAILABLE"
+            );
+            let console = Console(handle);
+            ensure!(
+                unsafe {
+                    UpdateProcThreadAttribute(
+                        attr_list.as_ptr(),
+                        0,
+                        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                        handle as *const _,
+                        std::mem::size_of::<HPCON>(),
+                        ptr::null_mut(),
+                        ptr::null(),
+                    )
+                } != 0,
+                "SANDBOX_UNAVAILABLE"
+            );
+            Some(console)
+        } else {
+            ensure!(
+                unsafe {
+                    UpdateProcThreadAttribute(
+                        attr_list.as_ptr(),
+                        0,
+                        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                        handles.as_ptr().cast(),
+                        std::mem::size_of_val(&handles),
+                        ptr::null_mut(),
+                        ptr::null(),
+                    )
+                } != 0,
+                "SANDBOX_UNAVAILABLE"
+            );
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.hStdInput = handles[0];
+            si.StartupInfo.hStdOutput = handles[1];
+            si.StartupInfo.hStdError = handles[2];
+            None
+        };
         si.lpAttributeList = attr_list.as_ptr();
 
         let mut cmdline = wide_null(build_windows_cmdline(&req.executable, &req.args));
@@ -487,7 +561,7 @@ impl PlatformSandbox for WindowsSandbox {
         let flags = EXTENDED_STARTUPINFO_PRESENT
             | CREATE_SUSPENDED
             | CREATE_UNICODE_ENVIRONMENT
-            | if req.native_window {
+            | if req.native_window || terminal.is_some() {
                 0
             } else {
                 CREATE_NO_WINDOW
@@ -500,7 +574,7 @@ impl PlatformSandbox for WindowsSandbox {
                 cmdline.as_mut_ptr(),
                 ptr::null(),
                 ptr::null(),
-                1, // bInheritHandles: only the child stdio pipe ends have HANDLE_FLAG_INHERIT
+                i32::from(terminal.is_none()),
                 flags,
                 env_block.as_ptr().cast(),
                 cwd_wide.as_ref().map_or(ptr::null(), |w| w.as_ptr()),
@@ -510,7 +584,7 @@ impl PlatformSandbox for WindowsSandbox {
         };
         // Drop child pipe ends in parent immediately after CreateProcessW so EOF works properly.
         drop(stdout_child);
-        drop(stderr_child);
+
         drop(stdin_child);
 
         if created == 0 {
@@ -520,14 +594,17 @@ impl PlatformSandbox for WindowsSandbox {
         let process = unsafe { OwnedHandle::from_raw_handle(pi.hProcess) };
         let thread = unsafe { OwnedHandle::from_raw_handle(pi.hThread) };
 
-        Ok(SandboxedProcess {
-            process,
-            thread: Some(thread),
-            pid: pi.dwProcessId,
-            stdin: stdin_parent.map(File::from),
-            stdout: Some(File::from(stdout_parent)),
-            stderr: Some(File::from(stderr_parent)),
-        })
+        Ok((
+            SandboxedProcess {
+                process,
+                thread: Some(thread),
+                pid: pi.dwProcessId,
+                stdin: (req.stdin_piped || terminal.is_some()).then(|| File::from(writer)),
+                stdout: Some(File::from(stdout_parent)),
+                stderr: stderr.map(|(parent, _)| File::from(parent)),
+            },
+            console,
+        ))
     }
 }
 

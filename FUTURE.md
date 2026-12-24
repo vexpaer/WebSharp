@@ -19,7 +19,7 @@
 
 ## 2. Web# Native Browser 总体四层架构
 
-浏览器阶段**绝不另起一套分裂协议**，而是将 Web# Rust 微内核原生内嵌进浏览器进程模型，并在冻结的 Protocol v2 契约上以 **Additive-Only 能力位（Capabilities）** 增量扩展 `surface.*`、`chunked_artifact` 与 `game_input` 能力。
+浏览器阶段**绝不另起一套分裂协议**，而是将 Web# Rust 微内核原生内嵌进浏览器进程模型，并在公开控制协议上按需扩展 `surface.*`、`chunked_artifact` 与 `game_input` 能力。
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
@@ -134,7 +134,7 @@ if (session.has("surface.zerocopy")) {
 
 随着能力边界清晰，Web# 生态自然形成三个职责单一、发版解耦的仓库：
 
-1. **`vexpaer/WebSharp`（核心底座）**：Rust Runtime 微内核 + 5 浏览器扩展 + `@websharp/sdk` + 冻结 Protocol v2 契约与 Conformance CI + 开发者指南与 AI Skill。
+1. **`vexpaer/WebSharp`（核心底座）**：Rust Runtime 微内核 + 5 浏览器扩展 + `@websharp/sdk` + 公开协议与 Conformance CI + 开发者指南与 AI Skill。
 2. **`vexpaer/websharp-studio`（官方单 HTML 应用套件）**：Agent、Code、Illustrator、Prompt Notebook、Video、Word、Slides 与 Permission Quest 权限试炼小游戏，消费公开 SDK 并独立高频迭代。
 3. **`vexpaer/websharp-browser`（未来原生浏览器）**：基于 Chromium Content 轻定制层，直接内置 Web# 微内核并分阶段交付以下里程碑：
    - **M0 · 内置 Runtime 零安装体验**：浏览器内置 Web# Supervisor 与信任 UI，免装扩展、免装独立宿主即可直接运行所有 Web# Studio 与第三方 HTML 应用。

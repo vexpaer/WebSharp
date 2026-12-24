@@ -6,3 +6,4 @@ release/
 *.pem
 *.key
 .env*
+/quick-start.local.json

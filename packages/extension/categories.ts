@@ -37,16 +37,16 @@ export const categories = {
     Icon: SquareTerminal,
     title: ["Terminal", "终端"],
     help: [
-      "PowerShell, CMD, Bash and WSL can access files and the network. You can remember a terminal. Single commands ask each time.",
-      "PowerShell、CMD、Bash 和 WSL 能读写项目外的文件和联网。交互终端可记住授权，单条命令每次询问。",
+      "A terminal follows the site’s isolation settings. You can remember a terminal. Single commands ask each time.",
+      "终端受当前站点的隔离设置约束。交互终端可记住授权，单条命令每次询问。",
     ],
   },
   programs: {
     Icon: AppWindow,
     title: ["Run applications", "运行应用程序"],
     help: [
-      "Programs and services run as you and may access files and the network. Each launch needs your approval.",
-      "包括本机程序和自定义服务。每次启动都需同意，可用你的身份读写文件和联网。",
+      "Each launch requires approval. Outside the sandbox, programs run with your system privileges.",
+      "本机程序和服务每次启动都需同意。关闭沙箱后，程序将使用你的系统权限。",
     ],
   },
   background: {
@@ -69,8 +69,8 @@ export const categories = {
     Icon: Monitor,
     title: ["System information", "系统信息"],
     help: [
-      "Inspect device activity, operating system and installed tools.",
-      "查看电脑负载、系统版本和已安装的开发工具。",
+      "View system information, device activity or the location of a specific program.",
+      "查看电脑负载、系统版本或指定程序的安装位置。",
     ],
     option: ["metrics", "Allow device activity", "允许查看电脑负载"],
     effect: [

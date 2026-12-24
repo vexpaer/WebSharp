@@ -17,9 +17,6 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
 for bin in websharp supervisor websharp-host; do
   install -m 755 "${REPO_ROOT}/target/release/${bin}" "${APP_BUNDLE}/Contents/MacOS/${bin}"
 done
-if [[ -f "${REPO_ROOT}/target/release/websharp-backend" ]]; then
-  install -m 755 "${REPO_ROOT}/target/release/websharp-backend" "${APP_BUNDLE}/Contents/MacOS/websharp-backend"
-fi
 
 # Compile native Swift + WKWebView Runtime Manager as the primary WebSharp.app executable
 BUNDLE_EXE="supervisor"

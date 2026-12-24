@@ -71,7 +71,7 @@ impl Subscription {
                     }
                     let end = self.updates.progress.lock().unwrap().ends[i];
                     let (mut file, start) = segment(&self.key, i, offsets[i], end)?;
-                    // PB1 data holds the channel index, absolute offset and output bytes.
+                    // Output data holds the channel index, absolute offset and output bytes.
                     let size = (end - start).min(SEG - start % SEG).min(65536) as usize;
                     buf.resize(9 + size, 0);
                     buf[0] = i as u8;

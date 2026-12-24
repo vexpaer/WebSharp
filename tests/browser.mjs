@@ -1,13 +1,13 @@
 import { enableTestLoopback } from "../tools/test-network.mjs";
 import { chromium } from "playwright";
-import { runtime, uuid } from "./runtime.mjs";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { runtime, uuid, confirmSavedAccess } from "./runtime.mjs";
 import assert from "node:assert/strict";
+import { copyFileSync } from "node:fs";
 const rt = await runtime();
 let browser;
 const origins = ["https://websharp-a.test", "https://websharp-b.test:8443"];
 try {
+  copyFileSync("examples/native-backend/target/debug/websharp-backend.exe", rt.bin("websharp-backend"));
   const admin = await rt.host();
   async function launch() {
     browser = await chromium.launch({ channel: "chromium", headless: true });
@@ -77,49 +77,46 @@ try {
       window.rt = await WebSharp.connect();
       await window.rt.info();
     });
+    await confirmSavedAccess(h,await p.evaluate(()=>window.lastSession));
     return p;
   }
   const p = await site(origins[0]);
-  const directory = join(rt.root, "watch");
-  mkdirSync(directory);
-  const file = join(rt.root, "sample.csv");
+  const directory = "";
   const size = Number(process.env.PB_BYTES || 3145761);
-  await p.evaluate(
-    async ({ file, size }) => {
-      const ref = { path: file },
-        w = (await rt.fs.write(ref, { mode: "create" })).getWriter();
-      const chunk = new Uint8Array(1048576);
-      for (let i = 0; i < chunk.length; i++) chunk[i] = i % 251;
-      for (let n = 0; n < size; n += chunk.length)
-        await w.write(chunk.subarray(0, Math.min(chunk.length, size - n)));
-      await w.close();
-      const r = (await rt.fs.read(ref)).getReader();
-      let pos = 0;
-      for (;;) {
-        const { done, value } = await r.read();
-        if (done) break;
-        for (let i = 0; i < value.length; i++)
-          if (value[i] !== chunk[pos++ % chunk.length])
-            throw Error("byte mismatch");
-      }
-      if (pos !== size) throw Error("wrong length");
-    },
-    { file, size },
-  );
-  console.log("PASS PB1 round trip", size);
-  writeFileSync(file, "1,2\n3,4\n");
+  await p.evaluate(async (size) => {
+    const ref = { root: "app", path: "roundtrip.bin" },
+      w = (await rt.fs.write(ref, { mode: "create" })).getWriter();
+    const chunk = new Uint8Array(1048576);
+    for (let i = 0; i < chunk.length; i++) chunk[i] = i % 251;
+    for (let n = 0; n < size; n += chunk.length)
+      await w.write(chunk.subarray(0, Math.min(chunk.length, size - n)));
+    await w.close();
+    const r = (await rt.fs.read(ref)).getReader();
+    let pos = 0;
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) break;
+      for (let i = 0; i < value.length; i++)
+        if (value[i] !== chunk[pos++ % chunk.length])
+          throw Error("byte mismatch");
+    }
+    if (pos !== size) throw Error("wrong length");
+  }, size);
+  console.log("PASS PB2 round trip", size);
   const p2 = await site(origins[1]);
-  const ticket = await p.evaluate(async (file) => {
-    const sessionId = window.lastSession;
-    return (
-      await window.testTransport({
-        id: crypto.randomUUID(),
-        op: "fs.read.open",
-        sessionId,
-        params: { ref: { path: file } },
-      })
-    ).result;
-  }, file);
+  const issue = () =>
+    p.evaluate(
+      async () =>
+        (
+          await window.testTransport({
+            id: crypto.randomUUID(),
+            op: "session.mux.open",
+            sessionId: window.lastSession,
+            params: {},
+          })
+        ).result,
+    );
+  const ticket = await issue();
   assert.ok(ticket?.ticket);
   const probe = async (page, t) =>
     page.evaluate(
@@ -136,18 +133,7 @@ try {
       t,
     );
   assert.equal(await probe(p2, ticket), false);
-  const valid = await p.evaluate(
-    async (file) =>
-      (
-        await window.testTransport({
-          id: crypto.randomUUID(),
-          op: "fs.read.open",
-          sessionId: window.lastSession,
-          params: { ref: { path: file } },
-        })
-      ).result,
-    file,
-  );
+  const valid = await issue();
   assert.equal(await probe(p, valid), true);
   assert.equal(await probe(p, valid), false);
   console.log("PASS wrong WebSocket origin and ticket replay denied");
@@ -226,7 +212,9 @@ try {
     const controller = new AbortController();
     const { signal } = controller;
     const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-    const events = rt.fs.watch({ path }, { signal })[Symbol.asyncIterator]();
+    const events = rt.fs
+      .watch({ root: "app", path }, { signal })
+      [Symbol.asyncIterator]();
     const changed = events.next();
     let output = "";
     const stream = (async () => {
@@ -248,7 +236,7 @@ try {
     await delay(5000);
     removeEventListener("message", listen);
     await term.write("echo WAKE_UP & exit\r");
-    const ref = { path: path + "\\new.txt" };
+    const ref = { root: "app", path: "new.txt" };
     const writer = (await rt.fs.write(ref, { mode: "create" })).getWriter();
     await writer.close();
     const event = await Promise.race([changed, delay(4000).then(() => null)]);
@@ -360,7 +348,7 @@ try {
   );
   await p2.evaluate((path) => {
     window.waiting = rt.fs
-      .watch({ path })
+      .watch({ root: "app", path })
       [Symbol.asyncIterator]()
       .next()
       .catch((e) => e.code);

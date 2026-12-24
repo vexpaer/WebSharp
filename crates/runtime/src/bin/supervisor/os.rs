@@ -199,3 +199,72 @@ pub fn move_new(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
 pub fn local_document(url: &url::Url) -> bool {
     websharp::identity::is_valid_local_document(url)
 }
+
+use std::path::Path;
+#[cfg(windows)]
+pub(super) type FileIdentity = (u32, u32, u32);
+#[cfg(unix)]
+pub(super) type FileIdentity = (u64, u64);
+
+pub(super) struct InspectedMeta {
+    pub is_dir: bool,
+    pub identity: FileIdentity,
+    pub nlink: u64,
+}
+
+#[cfg(windows)]
+pub(super) fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the file owns a valid handle and info is an initialized out buffer.
+    ensure!(
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0,
+        "IO_ERROR"
+    );
+    ensure!(
+        info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "DENIED"
+    );
+    Ok((
+        file,
+        InspectedMeta {
+            is_dir: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
+            identity: (
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            ),
+            nlink: info.nNumberOfLinks as u64,
+        },
+    ))
+}
+
+#[cfg(unix)]
+pub(super) fn inspect(path: &Path) -> Result<(File, InspectedMeta)> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let lmeta = fs::symlink_metadata(path)?;
+    ensure!(!lmeta.file_type().is_symlink(), "DENIED");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    let fmeta = file.metadata()?;
+    ensure!(
+        (fmeta.dev(), fmeta.ino()) == (lmeta.dev(), lmeta.ino()),
+        "REVOKED"
+    );
+    Ok((
+        file,
+        InspectedMeta {
+            is_dir: fmeta.is_dir(),
+            identity: (fmeta.dev(), fmeta.ino()),
+            nlink: fmeta.nlink(),
+        },
+    ))
+}

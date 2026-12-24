@@ -26,13 +26,27 @@ export function bridgeName() {
     : "websharp.web";
 }
 
-export function openConsent(windowId: number) {
-  if (typeof chrome.action?.openPopup !== "function") {
-    return Promise.reject(Error("CONSENT_POPUP_UNAVAILABLE"));
+// Chromium may reject a new popup while the previous one is closing.
+// Retry only presentation, never an authorization decision or an operation.
+export async function openConsent(
+  windowId: number,
+  stillPending: () => Promise<boolean>,
+) {
+  if (typeof chrome.action?.openPopup !== "function") return false;
+  const delays = usesIsolatedDocToken ? [0] : [0, 80, 180, 320];
+  for (const delay of delays) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (!(await stillPending())) return false;
+    try {
+      await chrome.action.openPopup(
+        usesIsolatedDocToken ? undefined : { windowId },
+      );
+      return true;
+    } catch {
+      // The badge remains available if the browser requires an explicit click.
+    }
   }
-  return chrome.action.openPopup(
-    usesIsolatedDocToken ? undefined : { windowId },
-  );
+  return false;
 }
 
 export async function current(tabId: number) {

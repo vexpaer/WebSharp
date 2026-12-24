@@ -10,7 +10,7 @@
       "maxLength": 128
     },
     "v": {
-      "const": 2
+      "const": 3
     },
     "type": {
       "const": "request"
@@ -26,18 +26,26 @@
     },
     "op": {
       "oneOf": [
-        { "const": "session.probe", "x-permission": "session" },
-        { "const": "session.open", "x-permission": "session" },
-        { "const": "session.mux.open", "x-permission": "session" },
-        { "const": "session.info", "x-permission": "session" },
         {
-          "const": "session.close",
-          "x-permission": "session",
-          "x-updates-status": true
+          "const": "session.probe",
+          "x-mobile": "both",
+          "x-permission": "session"
         },
         {
-          "const": "proc.start",
-          "x-permission": "programs",
+          "const": "session.open",
+          "x-mobile": "both",
+          "x-permission": "session"
+        },
+        { "const": "session.mux.open", "x-permission": "session" },
+        {
+          "const": "session.info",
+          "x-mobile": "both",
+          "x-permission": "session"
+        },
+        {
+          "const": "session.close",
+          "x-mobile": "both",
+          "x-permission": "session",
           "x-updates-status": true
         },
         {
@@ -77,10 +85,15 @@
           "x-gesture": true,
           "x-updates-status": true
         },
-        { "const": "fs.open", "x-permission": "files", "x-remember": true },
-        { "const": "fs.readAt", "x-permission": "files" },
-        { "const": "fs.writeAt", "x-permission": "files" },
-        { "const": "fs.close", "x-permission": "files" },
+        {
+          "const": "fs.open",
+          "x-mobile": "both",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        { "const": "fs.readAt", "x-mobile": "both", "x-permission": "files" },
+        { "const": "fs.writeAt", "x-mobile": "both", "x-permission": "files" },
+        { "const": "fs.close", "x-mobile": "both", "x-permission": "files" },
         {
           "const": "fs.read.open",
           "x-permission": "files",
@@ -91,11 +104,26 @@
           "x-permission": "files",
           "x-remember": true
         },
-        { "const": "fs.list", "x-permission": "files", "x-remember": true },
-        { "const": "fs.stat", "x-permission": "files", "x-remember": true },
-        { "const": "fs.mkdir", "x-permission": "files", "x-remember": true },
+        {
+          "const": "fs.list",
+          "x-mobile": "both",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        {
+          "const": "fs.stat",
+          "x-mobile": "both",
+          "x-permission": "files",
+          "x-remember": true
+        },
+        {
+          "const": "fs.mkdir",
+          "x-mobile": "both",
+          "x-permission": "files",
+          "x-remember": true
+        },
         { "const": "fs.move", "x-permission": "files" },
-        { "const": "fs.remove", "x-permission": "files" },
+        { "const": "fs.remove", "x-mobile": "both", "x-permission": "files" },
         {
           "const": "fs.watch.subscribe",
           "x-permission": "monitor",
@@ -136,16 +164,19 @@
         },
         {
           "const": "artifact.ensure",
+          "x-mobile": "android",
           "x-permission": "network",
           "x-remember": true
         },
         {
           "const": "artifact.remove",
+          "x-mobile": "android",
           "x-permission": "files",
           "x-remember": true
         },
         {
           "const": "artifact.list",
+          "x-mobile": "android",
           "x-permission": "files",
           "x-remember": true
         }

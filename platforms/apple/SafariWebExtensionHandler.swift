@@ -3,11 +3,10 @@ import SafariServices
 
 /// Shared Safari Web Extension native messaging handler for macOS and iOS.
 ///
-/// - On **macOS**: forwards length-prefixed Protocol v2 frames to `websharp-host --safari dev.websharp.runtime.SafariExtension`
+/// - On **macOS**: forwards length-prefixed protocol frames to `websharp-host --safari dev.websharp.runtime.SafariExtension`
 ///   (which connects to the local Rust `supervisor` over a 0600 Unix Domain Socket).
 /// - On **iOS**: evaluates requests directly inside the embedded Rust `MobileRuntime`
-///   (App Group container + Document Picker Security-Scoped Bookmarks + optional
-///   encrypted Desktop Relay).
+///   in the App Group container. The Rust core advertises the implemented subset.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let appGroupId = "group.dev.websharp.runtime"
     private static let safariBundleId = "dev.websharp.runtime.SafariExtension"

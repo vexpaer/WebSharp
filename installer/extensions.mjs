@@ -10,6 +10,9 @@ import {
   readdirSync,
 } from "node:fs";
 
+export const firefoxId = "websharp@vexpaer.com";
+export const safariId = "dev.websharp.runtime.SafariExtension";
+
 /** Computes the deterministic 32-char a..p Chromium extension ID from a base64 SPKI DER public key. */
 export function chromiumExtensionId(base64Key) {
   const digest = createHash("sha256")
@@ -73,7 +76,7 @@ export async function buildExtensions() {
   ffManifest.background = { scripts: ["worker.js"] };
   ffManifest.browser_specific_settings = {
     gecko: {
-      id: "websharp@vexpaer.com",
+      id: firefoxId,
       strict_min_version: "140.0",
       data_collection_permissions: { required: ["none"] },
     },
@@ -142,10 +145,10 @@ export async function buildExtensions() {
       origin: `chrome-extension://${chromiumExtensionId(keys.Opera)}/`,
     },
     firefox: {
-      addonId: "websharp@vexpaer.com",
+      addonId: firefoxId,
     },
     safari: {
-      bundleId: "dev.websharp.runtime.SafariExtension",
+      bundleId: safariId,
     },
   };
   writeFileSync("dist/extension-ids.json", JSON.stringify(browserIds, null, 2));

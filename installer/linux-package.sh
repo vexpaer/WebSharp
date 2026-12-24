@@ -23,9 +23,6 @@ mkdir -p "${PKG_ROOT}/DEBIAN" \
 for bin in websharp supervisor websharp-host websharp-manager; do
   install -m 755 "${REPO_ROOT}/target/release/${bin}" "${PKG_ROOT}/usr/lib/websharp/bin/${bin}"
 done
-if [[ -f "${REPO_ROOT}/target/release/websharp-backend" ]]; then
-  install -m 755 "${REPO_ROOT}/target/release/websharp-backend" "${PKG_ROOT}/usr/lib/websharp/bin/websharp-backend"
-fi
 
 ln -sf /usr/lib/websharp/bin/websharp "${PKG_ROOT}/usr/bin/websharp"
 ln -sf /usr/lib/websharp/bin/websharp-manager "${PKG_ROOT}/usr/bin/websharp-manager"

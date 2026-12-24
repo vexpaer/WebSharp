@@ -47,9 +47,7 @@ if (self === top && siteKey(location.href) && !scope.websharpInjected) {
   }
   function checkStaticMeta() {
     if (announcedSignal) return;
-    if (
-      document.querySelector('meta[name="websharp"], meta[name="websharp"]')
-    ) {
+    if (document.querySelector('meta[name="websharp"]')) {
       reportSignal("meta");
     }
   }

@@ -16,12 +16,11 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.2";
+    internal const string Version = "0.1.3";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
     internal const string RunValueName = "WebSharp Supervisor";
-    internal const string StudioUrl = "https://vexpaer.github.io/websharp-studio/";
     internal const string ReleasesLatestApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest";
     internal const string ReleasesLatestPage = "https://github.com/vexpaer/WebSharp/releases/latest";
 
@@ -424,7 +423,7 @@ internal sealed class Runtime {
                 }
                 if (!File.Exists(Path.Combine(dest, "manifest.json"))) throw new IOException(L("扩展包不完整", "Extension package is incomplete."));
             }
-            foreach (var exe in new[] { "supervisor", "websharp-host", "websharp-backend", "websharp" })
+            foreach (var exe in new[] { "supervisor", "websharp-host", "websharp" })
                 Save(Bin(exe), Bytes(zip.GetEntry("bin/" + exe + ".exe")));
             foreach (var script in new[] { "Start.ps1", "Uninstall.ps1" })
                 Save(Path.Combine(root, script), Bytes(zip.GetEntry(script)));
@@ -610,7 +609,11 @@ internal sealed class Runtime {
 
     internal void Start() {
         if (Doctor()) return;
-        using (Process.Start(new ProcessStartInfo(Bin("supervisor")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.Combine(root, "bin") })) { }
+        // The background runtime must not keep the launcher's standard handles open.
+        using (Process.Start(new ProcessStartInfo(Bin("supervisor")) {
+            UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.Combine(root, "bin")
+        })) { }
         for (int i = 0; i < 30; i++) {
             System.Threading.Thread.Sleep(250);
             if (Doctor()) return;
@@ -650,7 +653,7 @@ internal sealed class Runtime {
         }
 
         foreach (var file in new[] {
-            @"bin\websharp.exe", @"bin\websharp-host.exe", @"bin\supervisor.exe", @"bin\websharp-backend.exe",
+            @"bin\websharp.exe", @"bin\websharp-host.exe", @"bin\supervisor.exe",
             "Start.ps1", "Uninstall.ps1"
         }) {
             var p = Path.Combine(root, file);

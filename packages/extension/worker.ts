@@ -63,6 +63,8 @@ function clearTabSignal(tabId: number) {
   }
 }
 type Challenge = {
+  review?: { full: boolean };
+  sandboxMode: "sandbox" | "unsandboxed";
   background?: boolean;
   canRemember: boolean;
   category: string;
@@ -99,8 +101,12 @@ function native() {
             m.error.message !== m.error?.code
               ? m.error.message
               : undefined,
-          challenge:
-            m.error?.code === "PERMISSION_REQUIRED" ? m.error : undefined,
+          challenge: [
+            "PERMISSION_REQUIRED",
+            "IDENTITY_REVIEW_REQUIRED",
+          ].includes(m.error?.code)
+            ? m.error
+            : undefined,
         }),
       );
   });
@@ -137,11 +143,7 @@ function native() {
   const ready = credentials
     .then((c) => send("hello", {}, c))
     .then((r) => {
-      const supported =
-        typeof r.minProtocol === "number" && typeof r.maxProtocol === "number"
-          ? protocolVersion >= r.minProtocol && protocolVersion <= r.maxProtocol
-          : r.protocol === protocolVersion;
-      if (!supported) throw Error("VERSION_MISMATCH");
+      if (r.protocol !== protocolVersion) throw Error("VERSION_MISMATCH");
     });
   void ready.catch(() => {});
   return {
@@ -163,7 +165,7 @@ type Prompt = {
   frame: Frame;
   op: string;
   params: unknown;
-  challenge: Challenge;
+  challenge: Challenge | null;
   panel?: chrome.runtime.Port;
   expiry: number;
   finish: (decision: string) => void;
@@ -254,15 +256,6 @@ async function checkHealth() {
     paint();
   }
 }
-function startup() {
-  void chrome.alarms.create("health", { periodInMinutes: 1 });
-  void checkHealth();
-}
-chrome.runtime.onStartup.addListener(startup);
-chrome.runtime.onInstalled.addListener(startup);
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "health") void checkHealth();
-});
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   for (const p of prompts.values())
     if (p.frame.tabId !== tabId) p.finish("cancel");
@@ -292,7 +285,7 @@ async function promptUser(
   op: string,
   params: unknown,
   signal: AbortSignal,
-  challenge: Challenge,
+  challenge: Challenge | null,
 ) {
   if (signal.aborted) throw Error("CANCELLED");
   const tab = await chrome.tabs.get(frame.tabId);
@@ -337,13 +330,20 @@ async function promptUser(
     const tabId = frame.tabId;
     await chrome.action.setPopup({ tabId, popup: "trust.html#" + key });
     if (prompts.has(key)) {
-      try {
-        await openConsent(tab.windowId);
-      } catch {
-        // Some browsers require a click on the toolbar action.
-        if (prompts.has(key))
-          await chrome.action.setBadgeText({ tabId, text: "?" });
-      }
+      const opened = await openConsent(tab.windowId, async () => {
+        if (!prompts.has(key) || p.panel || signal.aborted) return false;
+        await fresh(frame);
+        const currentTab = await chrome.tabs.get(tabId);
+        if (
+          !currentTab.active ||
+          currentTab.windowId !== tab.windowId ||
+          !(await chrome.windows.get(tab.windowId)).focused
+        )
+          throw Error("INACTIVE_TAB");
+        return prompts.has(key) && !p.panel && !signal.aborted;
+      });
+      if (!opened && prompts.has(key) && !p.panel)
+        await chrome.action.setBadgeText({ tabId, text: "?" });
     }
   } catch {
     cancel();
@@ -372,16 +372,26 @@ function connectPanel(port: chrome.runtime.Port) {
   p.panel = port;
   port.onDisconnect.addListener(() => p.finish("cancel"));
   port.onMessage.addListener((choice) => {
-    if (Date.now() <= p.expiry && ["once", "always", "deny"].includes(choice))
-      p.finish(choice);
+    const choices = !p.challenge
+      ? ["close"]
+      : p.challenge.review
+        ? ["keep", "fresh", "reject"]
+        : ["once", "always", "deny"];
+    if (Date.now() <= p.expiry && choices.includes(choice)) p.finish(choice);
   });
+  if (!p.challenge) {
+    port.postMessage({ origin: p.frame.origin, invalidSignature: true });
+    return;
+  }
   port.postMessage({
     origin: p.frame.origin,
     op: p.op,
     params: p.params,
+    review: p.challenge.review,
     canRemember: p.challenge.canRemember,
     category: p.challenge.category,
     background: p.challenge.background,
+    sandboxMode: p.challenge.sandboxMode,
     identity: p.challenge.identity,
   });
 }
@@ -405,6 +415,7 @@ chrome.runtime.onConnect.addListener((port) => {
     opening = undefined;
     if (!closed) port.postMessage({ bridge: "websharp.state", refresh });
   }
+  let warnedInvalidSignature = false;
   const peer = { origin, grantOrigin: undefined as string | undefined, reset };
   peers.set(doc, peer);
   port.onDisconnect.addListener(() => {
@@ -413,11 +424,13 @@ chrome.runtime.onConnect.addListener((port) => {
     peers.delete(doc);
   });
   function rememberIdentity(info: any) {
-    const id = info?.identity;
-    if (id?.mode === "signed" && id.fingerprint && id.appId) {
-      peer.grantOrigin = `signed:${id.fingerprint}:${id.appId}`;
-    } else if (id) {
-      peer.grantOrigin = origin;
+    // Only the runtime resolves a disk path to a verified grant.
+    if (
+      typeof info?.grantOrigin === "string" &&
+      peer.grantOrigin !== info.grantOrigin
+    ) {
+      peer.grantOrigin = info.grantOrigin;
+      if (sessionId) statusChanged();
     }
   }
   async function open() {
@@ -437,12 +450,6 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     host ??= native();
     const id = await host.call("session.open", {}, frame);
-    if (origin.startsWith("file:")) {
-      void host
-        .call("session.info", {}, { sessionId: id })
-        .then(rememberIdentity)
-        .catch(() => {});
-    }
     statusChanged();
     return id;
   }
@@ -479,7 +486,7 @@ chrome.runtime.onConnect.addListener((port) => {
             {},
             { origin: frame.origin },
           );
-          rememberIdentity(result);
+          if (!sessionId) rememberIdentity(result);
           reply({
             ok: true,
             result: {
@@ -506,6 +513,13 @@ chrome.runtime.onConnect.addListener((port) => {
         recordTabSignal(frame.tabId, frame.origin, "probed");
         opening ??= open()
           .catch((e) => {
+            if (e.message === "SIGNATURE_INVALID" && !warnedInvalidSignature) {
+              warnedInvalidSignature = true;
+              // Informational only: the rejected session can never be resumed.
+              void promptUser(frame, m.op, {}, ctl.signal, null).catch(
+                () => {},
+              );
+            }
             if (!sessionId) {
               host?.end();
               host = undefined;
@@ -572,13 +586,9 @@ chrome.runtime.onConnect.addListener((port) => {
           if (decision || spec["x-updates-status"]) statusChanged();
         }
       };
-      try {
-        result = await invoke();
-      } catch (e) {
-        const challenge = (e as { challenge?: Challenge }).challenge;
-        if (!challenge?.revision) throw e;
+      const ask = async (challenge: Challenge) => {
         port.postMessage({ bridge: "websharp.pending", id: m.id });
-        const decision = await promptUser(
+        const choice = await promptUser(
           frame,
           m.op,
           m.params,
@@ -588,7 +598,32 @@ chrome.runtime.onConnect.addListener((port) => {
         await valid();
         if (h !== host || meta.sessionId !== sessionId)
           throw Error("SESSION_EXPIRED");
-        result = await invoke(decision, challenge.revision);
+        return choice;
+      };
+      // Both challenges precede execution. Never replay a completed operation.
+      const request = async () => {
+        try {
+          return await invoke();
+        } catch (e) {
+          const c = (e as { challenge?: Challenge }).challenge;
+          if (!c?.review || !c.revision) throw e;
+          const choice = await ask(c);
+          await h.call(
+            "grant.review",
+            { choice },
+            { sessionId: meta.sessionId, revision: c.revision },
+          );
+          if (choice === "reject") throw Error("DENIED");
+          await valid();
+          return invoke();
+        }
+      };
+      try {
+        result = await request();
+      } catch (e) {
+        const c = (e as { challenge?: Challenge }).challenge;
+        if (!c?.revision || c.review) throw e;
+        result = await invoke(await ask(c), c.revision);
       }
       if (m.op === "session.info") rememberIdentity(result);
       if (m.op === "session.close") {
@@ -671,7 +706,16 @@ async function ui(m: any) {
   if (m.op === "tab.status") {
     const tabId = typeof m.tabId === "number" ? m.tabId : -1;
     const info = tabId >= 0 ? tabPresence.get(tabId) : undefined;
+    // An earlier tab can still run the old version of a replaced HTML file.
+    let grantOrigin: string | undefined;
+    if (info?.origin.startsWith("file:")) {
+      const frame = await current(tabId);
+      const peer = peers.get(frame.doc);
+      if (frame.origin === info.origin && peer?.origin === frame.origin)
+        grantOrigin = peer.grantOrigin;
+    }
     return {
+      grantOrigin,
       detected: !!info,
       signal: info?.signal ?? "none",
       origin: info?.origin ?? "",
