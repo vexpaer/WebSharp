@@ -1096,14 +1096,14 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
   }
 });
 
-test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resident Computer Use, and GPT OAuth", () => {
+test("Web# 0.1.1: branding, version alignment, Material 3 Expressive Windows Runtime Manager, and zero-XPI Firefox bridge", () => {
   const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
   assert.equal(pkg.name, "@websharp/sdk");
-  assert.equal(pkg.version, "0.1.0");
+  assert.equal(pkg.version, "0.1.1");
 
   const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
   assert.match(cargoToml, /^name\s*=\s*"websharp"/m);
-  assert.match(cargoToml, /^version\s*=\s*"0\.1\.0"/m);
+  assert.match(cargoToml, /^version\s*=\s*"0\.1\.1"/m);
 
   for (const mfPath of [
     "packages/extension/manifest.json",
@@ -1113,23 +1113,23 @@ test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resi
   ]) {
     const mf = JSON.parse(readFileSync(mfPath, "utf8"));
     assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.1.0", `${mfPath} version must be 0.1.0`);
+    assert.equal(mf.version, "0.1.1", `${mfPath} version must be 0.1.1`);
   }
 
-  // Windows installer: OS-language auto-switch, Open Extensions Page button, C# 5.0 syntax
+  // Windows Runtime Manager: WebView2 M3E UI, OS-language auto-switch, zero-XPI Firefox bridge, strict C# 5.0
   const setupCs = readFileSync("installer/Setup.cs", "utf8");
   const runtimeCs = readFileSync("installer/Runtime.cs", "utf8");
+  const webView2HostCs = readFileSync("installer/WebView2Host.cs", "utf8");
+  const managerUiHtml = readFileSync("installer/manager-ui.html", "utf8");
+
   assert.match(setupCs, /CultureInfo\.CurrentUICulture/);
   assert.match(runtimeCs, /CultureInfo\.CurrentUICulture/);
+  assert.match(runtimeCs, /internal const string Version = "0\.1\.1";/);
   assert.match(setupCs, /OpenExtensionsPage/);
-  assert.match(setupCs, /打开插件管理页面/);
-  assert.match(setupCs, /Open Extensions Page/);
-  assert.ok(
-    !setupCs.includes('"复制地址"') &&
-      !setupCs.includes('"打开浏览器"') &&
-      !setupCs.includes('"Open Browser"'),
-    "Legacy Copy Link and Open Browser buttons must be removed from Setup.cs",
-  );
+  assert.match(setupCs, /WebView2Host/);
+  assert.match(runtimeCs, /SetBrowserBridge/);
+  assert.match(runtimeCs, /SetIdleSleep/);
+  assert.match(runtimeCs, /Uninstall\(/);
   for (const pageUrl of [
     "edge://extensions",
     "about:addons",
@@ -1137,13 +1137,25 @@ test("Web# 0.1.0: branding, version alignment, bilingual Windows installer, resi
     "chrome://extensions",
   ]) {
     assert.ok(
-      setupCs.includes(pageUrl),
-      `Setup.cs missing browser extensions URL: ${pageUrl}`,
+      runtimeCs.includes(pageUrl),
+      `Runtime.cs missing browser extensions URL: ${pageUrl}`,
     );
   }
+  // Offline M3 Expressive UI must have zero external CDN scripts or stylesheets
+  assert.ok(
+    !managerUiHtml.includes("https://") && !managerUiHtml.includes("http://"),
+    "installer/manager-ui.html must be 100% offline with zero external URLs",
+  );
+  assert.ok(
+    managerUiHtml.includes("SHAPE_COOKIE_12") &&
+      managerUiHtml.includes("idleSleep") &&
+      managerUiHtml.includes("loginAutoStart"),
+    "installer/manager-ui.html must include M3E 12-petal badge and plain-language settings",
+  );
   for (const [label, src] of [
     ["Setup.cs", setupCs],
     ["Runtime.cs", runtimeCs],
+    ["WebView2Host.cs", webView2HostCs],
   ]) {
     assert.ok(
       !src.includes('$"'),

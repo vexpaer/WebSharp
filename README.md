@@ -1,8 +1,8 @@
 # Web#
 
-**Web# 0.1.0** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
+**Web# 0.1.1** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
 
-0.1.0 统一全栈 Web# 原生标识（`websharp.*` 协议信封、`dev.websharp.runtime` 本机主机、`websharp@vexpaer.com` Firefox 扩展 ID、`@websharp/sdk`），支持扩展三态自动页面感知与离线运行时下载引导、Codex 风格 `/cu` 原生桌面自动化、Web# Studio 全套单文件应用（含 Illustrator 矢量编辑器、Prompt Notebook 与升级版 Agent，独立仓见 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio)），并附带开发者迁移指南、AI Skill 与最小单文件模板。
+0.1.1 升级 Windows 端为全新 **Material 3 Expressive Runtime 管理器**（零托盘常驻、按需唤醒与空闲自动休眠、一键安装/更新/卸载、Firefox 零 `.xpi` 即时桥接），保持全栈 Web# 原生标识（`websharp.*`、`dev.websharp.runtime`、`websharp@vexpaer.com`、`@websharp/sdk`）、扩展三态页面感知，以及独立仓库 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio) 里的全套单文件 Studio 应用与开发者迁移指南 / AI Skill / 最小模板。
 
 > **十年向后兼容与版本规则**：底层通信协议信封（`websharp.*`）、本机主机 ID（`dev.websharp.runtime`）、Firefox 扩展 ID（`websharp@vexpaer.com`）与包名 `@websharp/sdk` 自 `0.1.0` 起长期保持稳定；项目版本统一从 **`0.1.0`** 起步，后续每次发布/改动均按 **`0.1.(i+1)`** 顺序递增（`0.1.0` → `0.1.1` → `0.1.2` → …），详见 [CONTRIBUTING.md](CONTRIBUTING.md#3-versioning-policy--版本管理规则)。
 

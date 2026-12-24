@@ -24,7 +24,7 @@ try {
     $writer.Write([int]22)
     $writer.Write($png)
 } finally { $writer.Dispose() }
-$flags=@('/nologo','/platform:x64','/codepage:65001','/optimize+',"/win32icon:$icon","/resource:$payload,payload",'/r:System.IO.Compression.dll','/r:System.Web.Extensions.dll','installer\Setup.cs','installer\Runtime.cs')
+$flags=@('/nologo','/platform:x64','/codepage:65001','/optimize+',"/win32icon:$icon","/resource:$payload,payload",'/resource:installer\manager-ui.html,manager_ui','/r:System.IO.Compression.dll','/r:System.Web.Extensions.dll','installer\Setup.cs','installer\Runtime.cs','installer\WebView2Host.cs')
 Write-Host 'Compiling WebSharp-Setup.exe'
 & $compiler /target:winexe /out:release\WebSharp-Setup.exe @flags
 if ($LASTEXITCODE) {throw 'Setup compile failed'}

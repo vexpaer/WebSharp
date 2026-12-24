@@ -32,7 +32,7 @@ try {
     versions: {
       node: process.version,
       rust: execFileSync("rustc", ["-V"]).toString().trim(),
-      runtime: "0.1.0",
+      runtime: "0.1.1",
     },
     workload:
       "Native Host session.info round trip (local pipe and Node caller)",

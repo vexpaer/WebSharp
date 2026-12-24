@@ -1,0 +1,1298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Web#</title>
+  <style>
+    :root {
+      --bg: #F8F7FC;
+      --surface-low: #F1EFFA;
+      --surface-card: #FFFFFF;
+      --surface-mid: #E8E5F5;
+      --tonal: #EAE6FF;
+      --tonal-strong: #DDD7FF;
+      --primary: #5648D8;
+      --on-primary: #FFFFFF;
+      --fg: #1B1B24;
+      --muted: #5F5E70;
+      --border: rgba(27, 27, 36, 0.09);
+      --shadow: 0 12px 32px rgba(27, 27, 36, 0.14);
+      --success: #0F6E42;
+      --success-bg: #D1F2DF;
+      --success-petal: #AEEAC8;
+      --success-ring: rgba(15, 110, 66, 0.24);
+      --warn: #8F5400;
+      --warn-bg: #FDECC8;
+      --warn-petal: #FADBA0;
+      --warn-ring: rgba(143, 84, 0, 0.24);
+      --err: #BA1A1A;
+      --err-bg: #FFDAD6;
+      --off-petal: #DFDCEB;
+      --off-ring: rgba(95, 94, 112, 0.18);
+      --upd-petal: #CFC7FF;
+      --upd-ring: rgba(86, 72, 216, 0.30);
+      --spring: cubic-bezier(0.22, 1.32, 0.36, 1);
+      --ease: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    html.dark {
+      --bg: #13131A;
+      --surface-low: #1B1B25;
+      --surface-card: #16161F;
+      --surface-mid: #272636;
+      --tonal: #232040;
+      --tonal-strong: #342E63;
+      --primary: #C6BFFF;
+      --on-primary: #211866;
+      --fg: #ECEBF5;
+      --muted: #A4A2B8;
+      --border: rgba(236, 235, 245, 0.10);
+      --shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+      --success: #7AE8B0;
+      --success-bg: #143626;
+      --success-petal: #1D4F37;
+      --success-ring: rgba(122, 232, 176, 0.28);
+      --warn: #F7C873;
+      --warn-bg: #3A2A11;
+      --warn-petal: #4D3714;
+      --warn-ring: rgba(247, 200, 115, 0.28);
+      --err: #FFB4AB;
+      --err-bg: #4A1919;
+      --off-petal: #2A293A;
+      --off-ring: rgba(164, 162, 184, 0.22);
+      --upd-petal: #38326B;
+      --upd-ring: rgba(198, 191, 255, 0.34);
+    }
+
+    * { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--surface-card);
+      color: var(--fg);
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      font: inherit;
+      border: none;
+      background: none;
+      color: inherit;
+      cursor: pointer;
+      outline: none;
+      padding: 0;
+    }
+    button:disabled { opacity: 0.42; cursor: default; pointer-events: none; }
+
+    .app {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      background: var(--surface-card);
+    }
+
+    /* Left M3 Expressive Navigation Rail */
+    .rail {
+      width: 168px;
+      flex-shrink: 0;
+      background: var(--surface-low);
+      border-right: 1px solid var(--border);
+      padding: 16px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 2px 8px 10px;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .nav-btn {
+      width: 100%;
+      text-align: left;
+    }
+    .nav-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 9999px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      transition: background-color 180ms var(--ease), color 180ms var(--ease), transform 220ms var(--spring), border-radius 220ms var(--spring);
+    }
+    .nav-btn:hover .nav-pill {
+      background: var(--surface-mid);
+      color: var(--fg);
+    }
+    .nav-btn:active .nav-pill {
+      transform: scale(0.95);
+      border-radius: 16px;
+    }
+    .nav-btn[aria-current="page"] .nav-pill {
+      background: var(--tonal-strong);
+      color: var(--fg);
+      font-weight: 600;
+    }
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .nav-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      background: var(--primary);
+    }
+
+    .studio-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: 9999px;
+      background: var(--surface-mid);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 500;
+      transition: border-radius 220ms var(--spring), transform 180ms var(--spring), opacity 150ms ease;
+    }
+    .studio-btn:hover { border-radius: 16px; transform: translateY(-1px); }
+    .studio-btn:active { border-radius: 12px; transform: scale(0.97); }
+
+    /* Main Content Canvas */
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 24px 28px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .main::-webkit-scrollbar { width: 6px; }
+    .main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+
+    .view {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      animation: m3Enter 220ms var(--spring);
+    }
+    @keyframes m3Enter {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* M3 Expressive Buttons (pill -> squircle spring morph) */
+    .m3-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: 9999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 9px 16px;
+      white-space: nowrap;
+      transition: border-radius 220ms var(--spring), transform 180ms var(--spring), background-color 160ms ease, opacity 150ms ease;
+    }
+    .m3-btn:hover:not(:disabled) { border-radius: 16px; transform: translateY(-1px); }
+    .m3-btn:active:not(:disabled) { border-radius: 11px; transform: scale(0.96); }
+    .m3-btn.primary { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+    .m3-btn.lg { padding: 11px 24px; font-size: 13.5px; }
+    .m3-btn.tonal { background: var(--tonal-strong); color: var(--fg); font-weight: 600; }
+    .m3-btn.soft { background: var(--surface-mid); color: var(--fg); }
+    .hero:not(.off) .m3-btn.soft { background: var(--surface-card); color: var(--fg); }
+    .m3-btn.ghost { background: transparent; color: var(--muted); padding: 7px 11px; }
+    .m3-btn.ghost:hover:not(:disabled) { background: var(--surface-mid); color: var(--fg); }
+    .m3-btn.danger { background: var(--err-bg); color: var(--err); font-weight: 600; }
+    .m3-btn.sm { padding: 6px 12px; font-size: 12px; }
+
+    /* Hero Card */
+    .hero {
+      padding: 22px 24px;
+      border-radius: 28px;
+      background: var(--tonal);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      transition: background-color 240ms var(--ease);
+    }
+    .hero.off { background: var(--surface-low); }
+
+    .hero-head {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    /* Authentic Material 3 Expressive Morphing Scallop/Cookie Badge */
+    .m3-badge-wrap {
+      position: relative;
+      width: 64px;
+      height: 64px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .m3-badge-halo {
+      position: absolute;
+      inset: -4px;
+      border-radius: 9999px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .m3-badge-wrap.is-running .m3-badge-halo {
+      background: radial-gradient(circle, var(--success-ring) 0%, transparent 70%);
+      opacity: 1;
+      animation: m3Breathe 4.4s ease-in-out infinite;
+    }
+    .m3-badge-wrap.is-update .m3-badge-halo {
+      background: radial-gradient(circle, var(--upd-ring) 0%, transparent 70%);
+      opacity: 1;
+      animation: m3Breathe 3.2s ease-in-out infinite;
+    }
+    .m3-badge-shape {
+      width: 64px;
+      height: 64px;
+      display: block;
+      transform-origin: center center;
+      transition: transform 340ms var(--spring);
+    }
+    .m3-badge-wrap.is-running .m3-badge-shape {
+      animation: m3CookieOrbit 24s linear infinite;
+    }
+    .m3-badge-wrap.is-update .m3-badge-shape {
+      animation: m3CookieOrbit 16s linear infinite;
+    }
+    .m3-badge-wrap.is-busy .m3-badge-shape {
+      animation: m3CookieBusy 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+    .m3-badge-wrap.is-idle .m3-badge-shape {
+      animation: m3CloverFloat 5s ease-in-out infinite;
+    }
+    .m3-badge-glyph {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      pointer-events: none;
+      animation: m3GlyphPop 340ms var(--spring);
+    }
+    @keyframes m3CookieOrbit {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes m3CookieBusy {
+      0% { transform: rotate(0deg) scale(1); }
+      50% { transform: rotate(180deg) scale(1.06); }
+      100% { transform: rotate(360deg) scale(1); }
+    }
+    @keyframes m3CloverFloat {
+      0%, 100% { transform: scale(1) rotate(0deg); }
+      50% { transform: scale(1.035) rotate(4deg); }
+    }
+    @keyframes m3Breathe {
+      0%, 100% { transform: scale(0.95); opacity: 0.55; }
+      50% { transform: scale(1.1); opacity: 1; }
+    }
+    @keyframes m3GlyphPop {
+      from { transform: scale(0.72); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .hero-meta { min-width: 0; flex: 1; }
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .mono {
+      font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .sub-mono {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .ml-auto { margin-left: auto; }
+
+    /* M3 Expressive Wavy Progress Track */
+    .wave-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 9999px;
+      background: var(--surface-mid);
+      overflow: hidden;
+    }
+    .wave-fill {
+      height: 100%;
+      border-radius: 9999px;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        var(--primary) 0 10px,
+        color-mix(in srgb, var(--primary) 68%, var(--surface-card)) 10px 20px
+      );
+      background-size: 28px 28px;
+      animation: m3WaveMove 650ms linear infinite;
+      transition: width 220ms var(--ease);
+    }
+    @keyframes m3WaveMove {
+      from { background-position: 0 0; }
+      to { background-position: 28px 0; }
+    }
+
+    /* Update Banner */
+    .update-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 16px;
+      border-radius: 22px;
+      background: var(--tonal-strong);
+    }
+    .ver-tag {
+      padding: 2px 9px;
+      border-radius: 9999px;
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    /* Metric Grid */
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .metric {
+      padding: 14px 16px;
+      border-radius: 22px;
+      background: var(--surface-low);
+    }
+    .metric-label { font-size: 11.5px; color: var(--muted); }
+    .metric-val {
+      margin-top: 5px;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .link-btn {
+      margin-left: auto;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--primary);
+    }
+    .link-btn:hover { text-decoration: underline; }
+
+    /* Browser Rows */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .list { display: flex; flex-direction: column; gap: 9px; }
+    .browser-row {
+      padding: 12px 15px;
+      border-radius: 22px;
+      background: var(--surface-low);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .browser-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .browser-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 13px;
+      background: var(--tonal);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .browser-name { font-size: 13.5px; font-weight: 600; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--surface-mid);
+      color: var(--muted);
+    }
+    .pill.ok { background: var(--success-bg); color: var(--success); }
+    .browser-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* M3 Expressive Switch */
+    .m3-switch {
+      width: 48px;
+      height: 28px;
+      border-radius: 9999px;
+      position: relative;
+      flex-shrink: 0;
+      background: var(--surface-mid);
+      border: 1.5px solid var(--border);
+      transition: background-color 200ms var(--ease), border-color 200ms var(--ease);
+    }
+    .m3-switch[aria-checked="true"] {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+    .m3-thumb {
+      position: absolute;
+      top: 50%;
+      left: 5px;
+      width: 15px;
+      height: 15px;
+      border-radius: 9999px;
+      background: var(--muted);
+      transform: translateY(-50%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 250ms var(--spring), width 200ms var(--spring), height 200ms var(--spring), background-color 160ms ease;
+    }
+    .m3-switch[aria-checked="true"] .m3-thumb {
+      width: 21px;
+      height: 21px;
+      background: var(--on-primary);
+      transform: translate(17px, -50%);
+    }
+
+    /* Settings List */
+    .settings-card {
+      border-radius: 24px;
+      background: var(--surface-low);
+      overflow: visible;
+    }
+    .setting-row {
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .setting-row:last-child { border-bottom: none; }
+    .setting-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+
+    /* M3 Expressive Connected Segmented Group */
+    .m3-group {
+      display: inline-flex;
+      gap: 3px;
+    }
+    .m3-group button {
+      padding: 6px 13px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface-mid);
+      color: var(--muted);
+      border-radius: 8px;
+      transition: border-radius 220ms var(--spring), background-color 160ms ease, color 160ms ease;
+    }
+    .m3-group button:first-child { border-top-left-radius: 9999px; border-bottom-left-radius: 9999px; }
+    .m3-group button:last-child { border-top-right-radius: 9999px; border-bottom-right-radius: 9999px; }
+    .m3-group button[aria-pressed="true"] {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-radius: 9999px;
+      font-weight: 600;
+    }
+
+    /* Compact ? Tooltip Popover (hover + click) */
+    .help-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .help-trigger {
+      width: 19px;
+      height: 19px;
+      border-radius: 9999px;
+      background: var(--surface-mid);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 150ms ease, color 150ms ease, transform 180ms var(--spring);
+    }
+    .help-trigger:hover { color: var(--fg); transform: scale(1.08); }
+    .help-pop {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      width: 248px;
+      padding: 10px 13px;
+      border-radius: 16px;
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.5;
+      white-space: normal;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-4px) scale(0.96);
+      transition: opacity 150ms ease, transform 200ms var(--spring);
+      z-index: 50;
+    }
+    .help-wrap.pop-up .help-pop {
+      top: auto;
+      bottom: calc(100% + 8px);
+      transform: translateY(4px) scale(0.96);
+    }
+    .help-wrap:hover .help-pop,
+    .help-wrap:focus-within .help-pop,
+    .help-wrap.open .help-pop {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    /* Snackbar */
+    .snack {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 15px;
+      border-radius: 16px;
+      background: var(--surface-mid);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      animation: m3Enter 200ms var(--spring);
+    }
+    .snack.show { display: flex; }
+    .snack.err { background: var(--err-bg); color: var(--err); border-color: transparent; }
+    .snack-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Modal Dialog */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.45);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 340px;
+      padding: 22px 24px;
+      border-radius: 28px;
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      animation: m3Enter 220ms var(--spring);
+    }
+    .modal h3 { margin: 0; font-size: 17px; font-weight: 700; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 12.5px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .check-row input { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <div>
+        <div class="brand">
+          <div class="brand-mark">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4.5 7.5L8.2 16.5L12 9.5L15.8 16.5L19.5 7.5" stroke="var(--on-primary)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <span class="brand-name">Web#</span>
+        </div>
+        <nav class="nav" id="navRail" aria-label="Navigation"></nav>
+      </div>
+      <button type="button" id="btnStudio" class="studio-btn">
+        <span>Web# Studio</span>
+        <span>&#8599;</span>
+      </button>
+    </aside>
+
+    <main class="main">
+      <div id="viewRoot" class="view"></div>
+      <div id="snack" class="snack" role="status">
+        <span id="snackText" class="snack-text"></span>
+        <button type="button" id="snackClose" class="m3-btn ghost sm">OK</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="dialogWrap" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <h3 id="dlgTitle"></h3>
+        <label class="check-row">
+          <input type="checkbox" id="dlgKeep" checked />
+          <span id="dlgKeepLabel"></span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="dlgCancel" class="m3-btn soft"></button>
+        <button type="button" id="dlgConfirm" class="m3-btn danger"></button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const hasNative = !!(window.chrome && window.chrome.webview && window.chrome.webview.postMessage);
+    let rpcSeq = 0;
+    const pending = new Map();
+
+    const S = {
+      lang: (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
+      sysLang: (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
+      dark: window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
+      tab: "runtime",
+      installed: false,
+      running: false,
+      version: "0.1.1",
+      bundledVersion: "0.1.1",
+      latestVersion: "",
+      releaseUrl: "",
+      memoryMb: 0,
+      rootPath: "%LOCALAPPDATA%\\WebSharp",
+      busy: false,
+      progress: 0,
+      snack: "",
+      snackErr: false,
+      opts: {
+        loginAutoStart: false,
+        idleSleep: true,
+        langPref: "auto"
+      },
+      browsers: [
+        { id: "Firefox", name: "Firefox", detected: false, bridged: false },
+        { id: "Edge", name: "Edge", detected: false, bridged: false },
+        { id: "Chrome", name: "Chrome", detected: false, bridged: false },
+        { id: "Opera", name: "Opera", detected: false, bridged: false }
+      ]
+    };
+
+    function applyTheme() {
+      document.documentElement.classList.toggle("dark", !!S.dark);
+    }
+    applyTheme();
+
+    const t = (zh, en) => (S.lang === "zh" ? zh : en);
+
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // Mathematically generated Material 3 Expressive shapes (Cookie12Sided, Cookie8Sided, Clover4Leaf, Squircle)
+    function buildM3CookiePath(lobes, baseR, amp, fullness, rotDeg) {
+      const steps = lobes * 18;
+      const rot = (rotDeg || 0) * Math.PI / 180;
+      const pts = [];
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const raw = 0.5 * (1 + Math.cos(lobes * a));
+        // Broad rounded petals with soft M3 Expressive tucked valleys
+        const smooth = Math.pow(Math.sqrt(raw * raw + 0.004) - Math.sqrt(0.004), fullness);
+        const r = baseR + amp * smooth;
+        const x = 50 + r * Math.cos(a + rot);
+        const y = 50 + r * Math.sin(a + rot);
+        pts.push((i === 0 ? "M" : "L") + x.toFixed(2) + " " + y.toFixed(2));
+      }
+      return pts.join(" ") + " Z";
+    }
+
+    function buildSquirclePath(r, n) {
+      const steps = 96;
+      const pts = [];
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const x = 50 + r * Math.sign(ca) * Math.pow(Math.abs(ca), 2 / n);
+        const y = 50 + r * Math.sign(sa) * Math.pow(Math.abs(sa), 2 / n);
+        pts.push((i === 0 ? "M" : "L") + x.toFixed(2) + " " + y.toFixed(2));
+      }
+      return pts.join(" ") + " Z";
+    }
+
+    const SHAPE_COOKIE_12 = buildM3CookiePath(12, 37.6, 10.6, 0.48, -90);
+    const SHAPE_COOKIE_9  = buildM3CookiePath(9, 37.0, 11.2, 0.48, -90);
+    const SHAPE_CLOVER_4  = buildM3CookiePath(4, 34.5, 13.5, 0.48, 45);
+    const SHAPE_SQUIRCLE  = buildSquirclePath(44.5, 3.4);
+
+    function statusKind() {
+      if (!S.installed) return "uninstalled";
+      if (S.latestVersion && S.latestVersion !== S.version) return "update";
+      if (S.bundledVersion && S.version && S.bundledVersion !== S.version) return "update";
+      return S.running ? "running" : "idle";
+    }
+
+    function targetUpdateVersion() {
+      if (S.latestVersion && S.latestVersion !== S.version) return S.latestVersion;
+      if (S.bundledVersion && S.version && S.bundledVersion !== S.version) return S.bundledVersion;
+      return "";
+    }
+
+    function renderM3Badge() {
+      const kind = statusKind();
+      const cls = S.busy
+        ? "is-busy"
+        : kind === "running"
+          ? "is-running"
+          : kind === "update"
+            ? "is-update"
+            : kind === "idle"
+              ? "is-idle"
+              : "is-off";
+
+      let pathD = SHAPE_COOKIE_12;
+      let fill = "var(--success-petal)";
+      let fg = "var(--success)";
+      let glyph = `<path d="M6.2 12.6l3.8 3.8L18 8.2" stroke="${fg}" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+      if (kind === "uninstalled") {
+        pathD = SHAPE_SQUIRCLE;
+        fill = "var(--off-petal)";
+        fg = "var(--muted)";
+        glyph = `<path d="M12 6.8v10.4M6.8 12h10.4" stroke="${fg}" stroke-width="2.7" stroke-linecap="round"/>`;
+      } else if (kind === "idle") {
+        pathD = SHAPE_CLOVER_4;
+        fill = "var(--warn-petal)";
+        fg = "var(--warn)";
+        glyph = `<path d="M15.8 14A5.8 5.8 0 0 1 10 6.2a5.8 5.8 0 1 0 7.8 7.8z" stroke="${fg}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+      } else if (kind === "update") {
+        pathD = SHAPE_COOKIE_9;
+        fill = "var(--upd-petal)";
+        fg = "var(--primary)";
+        glyph = `<path d="M12 17V7M7.6 11.2L12 6.8l4.4 4.4" stroke="${fg}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+
+      if (S.busy) {
+        pathD = SHAPE_COOKIE_12;
+        fill = "var(--upd-petal)";
+        fg = "var(--primary)";
+        glyph = `<circle cx="12" cy="12" r="3.4" fill="${fg}"/>`;
+      }
+
+      return `<div class="m3-badge-wrap ${cls}">
+        <div class="m3-badge-halo"></div>
+        <svg viewBox="0 0 100 100" class="m3-badge-shape" aria-hidden="true">
+          <path d="${pathD}" fill="${fill}" />
+        </svg>
+        <svg viewBox="0 0 24 24" fill="none" class="m3-badge-glyph" style="width:27px;height:27px;" aria-hidden="true">${glyph}</svg>
+      </div>`;
+    }
+
+    function helpBtn(tip, popUp) {
+      return `<span class="help-wrap ${popUp ? "pop-up" : ""}">
+        <button type="button" class="help-trigger" aria-label="Info">?</button>
+        <span role="tooltip" class="help-pop">${esc(tip)}</span>
+      </span>`;
+    }
+
+    function m3Switch(attr, checked, disabled) {
+      const checkSvg = checked
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>`
+        : "";
+      return `<button type="button" ${attr} ${disabled ? "disabled" : ""} role="switch" aria-checked="${checked ? "true" : "false"}" class="m3-switch">
+        <span class="m3-thumb">${checkSvg}</span>
+      </button>`;
+    }
+
+    function showSnack(msg, isErr) {
+      S.snack = msg || "";
+      S.snackErr = !!isErr;
+      const el = document.getElementById("snack");
+      if (!S.snack) {
+        el.classList.remove("show", "err");
+        return;
+      }
+      el.classList.add("show");
+      el.classList.toggle("err", S.snackErr);
+      document.getElementById("snackText").textContent = S.snack;
+    }
+
+    function callNative(action, payload) {
+      if (!hasNative) return Promise.resolve({ ok: true });
+      const id = String(++rpcSeq);
+      return new Promise((resolve) => {
+        pending.set(id, resolve);
+        window.chrome.webview.postMessage(Object.assign({ id, action }, payload || {}));
+      });
+    }
+
+    function applyState(snap) {
+      if (!snap || typeof snap !== "object") return;
+      if (typeof snap.dark === "boolean") { S.dark = snap.dark; applyTheme(); }
+      if (typeof snap.sysLang === "string") S.sysLang = snap.sysLang;
+      if (typeof snap.installed === "boolean") S.installed = snap.installed;
+      if (typeof snap.running === "boolean") S.running = snap.running;
+      if (typeof snap.version === "string") S.version = snap.version;
+      if (typeof snap.bundledVersion === "string") S.bundledVersion = snap.bundledVersion;
+      if (typeof snap.latestVersion === "string" && snap.latestVersion) S.latestVersion = snap.latestVersion;
+      if (typeof snap.releaseUrl === "string" && snap.releaseUrl) S.releaseUrl = snap.releaseUrl;
+      if (typeof snap.memoryMb === "number") S.memoryMb = snap.memoryMb;
+      if (typeof snap.rootPath === "string" && snap.rootPath) S.rootPath = snap.rootPath;
+      if (typeof snap.loginAutoStart === "boolean") S.opts.loginAutoStart = snap.loginAutoStart;
+      if (typeof snap.idleSleep === "boolean") S.opts.idleSleep = snap.idleSleep;
+      if (typeof snap.langPref === "string") S.opts.langPref = snap.langPref;
+      S.lang = S.opts.langPref === "zh" || S.opts.langPref === "en" ? S.opts.langPref : S.sysLang;
+      if (Array.isArray(snap.browsers)) S.browsers = snap.browsers;
+      render();
+    }
+
+    if (hasNative) {
+      window.chrome.webview.addEventListener("message", (ev) => {
+        const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+        if (!msg) return;
+        if (msg.type === "state") {
+          applyState(msg.state);
+          return;
+        }
+        if (msg.type === "reply" && msg.id && pending.has(msg.id)) {
+          const resolve = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.state) applyState(msg.state);
+          resolve(msg);
+        }
+      });
+    }
+
+    async function runBusy(action, payload, okMsgZh, okMsgEn) {
+      if (S.busy) return;
+      S.busy = true;
+      S.progress = 26;
+      render();
+      const iv = setInterval(() => {
+        if (S.progress < 88) {
+          S.progress += 14;
+          const fill = document.getElementById("waveFill");
+          if (fill) fill.style.width = S.progress + "%";
+        }
+      }, 220);
+      try {
+        const res = await callNative(action, payload);
+        clearInterval(iv);
+        S.busy = false;
+        S.progress = 0;
+        if (res && res.ok === false) {
+          showSnack(res.error || t("操作失败", "Action failed"), true);
+        } else if (res && res.message) {
+          showSnack(res.message, false);
+        } else if (okMsgZh) {
+          showSnack(t(okMsgZh, okMsgEn), false);
+        }
+        render();
+      } catch (err) {
+        clearInterval(iv);
+        S.busy = false;
+        S.progress = 0;
+        showSnack(String(err && err.message ? err.message : err), true);
+        render();
+      }
+    }
+
+    function renderNav() {
+      const hasUpd = !!targetUpdateVersion() && S.installed;
+      const items = [
+        {
+          id: "runtime",
+          label: "Runtime",
+          dot: hasUpd,
+          icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+        },
+        {
+          id: "browsers",
+          label: t("浏览器", "Browsers"),
+          dot: false,
+          icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>`
+        },
+        {
+          id: "settings",
+          label: t("设置", "Settings"),
+          dot: false,
+          icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`
+        }
+      ];
+      const nav = document.getElementById("navRail");
+      nav.innerHTML = items.map((it) => {
+        const cur = S.tab === it.id ? 'aria-current="page"' : "";
+        return `<button type="button" data-tab="${it.id}" ${cur} class="nav-btn">
+          <span class="nav-pill">
+            <span class="nav-left">${it.icon}<span>${it.label}</span></span>
+            ${it.dot ? '<span class="nav-dot"></span>' : ""}
+          </span>
+        </button>`;
+      }).join("");
+      nav.querySelectorAll("button").forEach((b) => {
+        b.onclick = () => { S.tab = b.dataset.tab; render(); };
+      });
+    }
+
+    function renderRuntime() {
+      const kind = statusKind();
+      const isOff = kind === "uninstalled";
+      const isIdle = kind === "idle";
+      const updVer = targetUpdateVersion();
+
+      const title = isOff
+        ? t("未安装", "Not Installed")
+        : isIdle
+          ? t("休眠中", "Asleep")
+          : t("运行中", "Running");
+
+      const statusHelp = isOff
+        ? t("点击安装会自动部署本机 Runtime 并为已安装的浏览器（含 Firefox）启用连接，无需手动导入 .xpi。", "Installs the local runtime and bridges all detected browsers (including Firefox) automatically without requiring an .xpi file.")
+        : isIdle
+          ? t("当前 0 进程 0 内存占用；下次打开 Web# 网页时浏览器会自动唤醒。", "0 processes & 0 MB RAM at rest; wakes automatically when a Web# page connects.")
+          : t("轻量 Rust 后台服务正在运行，关闭本窗口后不会常驻托盘。", "Lightweight Rust service is running. Closing this window leaves no tray app behind.");
+
+      const wave = S.busy
+        ? `<div class="wave-track"><div id="waveFill" class="wave-fill" style="width:${S.progress}%"></div></div>`
+        : "";
+
+      const updatePill = (!isOff && updVer)
+        ? `<div class="update-pill">
+            <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;">
+              <span class="ver-tag mono">v${esc(updVer)}</span>
+              <span>${t("有可用更新", "Update available")}</span>
+            </div>
+            <button type="button" id="actUpgrade" ${S.busy ? "disabled" : ""} class="m3-btn primary sm">${t("立即更新", "Update")}</button>
+          </div>`
+        : "";
+
+      const actions = isOff
+        ? `<div class="actions">
+            <button type="button" id="actInstall" ${S.busy ? "disabled" : ""} class="m3-btn primary lg">${t("安装 Runtime", "Install Runtime")}</button>
+          </div>`
+        : `<div class="actions">
+            ${
+              isIdle
+                ? `<button type="button" id="actStart" ${S.busy ? "disabled" : ""} class="m3-btn primary">${t("启动", "Start")}</button>`
+                : `<button type="button" id="actRestart" ${S.busy ? "disabled" : ""} class="m3-btn tonal">${t("重启", "Restart")}</button>
+                   <button type="button" id="actSleep" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("休眠", "Sleep")}</button>`
+            }
+            <button type="button" id="actCheck" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("检测更新", "Check Update")}</button>
+            <button type="button" id="actUninstall" ${S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载", "Uninstall")}</button>
+          </div>`;
+
+      const memText = S.running ? (S.memoryMb > 0 ? S.memoryMb.toFixed(1) + " MB" : "< 1 MB") : "0 MB";
+      const metrics = isOff
+        ? ""
+        : `<div class="metrics">
+            <div class="metric">
+              <div class="metric-label">${t("版本", "Version")}</div>
+              <div class="metric-val mono">v${esc(S.version || S.bundledVersion)}</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">${t("内存", "Memory")}</div>
+              <div class="metric-val mono">${memText}</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">${t("健康", "Health")}</div>
+              <div class="metric-val">
+                <span style="color:${S.running ? "var(--success)" : "var(--warn)"}">${S.running ? t("正常", "OK") : t("待机", "Idle")}</span>
+                <button type="button" id="actDoctor" ${S.busy ? "disabled" : ""} class="link-btn">${t("检测", "Test")}</button>
+              </div>
+            </div>
+          </div>`;
+
+      return `<div class="hero ${isOff ? "off" : ""}">
+        <div class="hero-head">
+          ${renderM3Badge()}
+          <div class="hero-meta">
+            <div class="hero-title-row">
+              <h1>${title}</h1>
+              ${helpBtn(statusHelp, false)}
+            </div>
+            <div class="sub-mono mono">${isOff ? esc(S.rootPath) : "Web# Runtime v" + esc(S.version || S.bundledVersion)}</div>
+          </div>
+        </div>
+        ${wave}
+        ${actions}
+      </div>
+      ${updatePill}
+      ${metrics}`;
+    }
+
+    function renderBrowsers() {
+      const off = !S.installed || S.busy;
+      const rows = S.browsers.map((b) => {
+        const isFf = b.id === "Firefox";
+        const pill = b.bridged
+          ? `<span class="pill ok">${t("就绪", "Ready")}</span>`
+          : `<span class="pill">${b.detected ? t("未开启", "Off") : t("未检测到", "Missing")}</span>`;
+        const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : t("离线加载", "Unpacked");
+        const storeLbl = isFf ? t("商店", "AMO") : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store"));
+        return `<div class="browser-row">
+          <div class="browser-left">
+            <div class="browser-ico">${esc(b.name.slice(0, 2))}</div>
+            <span class="browser-name">${esc(b.name)}</span>
+            ${pill}
+          </div>
+          <div class="browser-right">
+            <button type="button" data-store="${esc(b.id)}" class="m3-btn soft sm">${storeLbl} &#8599;</button>
+            <button type="button" data-local="${esc(b.id)}" ${off ? "disabled" : ""} class="m3-btn ghost sm">${localLbl}</button>
+            ${m3Switch(`data-bridge="${esc(b.id)}"`, !!b.bridged, off)}
+          </div>
+        </div>`;
+      }).join("");
+
+      return `<div class="section-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h2>${t("浏览器", "Browsers")}</h2>
+          ${helpBtn(t("开启右侧开关即允许该浏览器的 Web# 插件与本机通信。无论先装插件还是先装 Runtime，开启后立刻连通，Firefox 无需手动导入 .xpi。", "Toggle on to bridge that browser's Web# extension to this Runtime. Works in any install order; Firefox never requires an .xpi file."), false)}
+        </div>
+        <button type="button" id="actBridgeAll" ${off ? "disabled" : ""} class="m3-btn tonal sm">${t("全部开启", "Enable All")}</button>
+      </div>
+      <div class="list">${rows}</div>`;
+    }
+
+    function renderSettings() {
+      const seg = [
+        ["auto", t("自动", "Auto")],
+        ["zh", "中文"],
+        ["en", "EN"]
+      ].map(([k, lbl]) =>
+        `<button type="button" data-langpref="${k}" aria-pressed="${S.opts.langPref === k ? "true" : "false"}">${lbl}</button>`
+      ).join("");
+
+      return `<h2>${t("设置", "Settings")}</h2>
+      <div class="settings-card">
+        <div class="setting-row">
+          <div class="setting-title">
+            <span>${t("开机自动启动", "Start at login")}</span>
+            ${helpBtn(t("登录 Windows 时提前启动 Runtime，首次打开网页零等待；关闭后仅在打开 Web# 网页时按需唤醒。", "Pre-starts the engine on Windows login for instant first load; when off, wakes on demand when a Web# page opens."), false)}
+          </div>
+          ${m3Switch('data-opt="loginAutoStart"', !!S.opts.loginAutoStart, !S.installed || S.busy)}
+        </div>
+        <div class="setting-row">
+          <div class="setting-title">
+            <span>${t("空闲自动休眠", "Sleep when idle")}</span>
+            ${helpBtn(t("所有 Web# 网页关闭且无任务 10 分钟后自动退出（0 MB 内存），下次访问网页自动唤醒。", "Exits after 10 minutes with no active pages or jobs (0 MB RAM at rest) and wakes automatically on next visit."), true)}
+          </div>
+          ${m3Switch('data-opt="idleSleep"', !!S.opts.idleSleep, !S.installed || S.busy)}
+        </div>
+        <div class="setting-row">
+          <div class="setting-title"><span>${t("界面语言", "Language")}</span></div>
+          <div class="m3-group">${seg}</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" id="actOpenDir" class="m3-btn soft">${t("打开数据目录 ↗", "Data Folder ↗")}</button>
+        <button type="button" id="actCopyDiag" class="m3-btn soft">${t("复制诊断信息", "Copy Diagnostics")}</button>
+        <button type="button" id="actUninstall2" ${!S.installed || S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载 Web#", "Uninstall")}</button>
+      </div>`;
+    }
+
+    function bindEvents() {
+      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+      on("actInstall", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "安装完成，浏览器已自动就绪", "Installed — browsers are ready"));
+      on("actUpgrade", () => {
+        if (S.bundledVersion && S.version && S.bundledVersion !== S.version) {
+          runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "已更新至 v" + S.bundledVersion, "Updated to v" + S.bundledVersion);
+        } else {
+          callNative("openRelease", { url: S.releaseUrl });
+        }
+      });
+      on("actStart", () => runBusy("start", null, "Runtime 已启动", "Runtime started"));
+      on("actRestart", () => runBusy("restart", null, "Runtime 已重启", "Runtime restarted"));
+      on("actSleep", () => runBusy("sleep", null, "已休眠（0 MB 内存）", "Asleep (0 MB RAM)"));
+      on("actCheck", () => runBusy("checkUpdate", null, "", ""));
+      on("actDoctor", () => runBusy("doctor", null, "", ""));
+      on("actOpenDir", () => callNative("openDir"));
+      on("actCopyDiag", async () => {
+        const res = await callNative("copyDiag");
+        showSnack(res && res.ok === false ? (res.error || t("复制失败", "Copy failed")) : t("已复制诊断信息", "Diagnostics copied"), res && res.ok === false);
+      });
+      on("actBridgeAll", () => runBusy("bridgeAll", null, "已开启全部已检测浏览器", "Enabled all detected browsers"));
+
+      const openDlg = () => {
+        document.getElementById("dlgTitle").textContent = t("卸载 Web#？", "Uninstall Web#?");
+        document.getElementById("dlgKeepLabel").textContent = t("保留站点授权记录", "Keep site permissions");
+        document.getElementById("dlgCancel").textContent = t("取消", "Cancel");
+        document.getElementById("dlgConfirm").textContent = t("卸载", "Uninstall");
+        document.getElementById("dialogWrap").classList.add("open");
+      };
+      on("actUninstall", openDlg);
+      on("actUninstall2", openDlg);
+
+      document.querySelectorAll("[data-bridge]").forEach((btn) => {
+        btn.onclick = () => {
+          const browser = btn.dataset.bridge;
+          const next = btn.getAttribute("aria-checked") !== "true";
+          runBusy("setBrowser", { browser, enabled: next }, "", "");
+        };
+      });
+      document.querySelectorAll("[data-store]").forEach((btn) => {
+        btn.onclick = () => callNative("openStore", { browser: btn.dataset.store });
+      });
+      document.querySelectorAll("[data-local]").forEach((btn) => {
+        btn.onclick = async () => {
+          const res = await callNative("openLocalExt", { browser: btn.dataset.local });
+          if (res && res.message) showSnack(res.message, res.ok === false);
+        };
+      });
+      document.querySelectorAll("[data-opt]").forEach((btn) => {
+        btn.onclick = () => {
+          const key = btn.dataset.opt;
+          const value = btn.getAttribute("aria-checked") !== "true";
+          S.opts[key] = value;
+          render();
+          callNative("setOpt", { key, value });
+        };
+      });
+      document.querySelectorAll("[data-langpref]").forEach((btn) => {
+        btn.onclick = () => {
+          const val = btn.dataset.langpref;
+          S.opts.langPref = val;
+          S.lang = val === "zh" || val === "en" ? val : S.sysLang;
+          render();
+          callNative("setOpt", { key: "langPref", value: val });
+        };
+      });
+      document.querySelectorAll(".help-trigger").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const wrap = btn.closest(".help-wrap");
+          const wasOpen = wrap.classList.contains("open");
+          document.querySelectorAll(".help-wrap.open").forEach((x) => x.classList.remove("open"));
+          if (!wasOpen) wrap.classList.add("open");
+        };
+      });
+    }
+
+    function render() {
+      renderNav();
+      const root = document.getElementById("viewRoot");
+      if (S.tab === "runtime") root.innerHTML = renderRuntime();
+      else if (S.tab === "browsers") root.innerHTML = renderBrowsers();
+      else root.innerHTML = renderSettings();
+      bindEvents();
+    }
+
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".help-wrap.open").forEach((x) => x.classList.remove("open"));
+    });
+    document.getElementById("snackClose").onclick = () => showSnack("", false);
+    document.getElementById("btnStudio").onclick = () => callNative("openStudio");
+    document.getElementById("dlgCancel").onclick = () => document.getElementById("dialogWrap").classList.remove("open");
+    document.getElementById("dlgConfirm").onclick = () => {
+      document.getElementById("dialogWrap").classList.remove("open");
+      const keepGrants = !!document.getElementById("dlgKeep").checked;
+      runBusy("uninstall", { keepGrants }, "Web# 已卸载", "Web# uninstalled");
+    };
+
+    render();
+    if (hasNative) {
+      callNative("ready");
+      setInterval(() => { if (!S.busy && S.tab === "runtime" && S.installed) callNative("poll"); }, 4000);
+    }
+  </script>
+</body>
+</html>

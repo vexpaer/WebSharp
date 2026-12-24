@@ -1,6 +1,6 @@
 # Web# 项目交接文档（Handoff）
 
-**Web# 0.1.0 · 全栈纯 Web# 标识基线**
+**Web# 0.1.1 · 全栈纯 Web# 标识基线 · Material 3 Expressive Runtime 管理器**
 
 **已有常规文档**：[README.md](../README.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[FUTURE.md](../FUTURE.md)、[SPEC.md](../SPEC.md)、[DESIGN.md](../DESIGN.md)、[CONTRIBUTING.md](../CONTRIBUTING.md)、[SECURITY.md](../SECURITY.md)、[docs/API.md](API.md)、[docs/permissions.md](permissions.md)、[docs/studio.md](studio.md)、[docs/guides/migration.md](guides/migration.md)。  
 **本文档定位**：专门记录**上述文档没有展开、但在设计与开发对话中已经拍板或踩过坑的关键上下文**——包括架构取舍、不可破的兼容红线、版本管理规则（`0.1.0` → `0.1.(i+1)`）、Computer Use / GPT OAuth 设计细节、Windows 安装器硬约束与 CI/测试排障经验。

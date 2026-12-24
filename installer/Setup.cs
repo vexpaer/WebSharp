@@ -1,268 +1,508 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Drawing;
+using System.Reflection;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows.Forms;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 using Microsoft.Win32;
+using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal class Setup : Form {
     static readonly bool IsZh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
     static readonly string UiFont = IsZh ? "Microsoft YaHei UI" : "Segoe UI";
     static string L(string zh, string en) { return IsZh ? zh : en; }
 
-    static readonly Color Ink = Color.FromArgb(27, 28, 36), Gray = Color.FromArgb(92, 95, 111), Accent = Color.FromArgb(92, 79, 226);
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    static readonly Color LightBg = Color.FromArgb(255, 255, 255);
+    static readonly Color DarkBg = Color.FromArgb(22, 22, 31);
+    static readonly Color Ink = Color.FromArgb(27, 27, 36);
+    static readonly Color Gray = Color.FromArgb(95, 94, 112);
+    static readonly Color Accent = Color.FromArgb(86, 72, 216);
+
     readonly Runtime runtime;
-    readonly List<CheckBox> boxes = new List<CheckBox>();
-    string[] selected;
-    int current;
+    readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    readonly bool darkTheme;
+    readonly bool allowWebView;
+    WebView2Host webView;
+    bool webViewActive;
     bool busy;
-    readonly string[] names = { "Microsoft Edge", "Mozilla Firefox", "Opera", "Google Chrome" };
-    readonly string[] pages = { "edge://extensions", "about:addons", "opera://extensions", "chrome://extensions" };
-    static readonly string[] exes = { "msedge.exe", "firefox.exe", "opera.exe", "chrome.exe" };
+    bool fallbackBuilt;
+    string latestVersion = "";
+    string releaseUrl = "";
 
-    static string Find(int i) {
-        var path = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exes[i];
-        foreach (string prefix in new[] { "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE" }) {
-            var file = (Registry.GetValue(prefix + @"\" + path, "", null) as string ?? "").Trim('"');
-            if (File.Exists(file)) return file;
+    // Minimal native WinForms fallback controls (used only if WebView2 Runtime is absent or disabled in offscreen tests).
+    Label fbStatus;
+    Button fbPrimary;
+    Button fbSecondary;
+    Button fbUninstall;
+    readonly List<CheckBox> fbBrowsers = new List<CheckBox>();
+
+    static bool DetectDarkTheme() {
+        try {
+            object val = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+            if (val is int) return ((int)val) == 0;
+        } catch { }
+        return false;
+    }
+
+    static string LoadEmbeddedHtml() {
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("manager_ui")) {
+            if (stream == null) return null;
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+                return reader.ReadToEnd();
         }
-        foreach (string basePath in new[] {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
-        }) {
-            var file = Path.Combine(basePath, new[] { @"Microsoft\Edge\Application", @"Mozilla Firefox", @"Opera", @"Google\Chrome\Application" }[i], exes[i]);
-            if (File.Exists(file)) return file;
-        }
-        var opera = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Opera\opera.exe");
-        return i == 2 && File.Exists(opera) ? opera : null;
     }
 
-    T Add<T>(T c, int x, int y, int w, int h, string text, int size, Color color, bool bold = false) where T : Control {
-        c.SetBounds(x, y, w, h);
-        c.Text = text;
-        c.ForeColor = color;
-        c.Font = new Font(UiFont, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
-        Controls.Add(c);
-        return c;
+    static string WebViewUserDataDir() {
+        return Path.Combine(Path.GetTempPath(), "WebSharp-Manager-WV2");
     }
 
-    Label Line(string text, int y, int size = 14, bool bold = false, int height = 30) {
-        return Add(new Label { UseMnemonic = false }, 40, y, 540, height, text, size, bold ? Ink : Gray, bold);
-    }
+    internal Setup(Runtime rt) : this(rt, true) { }
 
-    Button Action(string title, int x, int y, int width, bool primary, EventHandler click) {
-        var b = Add(new Button {
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand,
-            BackColor = primary ? Accent : Color.FromArgb(241, 242, 247)
-        }, x, y, width, 42, title, 14, primary ? Color.White : Ink, true);
-        b.FlatAppearance.BorderSize = 0;
-        b.Click += click;
-        return b;
-    }
-
-    void Header(string step, string title, string sub) {
-        while (Controls.Count > 0) Controls[0].Dispose();
-        Add(new PictureBox { Image = Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, 40, 30, 32, 32, "", 12, Ink);
-        Add(new Label(), 82, 34, 240, 30, "Web#", 18, Ink, true);
-        Add(new Label { TextAlign = ContentAlignment.MiddleRight }, 325, 30, 255, 32, step, 13, Gray);
-        Line(title, 86, 26, true, 42);
-        Line(sub, 134, 14, false, 46);
-    }
-
-    internal Setup(Runtime rt) {
+    internal Setup(Runtime rt, bool enableWebView) {
         runtime = rt;
-        AutoScaleMode = AutoScaleMode.None;
-        Text = L("Web# 安装向导", "Web# Setup");
+        allowWebView = enableWebView;
+        darkTheme = DetectDarkTheme();
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = "Web#";
         StartPosition = FormStartPosition.CenterScreen;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        ClientSize = new Size(620, 570);
-        BackColor = Color.White;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        FormClosing += (s, e) => e.Cancel = busy;
-        Choose();
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        ClientSize = new Size(760, 496);
+        MinimumSize = new Size(680, 440);
+        BackColor = darkTheme ? DarkBg : LightBg;
+        FormClosing += (s, e) => {
+            if (busy) { e.Cancel = true; return; }
+            if (webView != null) { webView.Dispose(); webView = null; }
+        };
+        Resize += (s, e) => { if (webView != null) webView.Resize(); };
+        Move += (s, e) => { if (webView != null) webView.NotifyMoved(); };
+        if (!allowWebView) BuildFallbackUi();
     }
 
-    internal void Choose() {
-        Header(
-            L("01   /   选择浏览器", "01   /   Choose Browsers"),
-            L("在哪些浏览器中使用 Web#？", "Which browsers will use Web#?"),
-            L("可多选。仅为当前用户安装，保留已有浏览器和任务记录。", "Select one or more. Installs per-user while keeping existing browser data and tasks.")
-        );
-        boxes.Clear();
-        var next = Action(L("开始安装", "Install"), 428, 496, 152, true, Install);
-        for (int i = 0; i < 4; i++) {
-            var detected = Find(i) != null;
-            var box = Add(new CheckBox {
-                BackColor = Color.FromArgb(246, 247, 250),
-                Padding = new Padding(14, 0, 0, 0),
-                Cursor = Cursors.Hand,
-                Tag = Runtime.Browsers[i]
-            }, 40, 176 + i * 61, 540, 54, "   " + names[i], 16, Ink, true);
-            var statusText = (detected ? L("已检测到", "Detected") : L("未检测到", "Not detected"))
-                + "   ·   "
-                + (i == 1
-                    ? (runtime.HasPackage ? L("140+，正式安装", "140+, signed XPI") : L("140+，需已签名 XPI", "140+, signed XPI required"))
-                    : L("加载已解压扩展", "Load unpacked extension"));
-            var label = new Label {
-                AutoSize = false,
-                TextAlign = ContentAlignment.MiddleRight,
-                Bounds = new Rectangle(205, 0, 315, 54),
-                Font = new Font(UiFont, 13, GraphicsUnit.Pixel),
-                ForeColor = Gray,
-                Text = statusText
-            };
-            box.Controls.Add(label);
-            label.Click += (s, e) => box.Checked = !box.Checked;
-            boxes.Add(box);
-            box.CheckedChanged += (s, e) => next.Enabled = boxes.Any(x => x.Checked);
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        try {
+            int dark = darkTheme ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win10 20H1+/Win11), 19 (older Win10)
+            if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
+                DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
+        } catch { }
+    }
+
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e);
+        if (!allowWebView || webView != null) return;
+        string html = LoadEmbeddedHtml();
+        if (String.IsNullOrEmpty(html)) {
+            BuildFallbackUi();
+            return;
         }
-        next.EnabledChanged += (s, e) => next.BackColor = next.Enabled ? Accent : Color.FromArgb(225, 227, 237);
-        next.Enabled = false;
-        Line(
-            L("登录 Windows 时自动启动 Web#。安装后需在浏览器确认一次站点与文件访问权限。",
-              "Web# starts automatically when you sign in to Windows. Confirm site and file permissions once in each browser."),
-            435, 13, false, 48
-        );
-        Action(L("取消", "Cancel"), 40, 496, 96, false, (s, e) => Close());
+        var bg = darkTheme
+            ? new WebView2Host.CoreWebView2Color { A = 255, R = 22, G = 22, B = 31 }
+            : new WebView2Host.CoreWebView2Color { A = 255, R = 255, G = 255, B = 255 };
+        webView = new WebView2Host(this, bg, OnWebMessage, OnWebReady, OnWebFallback);
+        if (!webView.Start(WebViewUserDataDir(), html)) {
+            BuildFallbackUi();
+        }
     }
 
-    async void Install(object sender, EventArgs e) {
-        selected = boxes.Where(b => b.Checked).Select(b => (string)b.Tag).ToArray();
-        if (selected.Contains("Firefox") && !runtime.HasPackage) {
-            using (var picker = new OpenFileDialog {
-                Title = L("选择 Mozilla 签名的 Web# 扩展", "Select Mozilla-signed Web# extension"),
-                Filter = L("Firefox 扩展 (*.xpi)|*.xpi", "Firefox Extension (*.xpi)|*.xpi")
-            }) {
-                if (picker.ShowDialog(this) != DialogResult.OK) return;
-                runtime.ExternalPackage = picker.FileName;
+    void OnWebReady() {
+        webViewActive = true;
+        if (fallbackBuilt) {
+            Controls.Clear();
+            fallbackBuilt = false;
+        }
+        webView.Resize();
+    }
+
+    void OnWebFallback(string reason) {
+        webViewActive = false;
+        if (!IsDisposed) BuildFallbackUi();
+    }
+
+    Map BuildSnapshot() {
+        var snap = runtime.GetStatusSnapshot(darkTheme);
+        if (!String.IsNullOrEmpty(latestVersion)) snap["latestVersion"] = latestVersion;
+        if (!String.IsNullOrEmpty(releaseUrl)) snap["releaseUrl"] = releaseUrl;
+        return snap;
+    }
+
+    void SendReply(string id, bool ok, string message, string error, Map state) {
+        if (webView == null || !webView.IsReady) return;
+        var reply = new Map {
+            { "type", "reply" },
+            { "id", id ?? "" },
+            { "ok", ok }
+        };
+        if (!String.IsNullOrEmpty(message)) reply["message"] = message;
+        if (!String.IsNullOrEmpty(error)) reply["error"] = error;
+        if (state != null) reply["state"] = state;
+        webView.PostJson(json.Serialize(reply));
+    }
+
+    void SendState() {
+        if (webView == null || !webView.IsReady) return;
+        webView.PostJson(json.Serialize(new Map { { "type", "state" }, { "state", BuildSnapshot() } }));
+    }
+
+    static bool GetBool(Map m, string key, bool fallback) {
+        if (m == null || !m.ContainsKey(key) || m[key] == null) return fallback;
+        if (m[key] is bool) return (bool)m[key];
+        return fallback;
+    }
+
+    static string GetString(Map m, string key) {
+        if (m == null || !m.ContainsKey(key) || m[key] == null) return "";
+        return m[key].ToString();
+    }
+
+    async void OnWebMessage(string rawJson) {
+        Map msg;
+        try { msg = json.Deserialize<Map>(rawJson); }
+        catch { return; }
+        if (msg == null) return;
+        string id = GetString(msg, "id");
+        string action = GetString(msg, "action");
+        if (String.IsNullOrEmpty(action)) return;
+
+        if (action == "ready" || action == "poll") {
+            var snap = await Task.Run(() => BuildSnapshot());
+            SendReply(id, true, null, null, snap);
+            return;
+        }
+        if (action == "openStudio") {
+            OpenUrl(Runtime.StudioUrl);
+            SendReply(id, true, null, null, null);
+            return;
+        }
+        if (action == "openRelease") {
+            string url = GetString(msg, "url");
+            if (String.IsNullOrEmpty(url)) url = Runtime.ReleasesLatestPage;
+            OpenUrl(url);
+            SendReply(id, true, null, null, null);
+            return;
+        }
+        if (action == "openDir") {
+            try {
+                if (!Directory.Exists(runtime.Root)) Directory.CreateDirectory(runtime.Root);
+                Process.Start("explorer.exe", "\"" + runtime.Root + "\"");
+                SendReply(id, true, null, null, null);
+            } catch (Exception ex) {
+                SendReply(id, false, null, ex.Message, null);
             }
+            return;
+        }
+        if (action == "openStore") {
+            string browser = GetString(msg, "browser");
+            OpenUrl(Runtime.StoreUrl(browser));
+            SendReply(id, true, null, null, null);
+            return;
+        }
+        if (action == "openLocalExt") {
+            string browser = GetString(msg, "browser");
+            HandleOpenLocalExtension(id, browser);
+            return;
+        }
+        if (action == "copyDiag") {
+            try {
+                bool ok;
+                string diag = await Task.Run(() => runtime.RunDoctorJson(out ok));
+                Clipboard.SetText(diag);
+                SendReply(id, true, null, null, null);
+            } catch (Exception ex) {
+                SendReply(id, false, null, ex.Message, null);
+            }
+            return;
+        }
+        if (action == "setOpt") {
+            string key = GetString(msg, "key");
+            try {
+                await Task.Run(() => {
+                    if (key == "loginAutoStart") runtime.SetLoginAutoStart(GetBool(msg, "value", false));
+                    else if (key == "idleSleep") runtime.SetIdleSleep(GetBool(msg, "value", true));
+                    else if (key == "langPref") runtime.SetLanguagePref(GetString(msg, "value"));
+                });
+                SendReply(id, true, null, null, BuildSnapshot());
+            } catch (Exception ex) {
+                SendReply(id, false, null, ex.Message, BuildSnapshot());
+            }
+            return;
+        }
+
+        if (busy) {
+            SendReply(id, false, null, L("正在执行操作，请稍候。", "Another operation is in progress."), null);
+            return;
         }
         busy = true;
-        Header(
-            L("02   /   安装组件", "02   /   Installing"),
-            L("正在准备本机服务", "Preparing local runtime"),
-            L("正在解压组件、登记所选浏览器并检查连接。", "Extracting components, registering selected browsers, and checking handshake.")
-        );
-        Add(new ProgressBar { Style = ProgressBarStyle.Marquee }, 40, 210, 540, 8, "", 12, Gray);
         try {
-            await Task.Run(() => { runtime.Install(selected); runtime.Start(); });
-            current = 0;
-            Guide(selected, current);
+            string okMessage = null;
+            if (action == "install") {
+                bool loginStart = GetBool(msg, "loginAutoStart", false);
+                bool idleSleep = GetBool(msg, "idleSleep", true);
+                await Task.Run(() => { runtime.InstallAll(loginStart, idleSleep); runtime.Start(); });
+            } else if (action == "start") {
+                await Task.Run(() => runtime.Start());
+            } else if (action == "restart") {
+                await Task.Run(() => runtime.Restart());
+            } else if (action == "sleep") {
+                await Task.Run(() => runtime.StopSupervisor());
+            } else if (action == "uninstall") {
+                bool keepGrants = GetBool(msg, "keepGrants", true);
+                await Task.Run(() => runtime.Uninstall(keepGrants));
+            } else if (action == "setBrowser") {
+                string browser = GetString(msg, "browser");
+                bool enabled = GetBool(msg, "enabled", true);
+                await Task.Run(() => runtime.SetBrowserBridge(browser, enabled));
+                okMessage = enabled
+                    ? L(browser + " 已开启连接", browser + " bridge enabled")
+                    : L(browser + " 已关闭连接", browser + " bridge disabled");
+            } else if (action == "bridgeAll") {
+                await Task.Run(() => runtime.BridgeAllDetected());
+            } else if (action == "doctor") {
+                bool ok = false;
+                await Task.Run(() => runtime.RunDoctorJson(out ok));
+                okMessage = ok
+                    ? L("健康检查通过", "Health check passed")
+                    : L("服务未连接（可点击启动）", "Runtime is idle or disconnected");
+            } else if (action == "checkUpdate") {
+                var rel = await Task.Run(() => runtime.CheckLatestRelease());
+                latestVersion = rel["latestVersion"] as string ?? "";
+                releaseUrl = rel["releaseUrl"] as string ?? Runtime.ReleasesLatestPage;
+                var snapNow = runtime.GetStatusSnapshot(darkTheme);
+                string cur = snapNow["version"] as string ?? Runtime.Version;
+                if (!String.IsNullOrEmpty(latestVersion) && latestVersion != cur)
+                    okMessage = L("发现新版本 v" + latestVersion, "New version v" + latestVersion + " available");
+                else
+                    okMessage = L("已是最新版本 v" + cur, "Up to date (v" + cur + ")");
+            }
+            SendReply(id, true, okMessage, null, await Task.Run(() => BuildSnapshot()));
         } catch (Exception ex) {
-            runtime.ExternalPackage = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Runtime.Xpi);
-            MessageBox.Show(
-                this,
-                ex.Message + "\n" + L("如文件正被占用，请在任务结束后退出相关程序再重试。", "If files are in use, close running Web# tasks and try again."),
-                L("安装未完成", "Installation Incomplete"),
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning
-            );
-            Choose();
+            SendReply(id, false, null, ex.Message, await Task.Run(() => BuildSnapshot()));
         } finally {
             busy = false;
         }
     }
 
-    void Copy(string value, Button b) {
-        try {
-            Clipboard.SetText(value);
-            b.Text = L("已复制", "Copied");
-        } catch (Exception e) {
-            MessageBox.Show(e.Message);
+    void HandleOpenLocalExtension(string id, string browser) {
+        if (browser == "Firefox") {
+            if (!File.Exists(runtime.FirefoxPackage)) {
+                using (var picker = new OpenFileDialog {
+                    Title = L("选择本地 Firefox 扩展 (.xpi)", "Select local Firefox extension (.xpi)"),
+                    Filter = L("Firefox 扩展 (*.xpi)|*.xpi", "Firefox Extension (*.xpi)|*.xpi")
+                }) {
+                    if (picker.ShowDialog(this) != DialogResult.OK) {
+                        SendReply(id, true, null, null, null);
+                        return;
+                    }
+                    try {
+                        runtime.ImportLocalXpi(picker.FileName);
+                    } catch (Exception ex) {
+                        SendReply(id, false, null, ex.Message, null);
+                        return;
+                    }
+                }
+            }
+            try { Clipboard.SetText(runtime.FirefoxPackage); } catch { }
+            try { Process.Start("explorer.exe", "/select,\"" + runtime.FirefoxPackage + "\""); } catch { }
+            OpenExtensionsPage(browser);
+            SendReply(id, true, L("已打开 Firefox 扩展页并定位 .xpi", "Opened about:addons and located .xpi"), null, null);
+            return;
         }
+
+        string folder = runtime.Folder(browser);
+        if (!Directory.Exists(folder)) {
+            SendReply(id, false, null, L("请先开启该浏览器的开关。", "Enable this browser first."), null);
+            return;
+        }
+        try { Clipboard.SetText(folder); } catch { }
+        try { Process.Start("explorer.exe", "\"" + folder + "\""); } catch { }
+        OpenExtensionsPage(browser);
+        SendReply(id, true, L("已复制扩展目录并打开扩展管理页", "Copied extension folder and opened extensions page"), null, null);
     }
 
-    void OpenExtensionsPage(int i) {
-        var exe = Find(i);
-        var url = pages[i];
+    static void OpenUrl(string url) {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { }
+    }
+
+    internal void OpenExtensionsPage(string browser) {
+        var exe = Runtime.FindBrowserExe(browser);
+        var url = Runtime.ExtensionsPageUrl(browser);
         if (exe != null) {
             try {
                 Process.Start(new ProcessStartInfo(exe, url) { UseShellExecute = false });
                 return;
-            } catch (Exception err) {
-                MessageBox.Show(this, err.Message, L("无法打开插件管理页面", "Could Not Open Extensions Page"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            } catch { }
         }
         try { Clipboard.SetText(url); } catch { }
-        MessageBox.Show(
-            this,
-            L("未自动检测到 " + names[i] + " 的安装路径，请手动打开浏览器并访问：\n\n" + url + "\n\n（地址已复制到剪贴板）",
-              names[i] + " was not auto-detected. Open the browser manually and navigate to:\n\n" + url + "\n\n(Address copied to clipboard.)"),
-            L("打开插件管理页面", "Open Extensions Page"),
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information
-        );
     }
 
-    internal void Guide(string[] list, int step) {
-        selected = list;
-        current = step;
-        var browser = selected[current];
-        int i = Array.IndexOf(Runtime.Browsers, browser);
-        bool ff = i == 1;
-        Header(
-            L("03   /   加载扩展     ", "03   /   Load Extension     ") + (current + 1) + " / " + selected.Length,
-            L("连接 ", "Connect ") + names[i],
-            L("本机服务已就绪。点击下方按钮直接打开插件管理页面，再加载 Web# 扩展。",
-              "Local runtime is ready. Click below to open the browser's extensions page and load Web#.")
-        );
-        Line(
-            L("1    打开 " + names[i] + " 的插件管理页面", "1    Open the " + names[i] + " extensions page"),
-            184, 15, true
-        );
-        Action(L("打开插件管理页面", "Open Extensions Page"), 40, 222, 224, true, (s, e) => OpenExtensionsPage(i));
-        Add(new Label { UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft }, 280, 222, 300, 42, pages[i], 13, Gray);
+    // Minimal native WinForms fallback when WebView2 Runtime is unavailable or disabled in headless tests.
+    void BuildFallbackUi() {
+        if (fallbackBuilt || webViewActive) return;
+        fallbackBuilt = true;
+        Controls.Clear();
+        BackColor = Color.White;
+        fbBrowsers.Clear();
 
-        Line(
-            ff
-                ? L("2    点击齿轮 →「从文件安装附加组件」，打开下方文件", "2    Click the gear icon → \"Install Add-on From File…\" and pick this file")
-                : L("2    开启开发者模式，选择「加载已解压的扩展」，选择下方目录", "2    Enable Developer Mode → \"Load unpacked\" and choose this folder"),
-            290, 15, true, 44
-        );
-        var folder = runtime.Folder(browser);
-        Field(ff ? runtime.FirefoxPackage : folder, 340, ff ? L("复制路径", "Copy Path") : L("复制目录", "Copy Folder"));
-        Line(
-            ff
-                ? L("核对扩展名 Web# 并确认添加。Firefox 会校验签名，安装后重启仍可使用。",
-                    "Confirm the extension name Web# and add it. Firefox verifies the signature automatically.")
-                : L("升级后点「重新加载」。在扩展详情中开启「允许访问文件网址」，网页即可自动连接。",
-                    "After upgrading, click Reload. Enable \"Allow access to file URLs\" in details so local HTML apps can connect."),
-            420, 13, false, 58
-        );
-        Action(L("打开目录", "Open Folder"), 40, 496, 128, false, (s, e) => Process.Start("explorer.exe", "\"" + folder + "\""));
-        if (current > 0) Action(L("上一步", "Back"), 288, 496, 124, false, (s, e) => Guide(selected, current - 1));
-        Action(
-            current + 1 == selected.Length ? L("完成", "Finish") : L("下一个浏览器", "Next Browser"),
-            428, 496, 152, true,
-            (s, e) => { if (current + 1 == selected.Length) Close(); else Guide(selected, current + 1); }
-        );
+        var title = new Label {
+            Text = "Web# Runtime Manager  v" + Runtime.Version,
+            Font = new Font(UiFont, 20, FontStyle.Bold, GraphicsUnit.Pixel),
+            ForeColor = Ink,
+            Bounds = new Rectangle(32, 26, 680, 34)
+        };
+        Controls.Add(title);
+
+        fbStatus = new Label {
+            Font = new Font(UiFont, 14, GraphicsUnit.Pixel),
+            ForeColor = Gray,
+            Bounds = new Rectangle(32, 68, 680, 26)
+        };
+        Controls.Add(fbStatus);
+
+        fbPrimary = MakeFallbackButton("", 32, 112, 168, true, OnFallbackPrimary);
+        fbSecondary = MakeFallbackButton("", 212, 112, 126, false, OnFallbackSecondary);
+        fbUninstall = MakeFallbackButton(L("卸载", "Uninstall"), 596, 112, 116, false, OnFallbackUninstall);
+        Controls.Add(fbPrimary);
+        Controls.Add(fbSecondary);
+        Controls.Add(fbUninstall);
+
+        int y = 180;
+        foreach (string b in Runtime.DisplayOrder) {
+            string browser = b;
+            var cb = new CheckBox {
+                Text = "  " + browser,
+                Tag = browser,
+                Font = new Font(UiFont, 14, GraphicsUnit.Pixel),
+                ForeColor = Ink,
+                Bounds = new Rectangle(36, y, 220, 32),
+                Cursor = Cursors.Hand
+            };
+            cb.Click += OnFallbackBrowserToggle;
+            fbBrowsers.Add(cb);
+            Controls.Add(cb);
+
+            var extBtn = MakeFallbackButton(L("打开插件管理页面", "Open Extensions Page"), 280, y - 2, 180, false, (s, e) => OpenExtensionsPage(browser));
+            extBtn.Height = 32;
+            Controls.Add(extBtn);
+            y += 46;
+        }
+        RefreshFallbackUi();
     }
 
-    void Field(string value, int y, string name) {
-        Add(new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None, Multiline = true, BackColor = Color.White }, 40, y, 410, 68, value, 14, Gray);
-        Action(name, 466, y, 114, false, (s, e) => Copy(value, (Button)s));
+    Button MakeFallbackButton(string text, int x, int y, int w, bool primary, EventHandler click) {
+        var b = new Button {
+            Text = text,
+            Bounds = new Rectangle(x, y, w, 40),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            BackColor = primary ? Accent : Color.FromArgb(240, 238, 250),
+            ForeColor = primary ? Color.White : Ink,
+            Font = new Font(UiFont, 13, primary ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel)
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.Click += click;
+        return b;
+    }
+
+    internal void RefreshFallbackUi() {
+        if (!fallbackBuilt) return;
+        var snap = runtime.GetStatusSnapshot(false);
+        bool installed = (bool)snap["installed"];
+        bool running = (bool)snap["running"];
+        fbStatus.Text = !installed
+            ? L("未安装 · 点击下方一键安装并配置全部浏览器", "Not installed · Click below to install and configure browsers")
+            : (running
+                ? L("运行中 · Web# Runtime v" + snap["version"], "Running · Web# Runtime v" + snap["version"])
+                : L("休眠中 · 0 MB 内存（打开 Web# 网页自动唤醒）", "Asleep · 0 MB RAM (wakes on demand)"));
+        fbPrimary.Text = !installed ? L("安装 Runtime", "Install Runtime") : (running ? L("重启", "Restart") : L("启动", "Start"));
+        fbSecondary.Text = L("休眠", "Sleep");
+        fbSecondary.Visible = installed && running;
+        fbUninstall.Visible = installed;
+        var list = snap["browsers"] as Map[];
+        if (list != null) {
+            foreach (var cb in fbBrowsers) {
+                var match = list.FirstOrDefault(x => (string)x["id"] == (string)cb.Tag);
+                cb.Enabled = installed && !busy;
+                cb.Checked = match != null && (bool)match["bridged"];
+            }
+        }
+    }
+
+    async void OnFallbackPrimary(object sender, EventArgs e) {
+        if (busy) return;
+        busy = true;
+        try {
+            if (!runtime.IsInstalled) await Task.Run(() => { runtime.InstallAll(false, true); runtime.Start(); });
+            else if (runtime.IsSupervisorRunning()) await Task.Run(() => runtime.Restart());
+            else await Task.Run(() => runtime.Start());
+        } catch (Exception ex) {
+            MessageBox.Show(this, ex.Message, "Web#", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        } finally {
+            busy = false;
+            RefreshFallbackUi();
+        }
+    }
+
+    async void OnFallbackSecondary(object sender, EventArgs e) {
+        if (busy) return;
+        busy = true;
+        try { await Task.Run(() => runtime.StopSupervisor()); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Web#", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        finally { busy = false; RefreshFallbackUi(); }
+    }
+
+    async void OnFallbackUninstall(object sender, EventArgs e) {
+        if (busy) return;
+        if (MessageBox.Show(this, L("确认卸载 Web# Runtime？", "Uninstall Web# Runtime?"), "Web#", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        busy = true;
+        try { await Task.Run(() => runtime.Uninstall(true)); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Web#", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        finally { busy = false; RefreshFallbackUi(); }
+    }
+
+    async void OnFallbackBrowserToggle(object sender, EventArgs e) {
+        var cb = sender as CheckBox;
+        if (cb == null || busy) return;
+        busy = true;
+        try { await Task.Run(() => runtime.SetBrowserBridge((string)cb.Tag, cb.Checked)); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Web#", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        finally { busy = false; RefreshFallbackUi(); }
+    }
+
+    static void EnableDpiAwareness() {
+        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); return; } catch { }
+        try { SetProcessDPIAware(); } catch { }
     }
 
     [STAThread]
     static void Main() {
+        EnableDpiAwareness();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebSharp");
         bool first;
-        using (var mutex = new System.Threading.Mutex(true, @"Local\WebSharpSetup", out first)) {
+        using (var mutex = new System.Threading.Mutex(true, @"Local\WebSharpManager", out first)) {
             if (!first) {
-                MessageBox.Show(L("Web# 安装向导已打开。", "Web# Setup is already running."));
+                MessageBox.Show(L("Web# 管理器已在运行。", "Web# Runtime Manager is already open."), "Web#");
                 return;
             }
-            Application.Run(new Setup(new Runtime(root, false)));
+            Application.Run(new Setup(new Runtime(root, false), true));
         }
     }
 }

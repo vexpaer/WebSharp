@@ -54,6 +54,37 @@ struct State {
     cursors: Map<ops::Cursor>,
     running: std::collections::HashSet<String>,
     monitor: Option<thread::Thread>,
+    active_conns: usize,
+    last_active: Instant,
+}
+fn idle_sleep_timeout(cfg: &V) -> Option<Duration> {
+    if cfg["idleSleep"] != true {
+        return None;
+    }
+    let mins = cfg["idleSleepMinutes"]
+        .as_u64()
+        .unwrap_or(10)
+        .clamp(1, 1440);
+    Some(Duration::from_secs(mins * 60))
+}
+fn spawn_idle_watchdog(st: Shared) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(30));
+        let Some(timeout) = websharp::config()
+            .ok()
+            .and_then(|cfg| idle_sleep_timeout(&cfg))
+        else {
+            continue;
+        };
+        let mut state = st.lock().unwrap();
+        if !state.sessions.is_empty() || !state.running.is_empty() || state.active_conns > 0 {
+            state.last_active = Instant::now();
+            continue;
+        }
+        if state.last_active.elapsed() >= timeout {
+            std::process::exit(0);
+        }
+    });
 }
 fn main() -> Result<()> {
     let c = websharp::config()?;
@@ -64,16 +95,25 @@ fn main() -> Result<()> {
     let st = Arc::new(Mutex::new(state));
     streams::serve(tcp, data);
     jobs::monitor(st.clone());
+    spawn_idle_watchdog(st.clone());
     let endpoint = websharp::control_endpoint(&c)?;
     let listener = os::ControlListener::bind(&endpoint)?;
     loop {
         let mut p = listener.accept()?;
         let st = st.clone();
         let secret = c["secret"].clone();
+        {
+            let mut state = st.lock().unwrap();
+            state.active_conns += 1;
+            state.last_active = Instant::now();
+        }
         thread::spawn(move || {
             let conn = id();
             let _ = run(&mut p, &st, &secret, &conn);
-            st.lock().unwrap().close(&conn);
+            let mut state = st.lock().unwrap();
+            state.close(&conn);
+            state.active_conns = state.active_conns.saturating_sub(1);
+            state.last_active = Instant::now();
         });
     }
 }
@@ -88,6 +128,7 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
         let result = (|| -> Result<V> {
             ensure!(q["v"] == protocol_version(), "VERSION_MISMATCH");
             let mut state = st.lock().unwrap();
+            state.last_active = Instant::now();
             if q["op"] == "local.shutdown" && q["auth"] == *secret {
                 ensure!(
                     state.sessions.is_empty() && state.running.is_empty(),
@@ -264,6 +305,8 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         cursors: Map::new(),
         running: Default::default(),
         monitor: None,
+        active_conns: 0,
+        last_active: Instant::now(),
     };
     {
         let mut q = state.db.prepare("SELECT app,data FROM grants")?;
@@ -276,4 +319,22 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
     }
     jobs::restore(&mut state)?;
     Ok((state, tcp))
+}
+
+#[test]
+fn parses_idle_sleep_config() {
+    assert_eq!(idle_sleep_timeout(&json!({})), None);
+    assert_eq!(idle_sleep_timeout(&json!({"idleSleep": false})), None);
+    assert_eq!(
+        idle_sleep_timeout(&json!({"idleSleep": true})),
+        Some(Duration::from_secs(600))
+    );
+    assert_eq!(
+        idle_sleep_timeout(&json!({"idleSleep": true, "idleSleepMinutes": 5})),
+        Some(Duration::from_secs(300))
+    );
+    assert_eq!(
+        idle_sleep_timeout(&json!({"idleSleep": true, "idleSleepMinutes": 0})),
+        Some(Duration::from_secs(60))
+    );
 }

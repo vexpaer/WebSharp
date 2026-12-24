@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using System.Linq;
 using System.Diagnostics;
@@ -21,35 +22,65 @@ class Check {
         var root=Path.Combine(temp,"websharp-setup-"+Guid.NewGuid());
         var rt=new Runtime(root,true);
         try {
-            Console.WriteLine("CheckSetup: first install");
+            Console.WriteLine("CheckSetup: embedded manager UI + WebView2 discovery");
+            using(var uiStream=Assembly.GetExecutingAssembly().GetManifestResourceStream("manager_ui")) {
+                Require(uiStream!=null && uiStream.Length>4000);
+            }
+            var wvInfo=WebView2Host.TryFindRuntime();
+            Console.WriteLine("CheckSetup: WebView2 runtime " + (wvInfo!=null ? (wvInfo.Version + " @ " + wvInfo.DllPath) : "not installed (fallback mode)"));
+
+            Console.WriteLine("CheckSetup: first install (Edge)");
             rt.Install(new[]{"Edge"});
             Require(rt.Registrations.Count==1);
+            Require(rt.IsInstalled);
             var json=new JavaScriptSerializer();
             var schema=json.Deserialize<dynamic>(File.ReadAllText("contracts/request.schema.json"));
             var hello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"]});
             var path=Path.Combine(root,"config","install.json");
             var secret=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path))["secret"];
-            Console.WriteLine("CheckSetup: upgrade and browser registrations");
+
+            Console.WriteLine("CheckSetup: upgrade + Firefox without XPI");
             rt.Install(new[]{"Opera","Chrome","Firefox"});
             rt.Install(new[]{"Edge"});
             Require(rt.Registrations.Count==3);
             var cfg=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
             Require(secret.Equals(cfg["secret"]) && ((System.Collections.IEnumerable)cfg["origins"]).Cast<string>().Distinct().Count()==3);
             foreach(var file in rt.Registrations.Values) Require(File.Exists(file));
+            var ffManifest=Path.Combine(root,"config",Runtime.Name+".json");
+            Require(File.Exists(ffManifest) && File.ReadAllText(ffManifest).Contains(Runtime.Gecko));
             foreach(var name in Runtime.Browsers.Where(n=>n!="Firefox")) Require(File.Exists(Path.Combine(rt.Folder(name),"manifest.json")));
-            Console.WriteLine("CheckSetup: render wizard offscreen");
-            using(var form=new Setup(rt)) {
+
+            Console.WriteLine("CheckSetup: browser toggle + settings persistence");
+            rt.SetBrowserBridge("Firefox",false);
+            Require(!File.Exists(ffManifest));
+            rt.SetBrowserBridge("Firefox",true);
+            Require(File.Exists(ffManifest));
+            rt.SetLoginAutoStart(true);
+            Require(rt.ReadLoginAutoStart());
+            rt.SetLoginAutoStart(false);
+            Require(!rt.ReadLoginAutoStart());
+            rt.SetIdleSleep(true);
+            rt.SetLanguagePref("en");
+            var snap=rt.GetStatusSnapshot(false);
+            Require((bool)snap["installed"] && (string)snap["version"]==Runtime.Version && (bool)snap["idleSleep"] && (string)snap["langPref"]=="en");
+
+            Console.WriteLine("CheckSetup: render manager offscreen");
+            using(var form=new Setup(rt,false)) {
                 form.ShowInTaskbar=false; form.Opacity=0; form.StartPosition=FormStartPosition.Manual;
                 form.Location=new Point(-5000,-5000); form.Show();
+                form.RefreshFallbackUi();
                 Render(form,"setup");
-                for(int i=0;i<4;i++) { form.Guide(Runtime.Browsers,i); Render(form,"setup-"+Runtime.Browsers[i]); }
             }
-            Console.WriteLine("CheckSetup: start and stop supervisor");
+
+            Console.WriteLine("CheckSetup: start, live memory, and sleep supervisor");
             rt.Start();
             Require(rt.Doctor());
-            rt.StopForUpgrade(new byte[0]);
+            Require(rt.IsSupervisorRunning());
+            Require(rt.GetSupervisorMemoryMb()>0.0);
+            rt.StopSupervisor();
             Require(!rt.Doctor());
-            // The first authorized native host should recover the runtime.
+
+            // The first authorized native host should recover the runtime on demand.
             foreach(var file in rt.Registrations.Values) {
                 Console.WriteLine("CheckSetup: cold start / handshake " + Path.GetFileName(file));
                 var host=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
@@ -58,7 +89,6 @@ class Check {
                 foreach(var arg in args) {
                     var info=new ProcessStartInfo((string)host["path"],arg){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
                     using(var p=Process.Start(info)) {
-                        // Drain the length-prefixed reply concurrently with the host.
                         var reply=System.Threading.Tasks.Task.Run(() => {
                             var reader=new BinaryReader(p.StandardOutput.BaseStream);
                             int size=reader.ReadInt32();
@@ -77,6 +107,16 @@ class Check {
                 }
             }
             Require(rt.Doctor());
+
+            Console.WriteLine("CheckSetup: uninstall keeping grants, reinstall, full uninstall");
+            rt.Uninstall(true);
+            Require(!rt.IsInstalled && File.Exists(path));
+            rt.Install(new[]{"Firefox"});
+            Require(rt.IsInstalled);
+            var cfg2=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
+            Require(secret.Equals(cfg2["secret"]));
+            rt.Uninstall(false);
+            Require(!rt.IsInstalled && !File.Exists(path));
         } finally {
             Console.WriteLine("CheckSetup: shutdown and cleanup");
             var cli=Path.Combine(root,"bin","websharp.exe");
@@ -93,6 +133,6 @@ class Check {
                 }
             }
         }
-        Console.WriteLine("PASS setup + upgrade + cold start + 4 browser host handshakes");
+        Console.WriteLine("PASS manager + Firefox zero-XPI + toggles + cold start + 4 browser handshakes + uninstall");
     }
 }
