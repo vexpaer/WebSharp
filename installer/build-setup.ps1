@@ -25,9 +25,9 @@ try {
     $writer.Write($png)
 } finally { $writer.Dispose() }
 $flags=@('/nologo','/platform:x64','/codepage:65001','/optimize+',"/win32icon:$icon","/resource:$payload,payload",'/resource:installer\manager-ui.html,manager_ui','/r:System.IO.Compression.dll','/r:System.Web.Extensions.dll','installer\Setup.cs','installer\Runtime.cs','installer\WebView2Host.cs')
-Write-Host 'Compiling WebSharp-Setup.exe'
-& $compiler /target:winexe /out:release\WebSharp-Setup.exe @flags
-if ($LASTEXITCODE) {throw 'Setup compile failed'}
+Write-Host 'Compiling WebSharp.exe'
+& $compiler /target:winexe /out:release\WebSharp.exe @flags
+if ($LASTEXITCODE) {throw 'WebSharp manager compile failed'}
 & $compiler /target:exe /main:Check /out:dist\CheckSetup.exe @flags tests\CheckSetup.cs
 if ($LASTEXITCODE) {throw 'Setup test compile failed'}
 Write-Host 'Validating installer in a temporary profile'
@@ -43,5 +43,5 @@ try {
     }
     if ($child.ExitCode -ne 0) {throw "Setup validation failed ($($child.ExitCode))"}
 } finally { $child.Dispose() }
-Get-FileHash release\WebSharp-Setup.exe
+Get-FileHash release\WebSharp.exe
 

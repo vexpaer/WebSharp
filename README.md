@@ -1,8 +1,8 @@
 # Web#
 
-**Web# 0.1.1** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
+**Web# 0.1.2** — 跨平台 Web App 本地运行时底座（支持 **Windows / macOS / Linux / Android / iOS** 与 **Chrome / Edge / Opera / Firefox / Safari**）。基于冻结的 Protocol v2 契约、PB2 单连接异步多路复用通道、默认 OS 内核沙箱（AppContainer / Seatbelt / Landlock）+ 手动无沙箱模式、`file://` 双模式身份（SHA-256 / Ed25519）与去中心化内容寻址制品缓存（`artifact`），为经过授权的本地 HTML 文档和 HTTPS 站点提供原生文件、随机句柄、可控网络、统一进程与终端能力。接口与权限以 [API](docs/API.md)、[架构文档](ARCHITECTURE.md) 和 [公开操作表](contracts/request.schema.json) 为准。
 
-0.1.1 升级 Windows 端为全新 **Material 3 Expressive Runtime 管理器**（零托盘常驻、按需唤醒与空闲自动休眠、一键安装/更新/卸载、Firefox 零 `.xpi` 即时桥接），保持全栈 Web# 原生标识（`websharp.*`、`dev.websharp.runtime`、`websharp@vexpaer.com`、`@websharp/sdk`）、扩展三态页面感知，以及独立仓库 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio) 里的全套单文件 Studio 应用与开发者迁移指南 / AI Skill / 最小模板。
+0.1.2 统一三端 **Material 3 Expressive Runtime 管理器**（Windows `WebSharp.exe` / macOS `WebSharp.app` 原生 `WKWebView` / Linux `websharp-manager` 桌面入口），全平台共享离线 M3E 界面与正版 `RoundedPolygon` 形变徽章，支持零托盘常驻、按需唤醒与空闲自动休眠、Firefox 零 `.xpi` 即时桥接，以及独立仓库 [vexpaer/websharp-studio](https://github.com/vexpaer/websharp-studio) 里的全套单文件 Studio 应用与开发者迁移指南 / AI Skill / 最小模板。
 
 > **十年向后兼容与版本规则**：底层通信协议信封（`websharp.*`）、本机主机 ID（`dev.websharp.runtime`）、Firefox 扩展 ID（`websharp@vexpaer.com`）与包名 `@websharp/sdk` 自 `0.1.0` 起长期保持稳定；项目版本统一从 **`0.1.0`** 起步，后续每次发布/改动均按 **`0.1.(i+1)`** 顺序递增（`0.1.0` → `0.1.1` → `0.1.2` → …），详见 [CONTRIBUTING.md](CONTRIBUTING.md#3-versioning-policy--版本管理规则)。
 
@@ -18,7 +18,7 @@
 
 ## 安装向导（Windows / macOS / Linux）
 
-- **Windows**：双击 `release/WebSharp-Setup.exe`，界面自动跟随 Windows 系统语言切换中/英文。选择一个或多个浏览器安装完成后，点击**「打开插件管理页面」**即可一键直达对应浏览器的扩展管理页并加载扩展目录。
+- **Windows**：双击 `release/WebSharp.exe`，界面自动跟随 Windows 系统语言切换中/英文。选择一个或多个浏览器安装完成后，点击**「打开插件管理页面」**即可一键直达对应浏览器的扩展管理页并加载扩展目录。
 - **macOS / Linux**：运行 `bash installer/install-unix.sh`（卸载运行 `bash installer/uninstall-unix.sh`），自动完成 Chrome / Chromium / Edge / Opera / Firefox（macOS 含 Safari）的 Native Messaging 注册与登录自启；打包使用 `pnpm package:macos` / `pnpm package:linux`。
 
 | 浏览器 | 插件管理页 | 加载方式 |
@@ -134,7 +134,7 @@ pnpm package:windows
 pnpm benchmark
 ```
 
-输出为 `release/WebSharp-Setup.exe`、`release/WebSharp-Windows-x64.zip`、`release/extension.zip` 与 `dist/websharp-firefox.xpi`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
+输出为 `release/WebSharp.exe`、`release/WebSharp-Windows-x64.zip`、`release/extension.zip` 与 `dist/websharp-firefox.xpi`。向导使用 Windows .NET Framework 4.x 的 csc.exe 编译。打包时在临时目录验证安装、追加浏览器、重复运行与主机握手，跳过真实注册表写入。请阅读仓库内 [接口与边界](docs/API.md)、[验收记录](reports/validation.md)、[短基准原始数据](reports/benchmark.json) 和 [技术规格](SPEC.md)。
 
 ## 安全、贡献与开源协议
 

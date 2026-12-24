@@ -16,7 +16,7 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.1";
+    internal const string Version = "0.1.2";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
@@ -741,6 +741,7 @@ internal sealed class Runtime {
             });
         }
         return new Map {
+            { "platform", "windows" },
             { "dark", dark },
             { "sysLang", IsZh ? "zh" : "en" },
             { "installed", installed },

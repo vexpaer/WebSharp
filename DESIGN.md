@@ -58,7 +58,7 @@ WebSharp 平时几乎没有存在感。用户使用自己打开的软件网页�
 ```text
 ┌──────────────────────────────────┐
 │ [logo] WebSharp             [⚙] │
-│        Runtime 0.1.1             │
+│        Runtime 0.1.2             │
 ├──────────────────────────────────┤
 │ ● Runtime connected       [Stop] │
 │ Local host · Windows x64         │
@@ -78,7 +78,7 @@ WebSharp 平时几乎没有存在感。用户使用自己打开的软件网页�
 │ [activity] 3 active processes  › │
 │            Python · Node · Bash │
 │ [       Open dashboard ↗       ] │
-│       Documentation · v0.1.1     │
+│       Documentation · v0.1.2     │
 └──────────────────────────────────┘
 ```
 

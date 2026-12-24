@@ -58,3 +58,8 @@ jobs:
           bash -n installer/uninstall-unix.sh
           bash -n installer/linux-package.sh
           bash -n installer/macos-package.sh
+      - name: Compile-check macOS Swift Runtime Manager
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -O -framework Cocoa -framework WebKit installer/macos/WebSharpManager.swift -o /tmp/WebSharp-check
+          rm -f /tmp/WebSharp-check

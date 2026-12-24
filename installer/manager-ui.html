@@ -21,11 +21,11 @@
       --success: #0F6E42;
       --success-bg: #D1F2DF;
       --success-petal: #AEEAC8;
-      --success-ring: rgba(15, 110, 66, 0.24);
+      --success-ring: rgba(15, 110, 66, 0.22);
       --warn: #8F5400;
       --warn-bg: #FDECC8;
       --warn-petal: #FADBA0;
-      --warn-ring: rgba(143, 84, 0, 0.24);
+      --warn-ring: rgba(143, 84, 0, 0.22);
       --err: #BA1A1A;
       --err-bg: #FFDAD6;
       --off-petal: #DFDCEB;
@@ -52,11 +52,11 @@
       --success: #7AE8B0;
       --success-bg: #143626;
       --success-petal: #1D4F37;
-      --success-ring: rgba(122, 232, 176, 0.28);
+      --success-ring: rgba(122, 232, 176, 0.26);
       --warn: #F7C873;
       --warn-bg: #3A2A11;
       --warn-petal: #4D3714;
-      --warn-ring: rgba(247, 200, 115, 0.28);
+      --warn-ring: rgba(247, 200, 115, 0.26);
       --err: #FFB4AB;
       --err-bg: #4A1919;
       --off-petal: #2A293A;
@@ -74,7 +74,7 @@
       overflow: hidden;
       background: var(--surface-card);
       color: var(--fg);
-      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
       font-size: 13px;
       line-height: 1.4;
       -webkit-font-smoothing: antialiased;
@@ -262,11 +262,11 @@
       gap: 18px;
     }
 
-    /* Authentic Material 3 Expressive Morphing Scallop/Cookie Badge */
+    /* Authentic Material 3 Expressive RoundedPolygon Badge + Morphing LoadingIndicator */
     .m3-badge-wrap {
       position: relative;
-      width: 64px;
-      height: 64px;
+      width: 66px;
+      height: 66px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
@@ -274,7 +274,7 @@
     }
     .m3-badge-halo {
       position: absolute;
-      inset: -4px;
+      inset: -5px;
       border-radius: 9999px;
       opacity: 0;
       pointer-events: none;
@@ -282,7 +282,7 @@
     .m3-badge-wrap.is-running .m3-badge-halo {
       background: radial-gradient(circle, var(--success-ring) 0%, transparent 70%);
       opacity: 1;
-      animation: m3Breathe 4.4s ease-in-out infinite;
+      animation: m3Breathe 4.6s ease-in-out infinite;
     }
     .m3-badge-wrap.is-update .m3-badge-halo {
       background: radial-gradient(circle, var(--upd-ring) 0%, transparent 70%);
@@ -290,28 +290,24 @@
       animation: m3Breathe 3.2s ease-in-out infinite;
     }
     .m3-badge-shape {
-      width: 64px;
-      height: 64px;
+      width: 66px;
+      height: 66px;
       display: block;
       transform-origin: center center;
-      transition: transform 340ms var(--spring);
     }
     .m3-badge-wrap.is-running .m3-badge-shape {
-      animation: m3CookieOrbit 24s linear infinite;
+      animation: m3CookieOrbit 26s linear infinite;
     }
     .m3-badge-wrap.is-update .m3-badge-shape {
-      animation: m3CookieOrbit 16s linear infinite;
-    }
-    .m3-badge-wrap.is-busy .m3-badge-shape {
-      animation: m3CookieBusy 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+      animation: m3CookieOrbit 18s linear infinite;
     }
     .m3-badge-wrap.is-idle .m3-badge-shape {
-      animation: m3CloverFloat 5s ease-in-out infinite;
+      animation: m3CloverFloat 5.2s ease-in-out infinite;
     }
     .m3-badge-glyph {
       position: absolute;
-      width: 24px;
-      height: 24px;
+      width: 27px;
+      height: 27px;
       pointer-events: none;
       animation: m3GlyphPop 340ms var(--spring);
     }
@@ -319,18 +315,13 @@
       from { transform: rotate(0deg); }
       to { transform: rotate(360deg); }
     }
-    @keyframes m3CookieBusy {
-      0% { transform: rotate(0deg) scale(1); }
-      50% { transform: rotate(180deg) scale(1.06); }
-      100% { transform: rotate(360deg) scale(1); }
-    }
     @keyframes m3CloverFloat {
       0%, 100% { transform: scale(1) rotate(0deg); }
-      50% { transform: scale(1.035) rotate(4deg); }
+      50% { transform: scale(1.04) rotate(5deg); }
     }
     @keyframes m3Breathe {
-      0%, 100% { transform: scale(0.95); opacity: 0.55; }
-      50% { transform: scale(1.1); opacity: 1; }
+      0%, 100% { transform: scale(0.94); opacity: 0.52; }
+      50% { transform: scale(1.1); opacity: 0.96; }
     }
     @keyframes m3GlyphPop {
       from { transform: scale(0.72); opacity: 0; }
@@ -356,7 +347,7 @@
       letter-spacing: -0.02em;
     }
     .mono {
-      font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
+      font-family: "SF Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
       font-variant-numeric: tabular-nums;
     }
     .sub-mono {
@@ -740,19 +731,28 @@
   </div>
 
   <script>
-    const hasNative = !!(window.chrome && window.chrome.webview && window.chrome.webview.postMessage);
+    // Unified 3-platform transport:
+    // 1. Windows WebView2 (window.chrome.webview)
+    // 2. macOS WKWebView (window.webkit.messageHandlers.websharp)
+    // 3. Linux local loopback micro-server (window.__WEBSHARP_HTTP__)
+    const hasWv2 = !!(window.chrome && window.chrome.webview && window.chrome.webview.postMessage);
+    const hasWk = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.websharp);
+    const httpBridge = window.__WEBSHARP_HTTP__ || null;
+    const hasNative = hasWv2 || hasWk || !!httpBridge;
+
     let rpcSeq = 0;
     const pending = new Map();
 
     const S = {
+      platform: "windows",
       lang: (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
       sysLang: (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en",
       dark: window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
       tab: "runtime",
       installed: false,
       running: false,
-      version: "0.1.1",
-      bundledVersion: "0.1.1",
+      version: "0.1.2",
+      bundledVersion: "0.1.2",
       latestVersion: "",
       releaseUrl: "",
       memoryMb: 0,
@@ -778,6 +778,14 @@
       document.documentElement.classList.toggle("dark", !!S.dark);
     }
     applyTheme();
+    if (window.matchMedia) {
+      try {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+          S.dark = e.matches;
+          applyTheme();
+        });
+      } catch (e) {}
+    }
 
     const t = (zh, en) => (S.lang === "zh" ? zh : en);
 
@@ -789,22 +797,57 @@
         .replace(/"/g, "&quot;");
     }
 
-    // Mathematically generated Material 3 Expressive shapes (Cookie12Sided, Cookie8Sided, Clover4Leaf, Squircle)
-    function buildM3CookiePath(lobes, baseR, amp, fullness, rotDeg) {
-      const steps = lobes * 18;
+    // Authentic AndroidX MaterialShapes RoundedPolygon cubic-Bezier generator
+    // Exact circular-arc corner rounding on alternating star polygons (Cookie7Sided, Cookie9Sided, Clover4Leaf, SoftBurst)
+    function buildRoundedStarCubics(lobes, outerR, innerR, outerRound, innerRound, rotDeg) {
+      const m = lobes * 2;
       const rot = (rotDeg || 0) * Math.PI / 180;
-      const pts = [];
-      for (let i = 0; i < steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        const raw = 0.5 * (1 + Math.cos(lobes * a));
-        // Broad rounded petals with soft M3 Expressive tucked valleys
-        const smooth = Math.pow(Math.sqrt(raw * raw + 0.004) - Math.sqrt(0.004), fullness);
-        const r = baseR + amp * smooth;
-        const x = 50 + r * Math.cos(a + rot);
-        const y = 50 + r * Math.sin(a + rot);
-        pts.push((i === 0 ? "M" : "L") + x.toFixed(2) + " " + y.toFixed(2));
+      const verts = [];
+      const rounds = [];
+      for (let i = 0; i < m; i++) {
+        const a = (i / m) * Math.PI * 2 + rot;
+        const isOut = i % 2 === 0;
+        const r = isOut ? outerR : innerR;
+        verts.push([50 + r * Math.cos(a), 50 + r * Math.sin(a)]);
+        rounds.push(isOut ? outerRound : innerRound);
       }
-      return pts.join(" ") + " Z";
+      const cmds = [];
+      for (let i = 0; i < m; i++) {
+        const prev = verts[(i + m - 1) % m];
+        const curr = verts[i];
+        const next = verts[(i + 1) % m];
+        const dx1 = prev[0] - curr[0], dy1 = prev[1] - curr[1];
+        const dx2 = next[0] - curr[0], dy2 = next[1] - curr[1];
+        const len1 = Math.hypot(dx1, dy1), len2 = Math.hypot(dx2, dy2);
+        const u1x = dx1 / len1, u1y = dy1 / len1;
+        const u2x = dx2 / len2, u2y = dy2 / len2;
+        const dot = Math.max(-0.9999, Math.min(0.9999, u1x * u2x + u1y * u2y));
+        const halfAngle = Math.acos(dot) / 2;
+        const tanHalf = Math.tan(halfAngle);
+        const desiredCut = rounds[i] / Math.max(0.05, tanHalf);
+        const cut = Math.min(desiredCut, len1 * 0.495, len2 * 0.495);
+        const arcR = cut * tanHalf;
+        const sweep = Math.PI - 2 * halfAngle;
+        const handle = (4 / 3) * Math.tan(sweep / 4) * arcR;
+        const t1x = curr[0] + u1x * cut, t1y = curr[1] + u1y * cut;
+        const t2x = curr[0] + u2x * cut, t2y = curr[1] + u2y * cut;
+        const c1x = t1x - u1x * handle, c1y = t1y - u1y * handle;
+        const c2x = t2x - u2x * handle, c2y = t2y - u2y * handle;
+        cmds.push({ t1x, t1y, c1x, c1y, c2x, c2y, t2x, t2y });
+      }
+      return cmds;
+    }
+
+    function cubicsToSvgPath(cmds) {
+      let d = "M" + cmds[0].t1x.toFixed(2) + " " + cmds[0].t1y.toFixed(2);
+      for (let i = 0; i < cmds.length; i++) {
+        const c = cmds[i];
+        if (i > 0) d += " L" + c.t1x.toFixed(2) + " " + c.t1y.toFixed(2);
+        d += " C" + c.c1x.toFixed(2) + " " + c.c1y.toFixed(2)
+          + " " + c.c2x.toFixed(2) + " " + c.c2y.toFixed(2)
+          + " " + c.t2x.toFixed(2) + " " + c.t2y.toFixed(2);
+      }
+      return d + " Z";
     }
 
     function buildSquirclePath(r, n) {
@@ -820,10 +863,105 @@
       return pts.join(" ") + " Z";
     }
 
-    const SHAPE_COOKIE_12 = buildM3CookiePath(12, 37.6, 10.6, 0.48, -90);
-    const SHAPE_COOKIE_9  = buildM3CookiePath(9, 37.0, 11.2, 0.48, -90);
-    const SHAPE_CLOVER_4  = buildM3CookiePath(4, 34.5, 13.5, 0.48, 45);
-    const SHAPE_SQUIRCLE  = buildSquirclePath(44.5, 3.4);
+    // Official AndroidX MaterialShapes exact profiles:
+    // - Cookie7Sided (Running): 7 lush rounded cookie petals, soft organic silhouette, zero gear look
+    // - Cookie9Sided (Update): 9 plush scalloped petals
+    // - Clover4Leaf (Asleep): 4 rounded clover leaves
+    // - Squircle (Not Installed): soft superellipse
+    const SHAPE_COOKIE_7 = cubicsToSvgPath(buildRoundedStarCubics(7, 47.5, 38.0, 14.5, 11.5, -90));
+    const SHAPE_COOKIE_9 = cubicsToSvgPath(buildRoundedStarCubics(9, 47.5, 39.2, 11.2, 8.8, -90));
+    const SHAPE_CLOVER_4 = cubicsToSvgPath(buildRoundedStarCubics(4, 47.5, 31.0, 19.5, 9.5, 45));
+    const SHAPE_SQUIRCLE = buildSquirclePath(44.5, 3.4);
+
+    // Real-time Material 3 Expressive LoadingIndicator morph targets (96 angle-aligned points)
+    function sampleCubicsPolar(cmds, count) {
+      // Flatten cubics densely, then resample uniformly by angle around (50,50) for twist-free morphing
+      const poly = [];
+      for (let i = 0; i < cmds.length; i++) {
+        const c = cmds[i];
+        const next = cmds[(i + 1) % cmds.length];
+        for (let s = 0; s < 12; s++) {
+          const u = s / 12, inv = 1 - u;
+          const x = inv * inv * inv * c.t1x + 3 * inv * inv * u * c.c1x + 3 * inv * u * u * c.c2x + u * u * u * c.t2x;
+          const y = inv * inv * inv * c.t1y + 3 * inv * inv * u * c.c1y + 3 * inv * u * u * c.c2y + u * u * u * c.t2y;
+          poly.push([x, y]);
+        }
+        poly.push([c.t2x, c.t2y]);
+        poly.push([(c.t2x + next.t1x) * 0.5, (c.t2y + next.t1y) * 0.5]);
+      }
+      const out = [];
+      for (let k = 0; k < count; k++) {
+        const theta = (k / count) * Math.PI * 2 - Math.PI / 2;
+        const dx = Math.cos(theta), dy = Math.sin(theta);
+        let bestR = 40;
+        for (let j = 0; j < poly.length; j++) {
+          const p1 = poly[j], p2 = poly[(j + 1) % poly.length];
+          const x1 = p1[0] - 50, y1 = p1[1] - 50;
+          const x2 = p2[0] - 50, y2 = p2[1] - 50;
+          const sx = x2 - x1, sy = y2 - y1;
+          const denom = dx * sy - dy * sx;
+          if (Math.abs(denom) < 1e-6) continue;
+          const tRay = (x1 * sy - y1 * sx) / denom;
+          const uSeg = (x1 * dy - y1 * dx) / denom;
+          if (tRay > 0 && uSeg >= -1e-4 && uSeg <= 1.0001) {
+            bestR = tRay;
+            break;
+          }
+        }
+        out.push([50 + bestR * dx, 50 + bestR * dy]);
+      }
+      return out;
+    }
+
+    const MORPH_TARGETS = [
+      sampleCubicsPolar(buildRoundedStarCubics(7, 46.5, 36.8, 14.5, 11.2, -90), 96),
+      sampleCubicsPolar(buildRoundedStarCubics(4, 47.0, 24.5, 20.0, 8.2, 45), 96),
+      sampleCubicsPolar(buildRoundedStarCubics(9, 46.5, 38.2, 11.0, 8.5, -90), 96),
+      sampleCubicsPolar(buildRoundedStarCubics(6, 46.8, 34.0, 15.5, 10.5, 0), 96)
+    ];
+
+    let morphRaf = 0;
+    function stopMorphLoop() {
+      if (morphRaf) {
+        cancelAnimationFrame(morphRaf);
+        morphRaf = 0;
+      }
+    }
+
+    function startMorphLoop() {
+      stopMorphLoop();
+      const startTs = performance.now();
+      const segMs = 720;
+      function frame(now) {
+        const pathEl = document.getElementById("m3BusyMorphPath");
+        const svgEl = document.getElementById("m3BusyMorphSvg");
+        if (!S.busy || !pathEl || !svgEl) {
+          morphRaf = 0;
+          return;
+        }
+        const elapsed = Math.max(0, now - startTs);
+        const idx = Math.floor(elapsed / segMs) % MORPH_TARGETS.length;
+        const nextIdx = (idx + 1) % MORPH_TARGETS.length;
+        const rawT = (elapsed % segMs) / segMs;
+        // M3 Expressive emphasized spring-like ease
+        const ease = rawT < 0.5
+          ? 4 * rawT * rawT * rawT
+          : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+        const a = MORPH_TARGETS[idx];
+        const b = MORPH_TARGETS[nextIdx];
+        let d = "";
+        for (let i = 0; i < a.length; i++) {
+          const x = a[i][0] + (b[i][0] - a[i][0]) * ease;
+          const y = a[i][1] + (b[i][1] - a[i][1]) * ease;
+          d += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+        }
+        pathEl.setAttribute("d", d + " Z");
+        const deg = (elapsed * 0.14) % 360;
+        svgEl.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
+        morphRaf = requestAnimationFrame(frame);
+      }
+      morphRaf = requestAnimationFrame(frame);
+    }
 
     function statusKind() {
       if (!S.installed) return "uninstalled";
@@ -840,17 +978,27 @@
 
     function renderM3Badge() {
       const kind = statusKind();
-      const cls = S.busy
-        ? "is-busy"
-        : kind === "running"
-          ? "is-running"
-          : kind === "update"
-            ? "is-update"
-            : kind === "idle"
-              ? "is-idle"
-              : "is-off";
+      if (S.busy) {
+        return `<div class="m3-badge-wrap is-busy">
+          <div class="m3-badge-halo"></div>
+          <svg id="m3BusyMorphSvg" viewBox="0 0 100 100" class="m3-badge-shape" aria-hidden="true">
+            <path id="m3BusyMorphPath" d="${SHAPE_COOKIE_7}" fill="var(--upd-petal)" />
+          </svg>
+          <svg viewBox="0 0 24 24" fill="none" class="m3-badge-glyph" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.4" fill="var(--primary)"/>
+          </svg>
+        </div>`;
+      }
 
-      let pathD = SHAPE_COOKIE_12;
+      const cls = kind === "running"
+        ? "is-running"
+        : kind === "update"
+          ? "is-update"
+          : kind === "idle"
+            ? "is-idle"
+            : "is-off";
+
+      let pathD = SHAPE_COOKIE_7;
       let fill = "var(--success-petal)";
       let fg = "var(--success)";
       let glyph = `<path d="M6.2 12.6l3.8 3.8L18 8.2" stroke="${fg}" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -872,19 +1020,12 @@
         glyph = `<path d="M12 17V7M7.6 11.2L12 6.8l4.4 4.4" stroke="${fg}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
       }
 
-      if (S.busy) {
-        pathD = SHAPE_COOKIE_12;
-        fill = "var(--upd-petal)";
-        fg = "var(--primary)";
-        glyph = `<circle cx="12" cy="12" r="3.4" fill="${fg}"/>`;
-      }
-
       return `<div class="m3-badge-wrap ${cls}">
         <div class="m3-badge-halo"></div>
         <svg viewBox="0 0 100 100" class="m3-badge-shape" aria-hidden="true">
           <path d="${pathD}" fill="${fill}" />
         </svg>
-        <svg viewBox="0 0 24 24" fill="none" class="m3-badge-glyph" style="width:27px;height:27px;" aria-hidden="true">${glyph}</svg>
+        <svg viewBox="0 0 24 24" fill="none" class="m3-badge-glyph" aria-hidden="true">${glyph}</svg>
       </div>`;
     }
 
@@ -917,17 +1058,52 @@
       document.getElementById("snackText").textContent = S.snack;
     }
 
+    function handleIncomingMessage(raw) {
+      const msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!msg) return;
+      if (msg.type === "state") {
+        applyState(msg.state);
+        return;
+      }
+      if (msg.type === "reply" && msg.id && pending.has(msg.id)) {
+        const resolve = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.state) applyState(msg.state);
+        resolve(msg);
+      }
+    }
+
+    window.__websharpReceive = handleIncomingMessage;
+
     function callNative(action, payload) {
       if (!hasNative) return Promise.resolve({ ok: true });
       const id = String(++rpcSeq);
+      const req = Object.assign({ id, action }, payload || {});
+      if (httpBridge) {
+        return fetch("/api/rpc", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-WebSharp-Token": httpBridge.token
+          },
+          body: JSON.stringify(req)
+        })
+          .then((r) => r.json())
+          .then((msg) => {
+            if (msg && msg.state) applyState(msg.state);
+            return msg;
+          });
+      }
       return new Promise((resolve) => {
         pending.set(id, resolve);
-        window.chrome.webview.postMessage(Object.assign({ id, action }, payload || {}));
+        if (hasWv2) window.chrome.webview.postMessage(req);
+        else if (hasWk) window.webkit.messageHandlers.websharp.postMessage(req);
       });
     }
 
     function applyState(snap) {
       if (!snap || typeof snap !== "object") return;
+      if (typeof snap.platform === "string" && snap.platform) S.platform = snap.platform;
       if (typeof snap.dark === "boolean") { S.dark = snap.dark; applyTheme(); }
       if (typeof snap.sysLang === "string") S.sysLang = snap.sysLang;
       if (typeof snap.installed === "boolean") S.installed = snap.installed;
@@ -946,21 +1122,21 @@
       render();
     }
 
-    if (hasNative) {
-      window.chrome.webview.addEventListener("message", (ev) => {
-        const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
-        if (!msg) return;
-        if (msg.type === "state") {
-          applyState(msg.state);
-          return;
-        }
-        if (msg.type === "reply" && msg.id && pending.has(msg.id)) {
-          const resolve = pending.get(msg.id);
-          pending.delete(msg.id);
-          if (msg.state) applyState(msg.state);
-          resolve(msg);
-        }
-      });
+    if (hasWv2) {
+      window.chrome.webview.addEventListener("message", (ev) => handleIncomingMessage(ev.data));
+    }
+
+    if (httpBridge) {
+      let byeSent = false;
+      const sendBye = () => {
+        if (byeSent) return;
+        byeSent = true;
+        try {
+          navigator.sendBeacon("/api/bye?token=" + encodeURIComponent(httpBridge.token), "");
+        } catch (e) {}
+      };
+      window.addEventListener("pagehide", sendBye);
+      window.addEventListener("beforeunload", sendBye);
     }
 
     async function runBusy(action, payload, okMsgZh, okMsgEn) {
@@ -1124,11 +1300,12 @@
       const off = !S.installed || S.busy;
       const rows = S.browsers.map((b) => {
         const isFf = b.id === "Firefox";
+        const isSafari = b.id === "Safari";
         const pill = b.bridged
           ? `<span class="pill ok">${t("就绪", "Ready")}</span>`
           : `<span class="pill">${b.detected ? t("未开启", "Off") : t("未检测到", "Missing")}</span>`;
-        const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : t("离线加载", "Unpacked");
-        const storeLbl = isFf ? t("商店", "AMO") : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store"));
+        const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : (isSafari ? t("扩展设置", "Settings") : t("离线加载", "Unpacked"));
+        const storeLbl = isFf ? t("商店", "AMO") : (isSafari ? "Safari" : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store")));
         return `<div class="browser-row">
           <div class="browser-left">
             <div class="browser-ico">${esc(b.name.slice(0, 2))}</div>
@@ -1162,12 +1339,18 @@
         `<button type="button" data-langpref="${k}" aria-pressed="${S.opts.langPref === k ? "true" : "false"}">${lbl}</button>`
       ).join("");
 
+      const loginTip = S.platform === "macos"
+        ? t("登录 macOS 时通过 LaunchAgent 提前启动 Runtime；关闭后仅在打开 Web# 网页时按需唤醒。", "Pre-starts via LaunchAgent on macOS login; when off, wakes on demand when a Web# page opens.")
+        : S.platform === "linux"
+          ? t("登录桌面时提前启动 Runtime；关闭后仅在打开 Web# 网页时按需唤醒。", "Pre-starts on desktop login; when off, wakes on demand when a Web# page opens.")
+          : t("登录 Windows 时提前启动 Runtime，首次打开网页零等待；关闭后仅在打开 Web# 网页时按需唤醒。", "Pre-starts the engine on Windows login for instant first load; when off, wakes on demand when a Web# page opens.");
+
       return `<h2>${t("设置", "Settings")}</h2>
       <div class="settings-card">
         <div class="setting-row">
           <div class="setting-title">
             <span>${t("开机自动启动", "Start at login")}</span>
-            ${helpBtn(t("登录 Windows 时提前启动 Runtime，首次打开网页零等待；关闭后仅在打开 Web# 网页时按需唤醒。", "Pre-starts the engine on Windows login for instant first load; when off, wakes on demand when a Web# page opens."), false)}
+            ${helpBtn(loginTip, false)}
           </div>
           ${m3Switch('data-opt="loginAutoStart"', !!S.opts.loginAutoStart, !S.installed || S.busy)}
         </div>
@@ -1208,6 +1391,9 @@
       on("actOpenDir", () => callNative("openDir"));
       on("actCopyDiag", async () => {
         const res = await callNative("copyDiag");
+        if (res && res.clipboard && navigator.clipboard && navigator.clipboard.writeText) {
+          try { await navigator.clipboard.writeText(res.clipboard); } catch (e) {}
+        }
         showSnack(res && res.ok === false ? (res.error || t("复制失败", "Copy failed")) : t("已复制诊断信息", "Diagnostics copied"), res && res.ok === false);
       });
       on("actBridgeAll", () => runBusy("bridgeAll", null, "已开启全部已检测浏览器", "Enabled all detected browsers"));
@@ -1268,12 +1454,14 @@
     }
 
     function render() {
+      stopMorphLoop();
       renderNav();
       const root = document.getElementById("viewRoot");
       if (S.tab === "runtime") root.innerHTML = renderRuntime();
       else if (S.tab === "browsers") root.innerHTML = renderBrowsers();
       else root.innerHTML = renderSettings();
       bindEvents();
+      if (S.busy && S.tab === "runtime") startMorphLoop();
     }
 
     document.addEventListener("click", () => {

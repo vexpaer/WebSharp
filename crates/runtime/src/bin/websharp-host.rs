@@ -19,7 +19,11 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
                 .is_some_and(|id| id == "dev.websharp.runtime.SafariExtension");
     }
     c["firefox"] == true
-        && Path::new(first) == manifest
+        && (Path::new(first) == manifest
+            || std::fs::canonicalize(first)
+                .ok()
+                .zip(std::fs::canonicalize(manifest).ok())
+                .is_some_and(|(a, b)| a == b))
         && args.get(1).is_some_and(|id| id == "websharp@vexpaer.com")
 }
 

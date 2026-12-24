@@ -1096,14 +1096,14 @@ test("Phase 4: Mobile Companion WebSocket bridge runs @websharp/sdk with zero ap
   }
 });
 
-test("Web# 0.1.1: branding, version alignment, Material 3 Expressive Windows Runtime Manager, and zero-XPI Firefox bridge", () => {
+test("Web# 0.1.2: branding, version alignment, 3-OS Material 3 Expressive Runtime Managers, and zero-XPI Firefox bridge", () => {
   const pkg = JSON.parse(readFileSync("packages/web-sdk/package.json", "utf8"));
   assert.equal(pkg.name, "@websharp/sdk");
-  assert.equal(pkg.version, "0.1.1");
+  assert.equal(pkg.version, "0.1.2");
 
   const cargoToml = readFileSync("crates/runtime/Cargo.toml", "utf8");
   assert.match(cargoToml, /^name\s*=\s*"websharp"/m);
-  assert.match(cargoToml, /^version\s*=\s*"0\.1\.1"/m);
+  assert.match(cargoToml, /^version\s*=\s*"0\.1\.2"/m);
 
   for (const mfPath of [
     "packages/extension/manifest.json",
@@ -1113,23 +1113,29 @@ test("Web# 0.1.1: branding, version alignment, Material 3 Expressive Windows Run
   ]) {
     const mf = JSON.parse(readFileSync(mfPath, "utf8"));
     assert.equal(mf.name, "Web#", `${mfPath} name must be Web#`);
-    assert.equal(mf.version, "0.1.1", `${mfPath} version must be 0.1.1`);
+    assert.equal(mf.version, "0.1.2", `${mfPath} version must be 0.1.2`);
   }
 
-  // Windows Runtime Manager: WebView2 M3E UI, OS-language auto-switch, zero-XPI Firefox bridge, strict C# 5.0
+  // 3-OS Runtime Managers (Windows WebSharp.exe, macOS WebSharp.app, Linux websharp-manager)
   const setupCs = readFileSync("installer/Setup.cs", "utf8");
   const runtimeCs = readFileSync("installer/Runtime.cs", "utf8");
   const webView2HostCs = readFileSync("installer/WebView2Host.cs", "utf8");
   const managerUiHtml = readFileSync("installer/manager-ui.html", "utf8");
+  const macSwift = readFileSync("installer/macos/WebSharpManager.swift", "utf8");
+  const linuxMgrRs = readFileSync("crates/runtime/src/bin/websharp-manager.rs", "utf8");
+  const buildPs1 = readFileSync("installer/build-setup.ps1", "utf8");
 
   assert.match(setupCs, /CultureInfo\.CurrentUICulture/);
   assert.match(runtimeCs, /CultureInfo\.CurrentUICulture/);
-  assert.match(runtimeCs, /internal const string Version = "0\.1\.1";/);
+  assert.match(runtimeCs, /internal const string Version = "0\.1\.2";/);
+  assert.match(macSwift, /private let kVersion = "0\.1\.2"/);
+  assert.ok(buildPs1.includes("release\\WebSharp.exe"), "Windows output must be release\\WebSharp.exe");
   assert.match(setupCs, /OpenExtensionsPage/);
   assert.match(setupCs, /WebView2Host/);
   assert.match(runtimeCs, /SetBrowserBridge/);
   assert.match(runtimeCs, /SetIdleSleep/);
   assert.match(runtimeCs, /Uninstall\(/);
+  assert.match(linuxMgrRs, /MANAGER_HTML/);
   for (const pageUrl of [
     "edge://extensions",
     "about:addons",
@@ -1147,10 +1153,11 @@ test("Web# 0.1.1: branding, version alignment, Material 3 Expressive Windows Run
     "installer/manager-ui.html must be 100% offline with zero external URLs",
   );
   assert.ok(
-    managerUiHtml.includes("SHAPE_COOKIE_12") &&
+    managerUiHtml.includes("SHAPE_COOKIE_7") &&
+      managerUiHtml.includes("MORPH_TARGETS") &&
       managerUiHtml.includes("idleSleep") &&
       managerUiHtml.includes("loginAutoStart"),
-    "installer/manager-ui.html must include M3E 12-petal badge and plain-language settings",
+    "installer/manager-ui.html must include authentic M3E RoundedPolygon shapes, morphing busy indicator, and plain-language settings",
   );
   for (const [label, src] of [
     ["Setup.cs", setupCs],

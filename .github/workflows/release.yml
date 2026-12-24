@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   windows-release:
-    name: Build Windows Installer (WebSharp-Setup.exe)
+    name: Build Windows App (WebSharp.exe)
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -45,7 +45,7 @@ jobs:
             gh release create $tag --title "Web# $tag" --generate-notes
           }
           gh release upload $tag `
-            release\WebSharp-Setup.exe `
+            release\WebSharp.exe `
             release\WebSharp-Windows-x64.zip `
             release\extension.zip `
             dist\websharp-firefox.xpi `

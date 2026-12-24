@@ -1,4 +1,4 @@
-# Web# 0.1.1 接口与限制
+# Web# 0.1.2 接口与限制
 
 > **兼容约定**：自 `0.1.0` 起，底层通信信封（`websharp.*`）、本机主机名（`dev.websharp.runtime`）、Firefox 扩展 ID（`websharp@vexpaer.com`）与 `@websharp/sdk` 包名保持长期稳定，遵循 Protocol v2 十年向后兼容承诺。
 

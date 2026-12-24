@@ -72,18 +72,41 @@ internal class Setup : Form {
         return Path.Combine(Path.GetTempPath(), "WebSharp-Manager-WV2");
     }
 
+    static float GetDpiScale() {
+        try {
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) {
+                if (g.DpiX > 0) return g.DpiX / 96.0f;
+            }
+        } catch { }
+        return 1.0f;
+    }
+
     internal Setup(Runtime rt) : this(rt, true) { }
 
     internal Setup(Runtime rt, bool enableWebView) {
         runtime = rt;
         allowWebView = enableWebView;
         darkTheme = DetectDarkTheme();
-        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleMode = AutoScaleMode.None;
         Text = "Web#";
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        ClientSize = new Size(760, 496);
-        MinimumSize = new Size(680, 440);
+        float scale = GetDpiScale();
+        int targetW = (int)Math.Round(880 * scale);
+        int targetH = (int)Math.Round(580 * scale);
+        int minW = (int)Math.Round(740 * scale);
+        int minH = (int)Math.Round(480 * scale);
+        try {
+            var work = Screen.PrimaryScreen.WorkingArea;
+            if (work.Width > 0 && work.Height > 0) {
+                targetW = Math.Min(targetW, (int)(work.Width * 0.88));
+                targetH = Math.Min(targetH, (int)(work.Height * 0.88));
+                minW = Math.Min(minW, targetW);
+                minH = Math.Min(minH, targetH);
+            }
+        } catch { }
+        ClientSize = new Size(targetW, targetH);
+        MinimumSize = new Size(minW, minH);
         BackColor = darkTheme ? DarkBg : LightBg;
         FormClosing += (s, e) => {
             if (busy) { e.Cancel = true; return; }
