@@ -249,8 +249,9 @@ internal class Setup : Form {
             return;
         }
         busy = true;
+        string okMessage = null;
+        string errMessage = null;
         try {
-            string okMessage = null;
             if (action == "install") {
                 bool loginStart = GetBool(msg, "loginAutoStart", false);
                 bool idleSleep = GetBool(msg, "idleSleep", true);
@@ -290,12 +291,13 @@ internal class Setup : Form {
                 else
                     okMessage = L("已是最新版本 v" + cur, "Up to date (v" + cur + ")");
             }
-            SendReply(id, true, okMessage, null, await Task.Run(() => BuildSnapshot()));
         } catch (Exception ex) {
-            SendReply(id, false, null, ex.Message, await Task.Run(() => BuildSnapshot()));
+            errMessage = ex.Message;
         } finally {
             busy = false;
         }
+        var finalSnap = await Task.Run(() => BuildSnapshot());
+        SendReply(id, errMessage == null, okMessage, errMessage, finalSnap);
     }
 
     void HandleOpenLocalExtension(string id, string browser) {
