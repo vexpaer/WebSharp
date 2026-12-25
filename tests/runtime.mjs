@@ -17,20 +17,23 @@ export const contract = JSON.parse(
 export const uuid = () => crypto.randomUUID();
 export async function runtime(extension = "a".repeat(32)) {
   const root = mkdtempSync(join(tmpdir(), "websharp-test-"));
-  for (const sub of ["state", "config", "bin", "spool"])
+  for (const sub of ["state", "config", "bin", "spool", "apps"])
     mkdirSync(join(root, sub));
-  const bin = (name) => join(root, "bin", name + ".exe");
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const bin = (name) => join(root, "bin", name + ext);
   for (const name of [
     "websharp",
     "websharp-host",
     "supervisor",
   ])
     copyFileSync(
-      (process.env.WEBSHARP_BIN ?? "target/debug") + "/" + name + ".exe",
+      (process.env.WEBSHARP_BIN ?? "target/debug") + "/" + name + ext,
       bin(name),
     );
   const config = {
-    pipe: "\\\\.\\pipe\\websharp-test-" + uuid(),
+    ...(process.platform === "win32"
+      ? { pipe: "\\\\.\\pipe\\websharp-test-" + uuid() }
+      : { socket: join(root, "state", "supervisor.sock") }),
     secret: uuid(),
     origins: ["chrome-extension://" + extension + "/"],
   };

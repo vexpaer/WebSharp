@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 // A rule digest, a category policy, and broad access have distinct keys.
 pub(super) fn scopes(grant: &V) -> BTreeSet<&str> {
     let mut keys = BTreeSet::new();
-    if grant["mode"] == "full" || grant["sandboxMode"] == "unsandboxed" {
+    if grant["mode"] == "full" || grant["localAccess"] == "global" {
         keys.insert("broad");
     }
     for (group, policy) in [("system", "metrics"), ("tasks", "list")] {
@@ -64,7 +64,9 @@ impl State {
         );
         if choice != "keep" {
             session["mode"] = "basic".into();
-            session["sandboxMode"] = "sandbox".into();
+            if session["localAccess"] == "global" {
+                session["localAccess"] = "sandbox".into();
+            }
         }
         session["review"] = if choice == "keep" {
             json!([])

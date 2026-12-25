@@ -687,6 +687,18 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
         }
       }
     },
+    access: {
+      async requestGlobal(call) {
+        const res = await rpc<{
+          localAccess: "none" | "sandbox" | "global";
+          capabilities: string[];
+        }>("access.global.request", {}, call);
+        if (Array.isArray(res?.capabilities)) {
+          knownCapabilities = new Set(res.capabilities);
+        }
+        return res;
+      },
+    },
     network: {
       async fetch(url, options = {}) {
         const {
@@ -822,6 +834,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Session> {
       list: () => rpc("service.list"),
     },
     fs: {
+      requestStorage: (call) => rpc("fs.storage.request", {}, call),
       select: (p) => rpc("fs.select", p),
       child: childRef,
       async open(ref, { mode = "read", signal } = {}) {

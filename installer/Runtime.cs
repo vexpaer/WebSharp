@@ -16,7 +16,7 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.4";
+    internal const string Version = "0.1.5";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
@@ -424,7 +424,7 @@ internal sealed class Runtime {
         acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         if (!Directory.Exists(root)) Directory.CreateDirectory(root, acl);
-        foreach (string part in new[] { "bin", "config", "spool", "state", "extensions" }) {
+        foreach (string part in new[] { "bin", "config", "spool", "state", "extensions", "apps" }) {
             var dir = Path.Combine(root, part); Guard(dir); Directory.CreateDirectory(dir);
         }
         var install = Config("install");

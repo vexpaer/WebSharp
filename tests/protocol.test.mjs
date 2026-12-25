@@ -740,10 +740,12 @@ test("PB2 single-connection multiplexing runs concurrent reads & streaming netwo
   }
 });
 
-test("default sandboxMode, content-addressed artifact store, and PathRef executable", async () => {
+test("default localAccess, workspace storage request, sensitive global access request, artifact store, and PathRef executable", async () => {
   const digest = "a".repeat(64);
   const store = new Map();
   let seenExecutable = null;
+  let currentAccess = "sandbox";
+  let storageGranted = false;
 
   await withMockWindow(
     "https://phase3-app.example/",
@@ -758,6 +760,9 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
       const caps = [
         "session.probe",
         "session.mux.open",
+        "access.global.request",
+        "fs.storage.request",
+        "fs.select",
         "process.spawn",
         "artifact.ensure",
         "artifact.remove",
@@ -772,7 +777,7 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
           runtimeVersion,
           platform: "windows",
           mode: "basic",
-          sandboxMode: "sandbox",
+          localAccess: currentAccess,
           identity: { mode: "https" },
           capabilities: caps,
         });
@@ -782,11 +787,35 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
         return ok({
           origin: "https://phase3-app.example",
           mode: "basic",
-          sandboxMode: "sandbox",
+          localAccess: currentAccess,
+          storageGranted,
           protocolVersion: contract.v.const,
           runtimeVersion,
           platform: "windows",
           identity: { mode: "https" },
+          capabilities: caps,
+        });
+      }
+      if (msg.op === "fs.storage.request") {
+        storageGranted = true;
+        return ok({
+          ref: { root: "app", path: "" },
+          cacheRef: { root: "cache", path: "" },
+          displayPath: "/apps/phase3/data",
+        });
+      }
+      if (msg.op === "fs.select") {
+        if (currentAccess === "none") currentAccess = "sandbox";
+        return ok({
+          ref: { root: "selection:sel-1", path: "" },
+          displayPath: "/workspace/project",
+          localAccess: currentAccess,
+        });
+      }
+      if (msg.op === "access.global.request") {
+        currentAccess = "global";
+        return ok({
+          localAccess: "global",
           capabilities: caps,
         });
       }
@@ -820,7 +849,7 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
           state: "running",
           lifetime: "session",
           io: "pipes",
-          sandboxMode: "sandbox",
+          localAccess: currentAccess,
           outputTruncated: false,
         });
       }
@@ -830,7 +859,7 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
           state: "running",
           lifetime: "session",
           io: "pipes",
-          sandboxMode: "sandbox",
+          localAccess: currentAccess,
           outputTruncated: false,
         });
       }
@@ -839,15 +868,34 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
     async () => {
       const probed = await currentSdk.probe();
       assert.equal(probed.available, true);
-      assert.equal(probed.sandboxMode, "sandbox");
+      assert.equal(probed.localAccess, "sandbox");
 
       const rt = await currentSdk.connect();
       const info = await rt.info();
-      assert.equal(info.sandboxMode, "sandbox");
+      assert.equal(info.localAccess, "sandbox");
+      assert.equal(info.storageGranted, false);
       assert.equal(rt.has("artifact.ensure"), true);
       assert.equal(rt.has("artifact.remove"), true);
       assert.equal(rt.has("artifact.list"), true);
+      assert.equal(rt.has("fs.storage.request"), true);
+      assert.equal(rt.has("access.global.request"), true);
+      assert.equal(rt.has("grant.localAccess"), false);
       assert.equal(rt.has("grant.sandbox"), false);
+
+      const storage = await rt.fs.requestStorage();
+      assert.deepEqual(storage, {
+        ref: { root: "app", path: "" },
+        cacheRef: { root: "cache", path: "" },
+        displayPath: "/apps/phase3/data",
+      });
+      assert.equal((await rt.info()).storageGranted, true);
+
+      const picked = await rt.fs.select({
+        kind: "directory",
+        access: "readwrite",
+      });
+      assert.equal(picked.localAccess, "sandbox");
+      assert.deepEqual(picked.ref, { root: "selection:sel-1", path: "" });
 
       const first = await rt.artifact.ensure({
         url: new URL("https://cdn.example/tool.zip"),
@@ -878,7 +926,12 @@ test("default sandboxMode, content-addressed artifact store, and PathRef executa
         args: ["--version"],
       });
       assert.deepEqual(seenExecutable, binRef);
-      assert.equal((await proc.info()).sandboxMode, "sandbox");
+      assert.equal((await proc.info()).localAccess, "sandbox");
+
+      const globalRes = await rt.access.requestGlobal();
+      assert.equal(globalRes.localAccess, "global");
+      assert.ok(globalRes.capabilities.includes("access.global.request"));
+      assert.equal((await rt.info()).localAccess, "global");
 
       const listed = await rt.artifact.list();
       assert.equal(listed.length, 1);
@@ -987,7 +1040,7 @@ test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes
           runtimeVersion,
           platform: "android",
           mode: "basic",
-          sandboxMode: "sandbox",
+          localAccess: "sandbox",
           identity: { mode: "https" },
           capabilities: mobileCaps,
         });
@@ -997,7 +1050,7 @@ test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes
         return reply({
           origin: "https://mobile-app.example",
           mode: "basic",
-          sandboxMode: "sandbox",
+          localAccess: "sandbox",
           protocolVersion: contract.v.const,
           runtimeVersion,
           platform: "android",
@@ -1033,7 +1086,7 @@ test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes
       const probed = await currentSdk.probe({ companion });
       assert.equal(probed.available, true);
       assert.equal(probed.platform, "android");
-      assert.equal(probed.sandboxMode, "sandbox");
+      assert.equal(probed.localAccess, "sandbox");
       assert.deepEqual(seenAuth, {
         type: "companion.auth",
         token: "paired-mobile-token-123",
@@ -1043,7 +1096,7 @@ test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes
       const rt = await currentSdk.connect({ companion });
       const info = await rt.info();
       assert.equal(info.platform, "android");
-      assert.equal(info.sandboxMode, "sandbox");
+      assert.equal(info.localAccess, "sandbox");
       assert.equal(rt.has("fs.open"), true);
       assert.equal(rt.has("artifact.ensure"), true);
       assert.equal(rt.has("terminal.open"), false);

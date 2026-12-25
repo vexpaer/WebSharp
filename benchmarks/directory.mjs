@@ -12,7 +12,7 @@ try {
   const ctx = { origin: "https://directory.test", doc: uuid() };
   for (const [op, params] of [
     ["grant.approve", { mode: "full" }],
-    ["grant.sandbox", { sandboxMode: "unsandboxed" }],
+    ["grant.localAccess", { localAccess: "global" }],
   ]) {
     assert.ok((await host.call(op, params, ctx)).ok);
   }

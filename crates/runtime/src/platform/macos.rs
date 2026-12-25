@@ -90,9 +90,15 @@ pub fn spawn_seatbelt(
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let _ = std::fs::create_dir_all(&spec.app_dir);
-    let _ = std::fs::create_dir_all(&spec.cache_dir);
-    let _ = std::fs::create_dir_all(&spec.artifacts_dir);
+    if let Some(app_dir) = &spec.app_dir {
+        let _ = std::fs::create_dir_all(app_dir);
+    }
+    if let Some(cache_dir) = &spec.cache_dir {
+        let _ = std::fs::create_dir_all(cache_dir);
+    }
+    if spec.app_dir.is_none() || spec.cache_dir.is_none() {
+        let _ = std::fs::create_dir_all(&spec.runtime_dir);
+    }
 
     let profile = build_seatbelt_profile(spec, &req.executable);
     let mut cmd = Command::new("/usr/bin/sandbox-exec");

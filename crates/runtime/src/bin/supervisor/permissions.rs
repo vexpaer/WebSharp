@@ -1,6 +1,10 @@
 //! Permission decisions for a browser profile and a verified top-level origin.
 //! The extension presents decisions. Only the supervisor interprets their scope.
 use super::*;
+use websharp::platform::LocalAccess;
+
+pub const STORAGE_OP: &str = "fs.storage.request";
+pub const GLOBAL_ACCESS_OP: &str = "access.global.request";
 
 static OPERATIONS: std::sync::LazyLock<std::collections::BTreeMap<&'static str, &'static V>> =
     std::sync::LazyLock::new(|| {
@@ -12,12 +16,19 @@ static OPERATIONS: std::sync::LazyLock<std::collections::BTreeMap<&'static str, 
             .collect()
     });
 
-pub fn capabilities(sandbox_mode: &str) -> impl Iterator<Item = &'static str> {
-    let pty = websharp::platform::process::SANDBOX_TERMINAL || sandbox_mode == "unsandboxed";
+pub fn capabilities(local_access: LocalAccess) -> impl Iterator<Item = &'static str> {
+    let pty = websharp::platform::process::SANDBOX_TERMINAL || local_access.is_global();
     OPERATIONS
         .keys()
         .copied()
         .filter(move |op| pty || !matches!(*op, "terminal.open" | "terminal.resize"))
+}
+
+pub fn local_access_of(session: &V) -> LocalAccess {
+    session["localAccess"]
+        .as_str()
+        .and_then(|raw| LocalAccess::parse(raw).ok())
+        .unwrap_or(LocalAccess::Sandbox)
 }
 
 pub fn category(op: &str) -> Result<&'static str> {
@@ -31,6 +42,36 @@ pub fn can_remember(op: &str) -> bool {
     OPERATIONS
         .get(op)
         .is_some_and(|spec| flag(spec, "x-remember"))
+}
+
+pub fn is_sensitive(op: &str) -> bool {
+    op == GLOBAL_ACCESS_OP
+}
+
+pub fn is_storage_request(op: &str, p: &V) -> bool {
+    if op == STORAGE_OP {
+        return true;
+    }
+    if !op.starts_with("fs.") {
+        return false;
+    }
+    let app_owned = |v: &V| {
+        websharp::pathref::PathRef::parse(v)
+            .map(|r| r.is_app_owned())
+            .unwrap_or(false)
+    };
+    if op == "fs.move" {
+        app_owned(&p["from"]) || app_owned(&p["to"])
+    } else {
+        app_owned(&p["ref"])
+    }
+}
+
+fn requires_local_access(op: &str, group: &str) -> bool {
+    if op == "fs.select" {
+        return false;
+    }
+    matches!(group, "files" | "monitor" | "programs" | "terminal") || op == "artifact.ensure"
 }
 
 // The process and its lifetime are approved together in a single panel.
@@ -71,6 +112,8 @@ impl Scope {
     }
     pub fn affected(self, group: &str) -> bool {
         self.group == group
+            || (group == "localAccess"
+                && matches!(self.group, "files" | "monitor" | "programs" | "terminal"))
             || (self.group == "monitor" && group == "files")
             || (self.prior && group == "tasks")
             || (self.background && group == "background")
@@ -94,42 +137,26 @@ fn rule_key(op: &str, p: &V) -> String {
     format!("{:x}", Sha256::digest(scope.to_string()))
 }
 
-// A picker grant only skips the prompt. It never supplies an actual path.
-// A wider request must not bypass an earlier refusal.
+fn global_access_rule_key() -> String {
+    rule_key(GLOBAL_ACCESS_OP, &json!({}))
+}
+
 fn remembered_access(grant: &V, op: &str, p: &V) -> Result<Option<String>> {
     let rules = &grant["rules"];
     let key = rule_key(op, p);
     let rule = &rules[&key];
     ensure!(rule["decision"] != "deny", "DENIED");
-    if op != "fs.select" {
-        let group = category(op)?;
-        let policy = &grant["policies"][group];
-        if (policy == "metrics" && op == "system.snapshot")
-            || (policy == "list" && matches!(op, "job.list" | "service.list"))
-        {
-            return Ok(Some(group.to_owned()));
-        }
-        return Ok((rule["decision"] == "always"
-            && can_remember(op)
-            && (!background(op, p) || flag(rule, "background")))
-        .then_some(key));
+    let group = category(op)?;
+    let policy = &grant["policies"][group];
+    if (policy == "metrics" && op == "system.snapshot")
+        || (policy == "list" && matches!(op, "job.list" | "service.list"))
+    {
+        return Ok(Some(group.to_owned()));
     }
-    selection::action(p)?;
-    let mut allowed = None;
-    if let Some(rules) = rules.as_object() {
-        for (id, rule) in rules {
-            let Some(scope) = rule.get("selection") else {
-                continue;
-            };
-            if rule["decision"] == "deny" && selection::includes(p, scope) {
-                bail!("DENIED");
-            }
-            if rule["decision"] == "always" && selection::includes(scope, p) {
-                allowed = Some(id.clone());
-            }
-        }
-    }
-    Ok(allowed)
+    Ok((rule["decision"] == "always"
+        && can_remember(op)
+        && (!background(op, p) || flag(rule, "background")))
+    .then_some(key))
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +166,7 @@ enum GrantChange<'a> {
 }
 
 fn new_grant(origin: &str, mode: &str) -> V {
-    json!({"origin":origin,"mode":mode,"createdAt":now()})
+    json!({"origin":origin,"mode":mode,"localAccess":LocalAccess::Sandbox.as_str(),"createdAt":now()})
 }
 
 impl State {
@@ -188,6 +215,48 @@ impl State {
         Ok(())
     }
 
+    pub fn is_storage_granted(&self, conn: &str) -> bool {
+        let Some(session) = self.sessions.get(conn) else {
+            return false;
+        };
+        let local_access = local_access_of(session);
+        if local_access.is_none() || session["review"] == "reject" {
+            return false;
+        }
+        if session["mode"] == "full" {
+            return review::require(session, "broad").is_ok();
+        }
+        let Ok(app) = s(session, "app") else {
+            return false;
+        };
+        let grant = self.grants.get(app).unwrap_or(&V::Null);
+        let prior = session["prior"]
+            .as_str()
+            .and_then(|k| self.grants.get(k))
+            .unwrap_or(&V::Null);
+        let files_restricted =
+            |g: &V| matches!(g["policies"]["files"].as_str(), Some("deny" | "selected"));
+        if files_restricted(grant) || files_restricted(prior) {
+            return false;
+        }
+        if local_access.is_global() {
+            return review::require(session, "broad").is_ok();
+        }
+        if flag(session, "storageGranted") {
+            return true;
+        }
+        let limited = review::once_only(session);
+        let empty = json!({});
+        let saved = if !limited {
+            remembered_access(grant, STORAGE_OP, &empty).ok().flatten()
+        } else if session["review"] != "fresh" && !prior.is_null() {
+            remembered_access(prior, STORAGE_OP, &empty).ok().flatten()
+        } else {
+            None
+        };
+        saved.is_some_and(|key| review::require(session, &key).is_ok())
+    }
+
     pub fn manage_site(
         &mut self,
         conn: &str,
@@ -215,24 +284,65 @@ impl State {
                 }
                 return self.set_policy(&app, &site.key, &site.identity, &site.location, p);
             }
-            "grant.sandbox" | "grant.approve" => {
-                ensure!(
-                    p.as_object().is_some_and(|fields| fields.len() == 1),
-                    "INVALID_ARGUMENT"
-                );
+            "grant.localAccess" | "grant.approve" => {
                 let mut grant = self
                     .grants
                     .get(&app)
                     .cloned()
                     .unwrap_or_else(|| new_grant(&site.key, "basic"));
-                if op == "grant.sandbox" {
-                    let mode = websharp::platform::SandboxMode::parse(s(p, "sandboxMode")?)?;
+                if op == "grant.localAccess" {
                     ensure!(
-                        grant["mode"] != "blocked" && (!limited || mode.as_str() == "sandbox"),
+                        p.as_object().is_some_and(|fields| {
+                            fields.contains_key("localAccess")
+                                && fields
+                                    .keys()
+                                    .all(|k| matches!(k.as_str(), "localAccess" | "stop"))
+                        }),
+                        "INVALID_ARGUMENT"
+                    );
+                    let next = LocalAccess::parse(s(p, "localAccess")?)?;
+                    ensure!(
+                        grant["mode"] != "blocked" && (!limited || !next.is_global()),
                         "DENIED"
                     );
-                    grant["sandboxMode"] = mode.as_str().into();
+                    if let Some(rules) = grant["rules"].as_object_mut() {
+                        match next {
+                            LocalAccess::None => {
+                                rules.retain(|_, r| {
+                                    !(r["decision"] == "always"
+                                        && matches!(
+                                            r["category"].as_str(),
+                                            Some("files" | "monitor" | "localAccess")
+                                        ))
+                                });
+                            }
+                            LocalAccess::Sandbox => {
+                                rules.remove(&global_access_rule_key());
+                            }
+                            LocalAccess::Global => {
+                                rules.remove(&global_access_rule_key());
+                            }
+                        }
+                    }
+                    grant["localAccess"] = next.as_str().into();
+                    site::stamp(&mut grant, &site.identity, &site.location);
+                    self.save_grant(&app, grant.clone())?;
+                    self.disconnect_app(&app);
+                    if next.is_none() {
+                        let stop = flag(p, "stop");
+                        for job in self.jobs.values_mut().filter(|j| j.app == app) {
+                            job.access_revoked = true;
+                            if stop && job.active() {
+                                job.stop(true)?;
+                            }
+                        }
+                    }
+                    return Ok(grant);
                 } else {
+                    ensure!(
+                        p.as_object().is_some_and(|fields| fields.len() == 1),
+                        "INVALID_ARGUMENT"
+                    );
                     let mode = s(p, "mode")?;
                     ensure!(
                         matches!(mode, "basic" | "full" | "blocked"),
@@ -240,14 +350,15 @@ impl State {
                     );
                     ensure!(!limited || mode != "full", "DENIED");
                     if mode == "blocked" {
-                        grant = new_grant(&site.key, mode)
+                        grant = new_grant(&site.key, mode);
+                        grant["localAccess"] = LocalAccess::None.as_str().into();
                     }
                     grant["mode"] = mode.into();
+                    site::stamp(&mut grant, &site.identity, &site.location);
+                    self.save_grant(&app, grant.clone())?;
+                    self.disconnect_app(&app);
+                    return Ok(grant);
                 }
-                site::stamp(&mut grant, &site.identity, &site.location);
-                self.save_grant(&app, grant.clone())?;
-                self.disconnect_app(&app);
-                return Ok(grant);
             }
             "session.probe" | "session.open" => {}
             _ => bail!("NOT_SUPPORTED"),
@@ -288,18 +399,21 @@ impl State {
             Some("full") if !limited => "full",
             _ => "basic",
         };
-        let sandbox_mode = if !limited && mode != "blocked" && grant["sandboxMode"] == "unsandboxed"
-        {
-            "unsandboxed"
+        let local_access = if mode == "blocked" || prior["localAccess"] == "none" {
+            LocalAccess::None
         } else {
-            "sandbox"
+            match grant["localAccess"].as_str() {
+                Some("none") => LocalAccess::None,
+                Some("global") if !limited => LocalAccess::Global,
+                _ => LocalAccess::Sandbox,
+            }
         };
         if probe {
             let mut result = json!({
-                "available":true,"mode":mode,"sandboxMode":sandbox_mode,
+                "available":true,"mode":mode,"localAccess":local_access.as_str(),
                 "protocolVersion": protocol_version(),"runtimeVersion": env!("CARGO_PKG_VERSION"),
                 "platform":std::env::consts::OS,"identity":site.identity,"grantOrigin":site.key,
-                "capabilities":capabilities(sandbox_mode).collect::<Vec<_>>()
+                "capabilities":capabilities(local_access).collect::<Vec<_>>()
             });
             let reason = if site.identity["mode"] == "invalid_signature" {
                 Some("SIGNATURE_INVALID")
@@ -318,7 +432,8 @@ impl State {
         let session_id = id();
         self.sessions.insert(conn.into(),json!({
             "app":app,"origin":site.location,"grantOrigin":site.key,"identity":site.identity,
-            "mode":mode,"sandboxMode":sandbox_mode,"review":review,"prior":prior_key,"doc":q["doc"],"sessionId":session_id,"revision":id(),
+            "mode":mode,"localAccess":local_access.as_str(),"storageGranted":false,
+            "review":review,"prior":prior_key,"doc":q["doc"],"sessionId":session_id,"revision":id(),
         }));
         Ok(session_id.into())
     }
@@ -357,7 +472,12 @@ impl State {
             match change {
                 GrantChange::Prompt { participant } if participant == conn => continue,
                 GrantChange::Prompt { .. } => session["revision"] = id().into(),
-                GrantChange::Dashboard { group } => reset.push((conn.clone(), group)),
+                GrantChange::Dashboard { group } => {
+                    if group == "files" {
+                        session["storageGranted"] = false.into();
+                    }
+                    reset.push((conn.clone(), group));
+                }
             }
             if session["identity"]["mode"] != "https" && session["prior"] != app {
                 continue;
@@ -482,6 +602,70 @@ impl State {
         Ok(V::Null)
     }
 
+    fn authorize_app_storage(&mut self, conn: &str, q: &V) -> Result<()> {
+        let session = &self.sessions[conn];
+        let local_access = local_access_of(session);
+        ensure!(!local_access.is_none(), "DENIED");
+        let app = s(session, "app")?.to_owned();
+        let limited = review::once_only(session);
+        let grant = self.grants.get(&app).unwrap_or(&V::Null);
+        let prior = session["prior"]
+            .as_str()
+            .and_then(|k| self.grants.get(k))
+            .unwrap_or(&V::Null);
+        ensure!(
+            grant["policies"]["files"] != "selected" && prior["policies"]["files"] != "selected",
+            "DENIED"
+        );
+        if local_access.is_global() {
+            return Ok(());
+        }
+        if flag(session, "storageGranted") {
+            return Ok(());
+        }
+        let empty = json!({});
+        let current = remembered_access(grant, STORAGE_OP, &empty)?;
+        let previous = if prior.is_null() {
+            None
+        } else {
+            remembered_access(prior, STORAGE_OP, &empty)?
+        };
+        let saved = if !limited {
+            current
+        } else if session["review"] != "fresh" {
+            previous
+        } else {
+            None
+        };
+        if let Some(key) = saved {
+            review::require(session, &key)?;
+            self.sessions.get_mut(conn).unwrap()["storageGranted"] = true.into();
+            return Ok(());
+        }
+        let decision = q["decision"].as_str().unwrap_or("");
+        if decision == "once" {
+            self.sessions.get_mut(conn).unwrap()["storageGranted"] = true.into();
+            return Ok(());
+        }
+        ensure!(
+            decision == "deny" || (decision == "always" && !limited),
+            "PERMISSION_REQUIRED"
+        );
+        self.remember_storage_decision(conn, decision)?;
+        ensure!(decision == "always", "DENIED");
+        self.sessions.get_mut(conn).unwrap()["storageGranted"] = true.into();
+        Ok(())
+    }
+
+    fn remember_storage_decision(&mut self, conn: &str, decision: &str) -> Result<()> {
+        let normalized = json!({
+            "op": STORAGE_OP,
+            "params": {},
+            "decision": decision,
+        });
+        self.remember_decision(conn, &normalized)
+    }
+
     pub fn authorize(&mut self, conn: &str, q: &V) -> Result<Vec<File>> {
         let session = self
             .sessions
@@ -495,36 +679,137 @@ impl State {
             return Ok(Vec::new());
         }
         ensure!(session["review"] != "reject", "DENIED");
-        let sandboxed = session["sandboxMode"].as_str() != Some("unsandboxed");
-        if !sandboxed || session["mode"] == "full" {
+        let local_access = local_access_of(session);
+        if local_access.is_global() || session["mode"] == "full" {
             review::require(session, "broad")?;
+        }
+        if !q["decision"].is_null() {
+            ensure!(q["revision"] == session["revision"], "REVOKED");
+        }
+        let limited = review::once_only(session);
+        let app = s(session, "app")?.to_owned();
+        let grant = self.grants.get(&app).cloned().unwrap_or(V::Null);
+        let prior = session["prior"]
+            .as_str()
+            .and_then(|k| self.grants.get(k))
+            .cloned()
+            .unwrap_or(V::Null);
+
+        // Sensitive request to upgrade from sandbox -> global (unsandboxed) local access.
+        if op == GLOBAL_ACCESS_OP {
+            ensure!(
+                p.as_object().is_some_and(|obj| obj.is_empty()),
+                "INVALID_ARGUMENT"
+            );
+            if local_access.is_global() {
+                return Ok(Vec::new());
+            }
+            ensure!(
+                !local_access.is_none()
+                    && prior["mode"] != "blocked"
+                    && !site::session_only(&self.sessions[conn]["identity"]),
+                "DENIED"
+            );
+            let gkey = global_access_rule_key();
+            ensure!(
+                grant["rules"][&gkey]["decision"] != "deny"
+                    && prior["rules"][&gkey]["decision"] != "deny",
+                "DENIED"
+            );
+            let decision = q["decision"].as_str().unwrap_or("");
+            if decision == "once" {
+                let ss = self.sessions.get_mut(conn).unwrap();
+                ss["localAccess"] = LocalAccess::Global.as_str().into();
+                ss["revision"] = id().into();
+                return Ok(Vec::new());
+            }
+            ensure!(
+                decision == "deny" || (decision == "always" && !limited),
+                "PERMISSION_REQUIRED"
+            );
+            if decision == "deny" {
+                self.remember_decision(conn, q)?;
+                bail!("DENIED");
+            }
+            let grant_origin = s(&self.sessions[conn], "grantOrigin")?.to_owned();
+            let page_origin = s(&self.sessions[conn], "origin")?.to_owned();
+            let identity = self.sessions[conn]["identity"].clone();
+            let mut next = self
+                .grants
+                .get(&app)
+                .cloned()
+                .unwrap_or_else(|| new_grant(&grant_origin, "basic"));
+            if let Some(rules) = next["rules"].as_object_mut() {
+                rules.remove(&gkey);
+            }
+            next["localAccess"] = LocalAccess::Global.as_str().into();
+            site::stamp(&mut next, &identity, &page_origin);
+            if let Some(id_obj) = self
+                .sessions
+                .get_mut(conn)
+                .and_then(|v| v["identity"].as_object_mut())
+            {
+                id_obj.remove("contentChanged");
+            }
+            self.update_grant(&app, next, GrantChange::Prompt { participant: conn })?;
+            let ss = self.sessions.get_mut(conn).unwrap();
+            ss["localAccess"] = LocalAccess::Global.as_str().into();
+            return Ok(Vec::new());
+        }
+
+        // Directory/file selection is implicit authorization via the native OS picker.
+        // Selecting a directory from "none" directly transitions the site into "sandbox".
+        if op == "fs.select" {
+            selection::action(p)?;
+            ensure!(
+                prior["mode"] != "blocked"
+                    && prior["policies"]["files"] != "deny"
+                    && grant["policies"]["files"] != "deny",
+                "DENIED"
+            );
+            return Ok(Vec::new());
+        }
+
+        // Unified local boundary: "none" (禁止访问) blocks all file I/O, monitoring,
+        // artifact writes, and local program/terminal launches — even in mode: "full".
+        if local_access.is_none() && requires_local_access(op, group) {
+            bail!("DENIED");
         }
 
         // Resolve the authority of every path before any policy or full-access shortcut.
         use websharp::pathref::{PathRef, PathRoot};
-        let validate_ref = |value: &V| -> Result<(PathRef, Option<&selection::Selection>)> {
+        let sandboxed = local_access.is_sandboxed();
+        type ValidatedPath = (PathRef, Option<usize>);
+        let validate_ref = |value: &V| -> Result<ValidatedPath> {
             let reference = PathRef::parse(value)?;
-            let item = match &reference.root {
+            let idx = match &reference.root {
                 PathRoot::Host if sandboxed => bail!("SANDBOX_RESTRICTED"),
                 PathRoot::Selection(id) => Some(
                     self.selections
                         .get(conn)
-                        .and_then(|items| items.iter().find(|item| item.id == *id))
+                        .and_then(|items| items.iter().position(|item| item.id == *id))
                         .ok_or(anyhow::anyhow!("DENIED"))?,
                 ),
                 _ => None,
             };
-            Ok((reference, item))
+            Ok((reference, idx))
         };
-        let mut private_move = false;
+        let mut move_refs: Option<(ValidatedPath, ValidatedPath)> = None;
         let file = match op {
-            "fs.move" => {
-                let (from, _) = validate_ref(&p["from"])?;
-                let (to, _) = validate_ref(&p["to"])?;
-                private_move = from.is_app_owned() && to.is_app_owned();
+            STORAGE_OP => {
+                ensure!(
+                    p.as_object().is_some_and(|obj| obj.is_empty()),
+                    "INVALID_ARGUMENT"
+                );
                 None
             }
-            "fs.select" | "fs.readAt" | "fs.writeAt" | "fs.close" => None,
+            "fs.move" => {
+                let from = validate_ref(&p["from"])?;
+                let to = validate_ref(&p["to"])?;
+                move_refs = Some((from, to));
+                None
+            }
+            "fs.readAt" | "fs.writeAt" | "fs.close" => None,
             _ if op.starts_with("fs.") => Some(validate_ref(&p["ref"])?),
             _ => None,
         };
@@ -533,23 +818,16 @@ impl State {
             for field in ["executable", "cwd"] {
                 let value = &launch.params[field];
                 if value.is_object() {
-                    validate_ref(value)?;
+                    let (r, _) = validate_ref(value)?;
+                    if r.is_app_owned() && sandboxed && !self.is_storage_granted(conn) {
+                        bail!("DENIED");
+                    }
                 }
             }
         }
-        if session["mode"] == "full" {
+        if self.sessions[conn]["mode"] == "full" {
             return Ok(Vec::new());
         }
-        let limited = review::once_only(session);
-        let app = s(session, "app")?;
-        let grant = self.grants.get(app).unwrap_or(&V::Null);
-        if !q["decision"].is_null() {
-            ensure!(q["revision"] == session["revision"], "REVOKED");
-        }
-        let prior = session["prior"]
-            .as_str()
-            .and_then(|k| self.grants.get(k))
-            .unwrap_or(&V::Null);
         ensure!(
             prior["mode"] != "blocked" && prior["policies"][group] != "deny",
             "DENIED"
@@ -573,7 +851,7 @@ impl State {
                 .and_then(|id| self.jobs.get(id))
                 .filter(|j| j.app == app)
             {
-                let scope = Scope::job(j, session);
+                let scope = Scope::job(j, &self.sessions[conn]);
                 ensure!(policies[scope.group] != "deny", "DENIED");
                 if !scope.prior {
                     return Ok(Vec::new());
@@ -587,6 +865,11 @@ impl State {
                 policies["files"] != "deny" && policies["files"] != "selected",
                 "DENIED"
             );
+            if file.as_ref().is_some_and(|(r, _)| r.is_app_owned())
+                && !self.is_storage_granted(conn)
+            {
+                bail!("DENIED");
+            }
         }
         if background(op, p) {
             ensure!(policies["background"] != "deny", "DENIED");
@@ -605,43 +888,112 @@ impl State {
             return Ok(Vec::new());
         }
         if group == "files" {
-            if private_move || file.as_ref().is_some_and(|(r, _)| r.is_app_owned()) {
+            if op == STORAGE_OP {
+                self.authorize_app_storage(conn, q)?;
                 return Ok(Vec::new());
             }
-            if file.as_ref().is_some_and(|(r, _)| r.is_read_only()) {
-                let writing = matches!(op, "fs.write.open" | "fs.mkdir" | "fs.remove")
-                    || (op == "fs.open" && p["mode"] != "read");
-                ensure!(!writing, "ACCESS_DENIED");
-                return Ok(Vec::new());
+            if let Some(((from_ref, from_sel), (to_ref, to_sel))) = move_refs {
+                if from_ref.is_read_only() || to_ref.is_read_only() {
+                    bail!("ACCESS_DENIED");
+                }
+                if from_ref.is_app_owned() && to_ref.is_app_owned() {
+                    self.authorize_app_storage(conn, q)?;
+                    return Ok(Vec::new());
+                }
+                if from_ref.is_app_owned() || to_ref.is_app_owned() {
+                    self.authorize_app_storage(conn, q)?;
+                }
+                if local_access.is_global()
+                    && policy != "selected"
+                    && prior["policies"]["files"] != "selected"
+                {
+                    return Ok(Vec::new());
+                }
+                let mut pins = Vec::new();
+                let from_covered = if from_ref.is_app_owned() {
+                    true
+                } else if let Some(idx) = from_sel {
+                    let item = &self.selections[conn][idx];
+                    let path = item.resolve_rel(&from_ref.path)?;
+                    match item.cover_path("fs.move.from", p, &path)? {
+                        Some(h) => {
+                            pins.extend(h);
+                            true
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                };
+                let to_covered = if to_ref.is_app_owned() {
+                    true
+                } else if let Some(idx) = to_sel {
+                    let item = &self.selections[conn][idx];
+                    let path = item.resolve_rel(&to_ref.path)?;
+                    match item.cover_path("fs.move.to", p, &path)? {
+                        Some(h) => {
+                            pins.extend(h);
+                            true
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                };
+                if from_covered && to_covered {
+                    return Ok(pins);
+                }
+                ensure!(
+                    policy != "selected" && prior["policies"]["files"] != "selected",
+                    "DENIED"
+                );
+            } else if let Some((reference, sel_idx)) = file {
+                if reference.is_app_owned() {
+                    self.authorize_app_storage(conn, q)?;
+                    return Ok(Vec::new());
+                }
+                if reference.is_read_only() {
+                    let writing = matches!(op, "fs.write.open" | "fs.mkdir" | "fs.remove")
+                        || (op == "fs.open" && p["mode"] != "read");
+                    ensure!(!writing, "ACCESS_DENIED");
+                    return Ok(Vec::new());
+                }
+                if let Some(idx) = sel_idx {
+                    let item = &self.selections[conn][idx];
+                    let path = item.resolve_rel(&reference.path)?;
+                    if let Some(handles) = item.cover_path(op, p, &path)? {
+                        return Ok(handles);
+                    }
+                }
+                ensure!(
+                    policy != "selected" && prior["policies"]["files"] != "selected",
+                    "DENIED"
+                );
+                if local_access.is_global() {
+                    return Ok(Vec::new());
+                }
+            } else {
+                ensure!(
+                    policy != "selected" && prior["policies"]["files"] != "selected",
+                    "DENIED"
+                );
             }
         }
-        let current = remembered_access(grant, op, p)?;
+        let current = remembered_access(&grant, op, p)?;
         let previous = if prior.is_null() {
             None
         } else {
-            remembered_access(prior, op, p)?
+            remembered_access(&prior, op, p)?
         };
-        if group == "files" && op != "fs.select" {
-            if let Some((reference, Some(item))) = file {
-                let path = item.resolve_rel(&reference.path)?;
-                if let Some(handles) = item.cover_path(op, p, &path)? {
-                    return Ok(handles);
-                }
-            }
-            ensure!(
-                policy != "selected" && prior["policies"]["files"] != "selected",
-                "DENIED"
-            );
-        }
         let saved = if !limited {
             current
-        } else if session["review"] != "fresh" {
+        } else if self.sessions[conn]["review"] != "fresh" {
             previous
         } else {
             None
         };
         if let Some(key) = saved {
-            review::require(session, &key)?;
+            review::require(&self.sessions[conn], &key)?;
             return Ok(Vec::new());
         }
         let decision = q["decision"].as_str().unwrap_or("");
@@ -652,10 +1004,7 @@ impl State {
             decision == "deny" || (decision == "always" && !limited && can_remember(op)),
             "PERMISSION_REQUIRED"
         );
-        // Wait for a successful native selection before persisting "always".
-        if op != "fs.select" || decision == "deny" {
-            self.remember_decision(conn, q)?;
-        }
+        self.remember_decision(conn, q)?;
         ensure!(decision == "always", "DENIED");
         Ok(Vec::new())
     }
@@ -692,18 +1041,6 @@ impl State {
                 p["method"].clone()
             };
         }
-        if op == "fs.select" {
-            rule["selection"] = p.clone();
-            if q["decision"] == "always" {
-                if let Some(rules) = next["rules"].as_object_mut() {
-                    rules.retain(|_, r| {
-                        !(r["decision"] == "always"
-                            && r.get("selection")
-                                .is_some_and(|scope| selection::includes(p, scope)))
-                    });
-                }
-            }
-        }
         next["rules"][rule_key(op, p)] = rule;
         ensure!(
             next["rules"]
@@ -726,13 +1063,34 @@ impl State {
                 "RESOURCE_EXHAUSTED"
             );
         }
-        if q["decision"] == "always" && self.sessions[conn]["mode"] == "basic" {
-            self.remember_decision(conn, q)?;
+        // Picking a directory/file from "none" (禁止访问) automatically enters "sandbox"!
+        if local_access_of(&self.sessions[conn]).is_none() {
+            let app = s(&self.sessions[conn], "app")?.to_owned();
+            let grant_origin = s(&self.sessions[conn], "grantOrigin")?.to_owned();
+            let page_origin = s(&self.sessions[conn], "origin")?.to_owned();
+            let identity = self.sessions[conn]["identity"].clone();
+            self.sessions.get_mut(conn).unwrap()["localAccess"] =
+                LocalAccess::Sandbox.as_str().into();
+            if let Some(existing) = self.grants.get(&app).cloned() {
+                if existing["localAccess"] == "none" {
+                    let mut next = existing;
+                    next["localAccess"] = LocalAccess::Sandbox.as_str().into();
+                    site::stamp(&mut next, &identity, &page_origin);
+                    self.update_grant(&app, next, GrantChange::Prompt { participant: conn })?;
+                }
+            } else {
+                let _ = grant_origin;
+            }
         }
+        let current_access = self.sessions[conn]["localAccess"].clone();
         let items = self.selections.entry(conn.into()).or_default();
         items.retain(|x| x.path != path);
         items.push(item);
-        Ok(json!({"displayPath":path,"ref":{"root":format!("selection:{selection_id}"),"path":""}}))
+        Ok(json!({
+            "displayPath": path,
+            "ref": { "root": format!("selection:{selection_id}"), "path": "" },
+            "localAccess": current_access
+        }))
     }
 }
 #[cfg(test)]
@@ -825,6 +1183,7 @@ mod tests {
             request["params"] = match op {
                 "process.shell" => json!({"shell":"cmd","command":"echo ok"}),
                 "process.spawn" => json!({"executable":"example"}),
+                "fs.select" => json!({"kind":"directory","access":"readwrite"}),
                 _ => json!({}),
             };
             assert_eq!(
@@ -843,35 +1202,6 @@ mod tests {
             &json!({"sessionId":peer,"revision":revision,"params":{"choice":"keep"}}),
         )?;
         st.request("b", "test", &request)?;
-        Ok(())
-    }
-
-    #[test]
-    fn picker_scopes_reuse_only_covered_access() -> Result<()> {
-        let file = json!({"kind":"file","access":"read"});
-        let read = json!({"kind":"directory","access":"read"});
-        let create = json!({"kind":"directory","access":"create"});
-        let edit = json!({"kind":"directory","access":"readwrite"});
-        let saved = |scope: &V, decision: &str| json!({"rules":{"picker":{"op":"fs.select","selection":scope,"decision":decision}}});
-        let allows = |scope: &V, request: &V| {
-            remembered_access(&saved(scope, "always"), "fs.select", request)
-                .map(|key| key.is_some())
-        };
-        assert!(allows(&edit, &file)? && allows(&edit, &read)? && allows(&edit, &create)?);
-        assert!(!allows(&read, &edit)? && !allows(&create, &read)? && !allows(&read, &create)?);
-        assert!(!allows(&file, &read)?);
-        assert_eq!(
-            remembered_access(&saved(&file, "deny"), "fs.select", &edit)
-                .unwrap_err()
-                .to_string(),
-            "DENIED"
-        );
-        assert!(remembered_access(
-            &saved(&edit, "always"),
-            "fs.read.open",
-            &json!({"ref":{"path":"other"}})
-        )?
-        .is_none());
         Ok(())
     }
 
@@ -918,6 +1248,7 @@ mod tests {
         )?;
         assert_eq!(probe["available"], true);
         assert_eq!(probe["mode"], "basic");
+        assert_eq!(probe["localAccess"], "sandbox");
         assert_eq!(probe["identity"]["mode"], "unsigned");
         assert!(st.grants.is_empty());
 
@@ -1062,21 +1393,21 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_mode_defaults_blocks_explicit_host_and_downgrades_on_change() -> Result<()> {
+    fn three_tier_local_access_workspace_storage_and_sensitive_global_request() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
-        let dir = std::env::temp_dir().join(format!("websharp-sandbox-{}", id()));
+        let dir = std::env::temp_dir().join(format!("websharp-local-access-{}", id()));
         fs::create_dir_all(&dir)?;
         let file = dir.join("app.html");
         fs::write(&file, b"<!doctype html><html><body>v1</body></html>")?;
         let origin = url::Url::from_file_path(&file).unwrap().to_string();
 
-        // Default sandboxMode is always "sandbox"
+        // 1. Default localAccess is always "sandbox"
         let probe = st.request(
             "p1",
             "test",
             &json!({"op":"session.probe","origin":origin,"params":{}}),
         )?;
-        assert_eq!(probe["sandboxMode"], "sandbox");
+        assert_eq!(probe["localAccess"], "sandbox");
 
         let sid = st.request(
             "s1",
@@ -1088,25 +1419,94 @@ mod tests {
             "test",
             &json!({"op":"session.info","sessionId":sid,"params":{}}),
         )?;
-        assert_eq!(info["sandboxMode"], "sandbox");
+        assert_eq!(info["localAccess"], "sandbox");
 
-        // Explicit root: "host" is strictly blocked in sandbox mode
+        // 2. Even default workspace (root: "app") requires explicit storage permission!
+        assert!(!st.is_storage_granted("s1"));
+        assert_eq!(
+            st.authorize(
+                "s1",
+                &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"app","path":""}}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+        assert_eq!(
+            st.authorize(
+                "s1",
+                &json!({"op":"fs.storage.request","sessionId":sid,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+
+        // Approve storage with "once": grants app/cache for this session without persisting.
+        let rev = st.sessions["s1"]["revision"].clone();
+        st.authorize(
+            "s1",
+            &json!({"op":"fs.storage.request","sessionId":sid,"params":{},"decision":"once","revision":rev}),
+        )?;
+        assert!(st.is_storage_granted("s1"));
+        st.authorize(
+            "s1",
+            &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"app","path":""}}}),
+        )?;
+        assert!(st.grants.is_empty());
+
+        // 3. Explicit root: "host" is strictly blocked in sandbox mode.
         assert_eq!(
             st.request(
                 "s1",
                 "test",
-                &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"host","path":"C:\\Windows"}}})
+                &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"host","path":"/etc/hosts"}}})
             )
             .unwrap_err()
             .to_string(),
             "SANDBOX_RESTRICTED"
         );
 
-        // Admin-only grant.sandbox toggles to unsandboxed and disconnects old session
+        // 4. Developer can request sensitive Global Access (access.global.request)!
+        assert_eq!(
+            st.authorize(
+                "s1",
+                &json!({"op":"access.global.request","sessionId":sid,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+        let rev = st.sessions["s1"]["revision"].clone();
+        let upgraded = st.request(
+            "s1",
+            "test",
+            &json!({"op":"access.global.request","sessionId":sid,"params":{},"decision":"always","revision":rev}),
+        )?;
+        assert_eq!(upgraded["localAccess"], "global");
+        assert_eq!(st.sessions["s1"]["localAccess"], "global");
+
+        // In global mode, host files are permitted while programs still require separate permission!
+        st.authorize(
+            "s1",
+            &json!({"op":"fs.stat","sessionId":sid,"params":{"ref":{"root":"host","path":"/etc/hosts"}}}),
+        )?;
+        assert_eq!(
+            st.authorize(
+                "s1",
+                &json!({"op":"process.shell","sessionId":sid,"params":{"shell":"sh","command":"echo hi"}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+
+        // 5. Switching to "none" disconnects open sessions, revokes workspace access,
+        //    and blocks both files and programs!
         st.request(
             "ui",
             "test",
-            &json!({"op":"grant.sandbox","origin":origin,"params":{"sandboxMode":"unsandboxed"}}),
+            &json!({"op":"grant.localAccess","origin":origin,"params":{"localAccess":"none"}}),
         )?;
         assert!(!st.sessions.contains_key("s1"));
 
@@ -1120,32 +1520,65 @@ mod tests {
             "test",
             &json!({"op":"session.info","sessionId":sid2,"params":{}}),
         )?;
-        assert_eq!(info2["sandboxMode"], "unsandboxed");
-
-        // Explicit root: "host" now reaches normal permission prompt instead of SANDBOX_RESTRICTED
+        assert_eq!(info2["localAccess"], "none");
         assert_eq!(
-            st.request(
+            st.authorize(
                 "s2",
-                "test",
-                &json!({"op":"fs.stat","sessionId":sid2,"params":{"ref":{"root":"host","path":"C:\\Windows"}}})
+                &json!({"op":"fs.stat","sessionId":sid2,"params":{"ref":{"root":"app","path":""}}})
             )
             .unwrap_err()
             .to_string(),
-            "PERMISSION_REQUIRED"
+            "DENIED"
+        );
+        assert_eq!(
+            st.authorize(
+                "s2",
+                &json!({"op":"process.spawn","sessionId":sid2,"params":{"executable":"sh"}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "DENIED"
+        );
+        assert_eq!(
+            st.authorize(
+                "s2",
+                &json!({"op":"access.global.request","sessionId":sid2,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "DENIED"
         );
 
-        // Modifying unsigned local file automatically forces sandboxMode back to "sandbox"
+        // 6. Modifying unsigned local file preserves restrictive "none", and drops elevated "global".
         fs::write(
             &file,
-            b"<!doctype html><html><body>v2-tampered</body></html>",
+            b"<!doctype html><html><body>v2-changed</body></html>",
         )?;
-        let probe_changed = st.request(
+        let probe_none = st.request(
             "p2",
             "test",
             &json!({"op":"session.probe","origin":origin,"params":{}}),
         )?;
-        assert_eq!(probe_changed["sandboxMode"], "sandbox");
-        assert_eq!(probe_changed["identity"]["contentChanged"], true);
+        assert_eq!(probe_none["localAccess"], "none");
+        assert_eq!(probe_none["identity"]["contentChanged"], true);
+
+        // Switch v2 to global, then modify file to v3 -> automatically downgrades back to sandbox!
+        st.request(
+            "ui",
+            "test",
+            &json!({"op":"grant.localAccess","origin":origin,"params":{"localAccess":"global"}}),
+        )?;
+        fs::write(
+            &file,
+            b"<!doctype html><html><body>v3-tampered</body></html>",
+        )?;
+        let probe_v3 = st.request(
+            "p3",
+            "test",
+            &json!({"op":"session.probe","origin":origin,"params":{}}),
+        )?;
+        assert_eq!(probe_v3["localAccess"], "sandbox");
+        assert_eq!(probe_v3["identity"]["contentChanged"], true);
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

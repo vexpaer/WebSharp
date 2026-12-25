@@ -25,7 +25,7 @@ import { probe, autoConnect, connect, WebSharpError } from "@websharp/sdk";
 
 // 1) 毫秒级只读探测（绝不触发授权弹窗、绝不拉起业务进程）
 const p = await probe();
-console.log(p.available, p.sandboxMode, p.capabilities);
+console.log(p.available, p.localAccess, p.capabilities);
 
 // 2) 推荐：跟随权限变更、断线重连和 bfcache 恢复自动维护会话
 const stop = autoConnect(async (rt, mode) => {
@@ -34,7 +34,7 @@ const stop = autoConnect(async (rt, mode) => {
     return;
   }
   const info = await rt.info();
-  console.log("已连接:", mode, info.sandboxMode, info.platform);
+  console.log("已连接:", mode, info.localAccess, info.platform);
 
   // 监听用户撤销权限或断开
   rt.on("revoked", () => console.log("权限已撤销，切回纯浏览器模式"));
@@ -51,28 +51,34 @@ async function connectManually() {
 
 ## 3. 五大正交原语速查
 
-### 3.1 统一路径引用 `PathRef`
+### 3.1 统一路径引用 `PathRef` 与三档本地访问权限（`localAccess`）
+
+每个站点默认处于 `localAccess: "sandbox"`（沙箱访问），可在扩展弹窗与管理中心在三档互斥权限间切换：
+- **`"none"`（禁止访问）**：不分配工作目录，阻止文件操作、监控和程序/终端运行；用户通过 `fs.select()` 选择目录时可直接进入沙箱访问。
+- **`"sandbox"`（沙箱访问，默认）**：统一隔离文件操作与程序运行边界。
+- **`"global"`（全局访问 ⚠️）**：敏感权限，可由开发者通过 `rt.access.requestGlobal()` 申请并经用户明确批准，或在扩展中手动切换。
 
 **永远不要硬编码 `C:\Users\...` 宿主机路径**（默认 OS 沙箱会拒绝越界绝对路径）。优先使用可移植的 `PathRef`：
 
-| `root` | 用途 | 是否需要用户选区 |
+| `root` | 用途 | 授权方式 |
 | --- | --- | --- |
-| `"app"` | 本应用隔离持久化目录（存档、配置、数据库） | 否（自动隔离） |
-| `"cache"` | 可回收缓存目录（LRU） | 否（自动隔离） |
-| `"selection:<id>"` | 用户通过 `fs.select()` 显式选中的文件或目录 | 是（系统选框，最小范围） |
+| `"app"` | 本应用隔离持久化工作目录（存档、配置、数据库） | 首次调用 `fs.requestStorage()` 或读写 `app` 时弹窗授权后分配 |
+| `"cache"` | 可回收缓存目录（LRU） | 随 `app` 存储权限一并授权 |
+| `"selection:<id>"` | 用户通过 `fs.select()` 显式选中的文件或目录 | 目录选择即授权（直接调起系统选框，免重复确认弹窗） |
 | `"artifact:<sha256>"` | 通过 `artifact.ensure()` 下载并校验的只读工具/资源包 | 首次按域名授权 |
-| `"host"` | 宿主机绝对路径 | 仅用户手动开启「无沙箱模式」后可用 |
+| `"host"` | 宿主机绝对路径 | 仅 `localAccess === "global"` 时可用 |
 
 ### 3.2 文件与随机读写（`fs`）
 
 ```ts
-// 1) 读写应用私有目录（无需弹窗，跨平台安全）
+// 1) 申请并使用应用专属沙箱工作目录（首次存取触发一次存储授权，之后自动分配隔离目录）
+await rt.fs.requestStorage();
 const saveRef = { root: "app" as const, path: "state/save.json" };
 const writer = await rt.fs.write(saveRef, { mode: "replace" });
 await new Blob([JSON.stringify({ score: 100 })]).stream().pipeTo(writer);
 const text = await new Response(await rt.fs.read(saveRef)).text();
 
-// 2) 在按钮点击事件内请求用户选择本地目录（User Gesture 必须）
+// 2) 在按钮点击事件内请求用户选择本地目录（User Gesture 必须；目录选择即授权）
 const dir = await rt.fs.select({ kind: "directory", access: "readwrite" });
 const entry = rt.fs.child(dir.ref, "notes.md"); // 始终用 child() 拼接子路径
 const { items } = await rt.fs.list(dir);
@@ -150,7 +156,7 @@ function explainError(e: unknown): string {
       case "DENIED":
         return "权限已被拒绝，可在 Web# 扩展中重新调整。";
       case "SANDBOX_RESTRICTED":
-        return "默认 OS 沙箱已阻止访问宿主机绝对路径；请改用 PathRef 或由用户在管理中心手动切换无沙箱。";
+        return "当前处于沙箱访问，无法访问宿主机绝对路径；请改用 PathRef，或调用 rt.access.requestGlobal() 向用户申请全局访问。";
       case "CANCELLED":
         return ""; // 用户主动取消，通常静默处理
       case "SESSION_EXPIRED":

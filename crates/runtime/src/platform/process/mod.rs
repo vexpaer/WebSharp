@@ -130,8 +130,7 @@ pub fn spawn(
     _service: bool,
 ) -> Result<Spawned> {
     if let Some(spec) = sandbox {
-        ensure!(spec.mode.is_sandboxed(), "INVALID_ARGUMENT");
-        req.cwd.get_or_insert_with(|| spec.app_dir.clone());
+        req.cwd.get_or_insert_with(|| spec.default_cwd());
         #[cfg(windows)]
         if !_service && size.is_none() {
             os::prepare_powershell(&req.executable, &mut req.args, &mut req.env_overrides);

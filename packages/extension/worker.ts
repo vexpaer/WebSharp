@@ -64,7 +64,9 @@ function clearTabSignal(tabId: number) {
 }
 type Challenge = {
   review?: { full: boolean };
-  sandboxMode: "sandbox" | "unsandboxed";
+  localAccess: "none" | "sandbox" | "global";
+  sensitive?: boolean;
+  storageScope?: boolean;
   background?: boolean;
   canRemember: boolean;
   category: string;
@@ -391,7 +393,9 @@ function connectPanel(port: chrome.runtime.Port) {
     canRemember: p.challenge.canRemember,
     category: p.challenge.category,
     background: p.challenge.background,
-    sandboxMode: p.challenge.sandboxMode,
+    localAccess: p.challenge.localAccess,
+    sensitive: p.challenge.sensitive,
+    storageScope: p.challenge.storageScope,
     identity: p.challenge.identity,
   });
 }
@@ -659,7 +663,7 @@ async function ui(m: any) {
     for (const peer of peers.values()) peer.reset(false);
     return;
   }
-  if (["revoke", "mode", "sandbox", "policy", "release"].includes(m.op)) {
+  if (["revoke", "mode", "localAccess", "policy", "release"].includes(m.op)) {
     if (!m.origin || grantKey(m.origin) !== m.origin) throw Error("DENIED");
     const frame = { origin: m.origin };
     if (m.op === "policy" || m.op === "release") {
@@ -682,16 +686,25 @@ async function ui(m: any) {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
       const saved = await admin("grant.approve", { mode: m.mode }, frame);
       if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
-    } else if (m.op === "sandbox") {
-      if (!["sandbox", "unsandboxed"].includes(m.sandboxMode))
+    } else if (m.op === "localAccess") {
+      if (!["none", "sandbox", "global"].includes(m.localAccess))
         throw Error("DENIED");
       const saved = await admin(
-        "grant.sandbox",
-        { sandboxMode: m.sandboxMode },
+        "grant.localAccess",
+        { localAccess: m.localAccess, stop: m.stop === true },
         frame,
       );
       if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
     } else await admin("grant.revoke", { stop: !!m.stop }, frame);
+    for (const prompt of prompts.values()) {
+      const peer = peers.get(prompt.frame.doc);
+      if (
+        prompt.frame.origin === m.origin ||
+        peer?.grantOrigin === m.origin ||
+        peer?.grantOrigin === resolvedGrantOrigin
+      )
+        prompt.finish("cancel");
+    }
     for (const peer of peers.values())
       if (
         peer.origin === m.origin ||
@@ -699,7 +712,7 @@ async function ui(m: any) {
         peer.grantOrigin === resolvedGrantOrigin
       )
         peer.reset(
-          (m.op === "mode" && m.mode !== "blocked") || m.op === "sandbox",
+          (m.op === "mode" && m.mode !== "blocked") || m.op === "localAccess",
         );
     return;
   }

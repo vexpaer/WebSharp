@@ -125,7 +125,7 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
         let mut identity = V::Null;
         let mut one_time = false;
         let mut full = false;
-        let mut sandbox_mode = V::Null;
+        let mut local_access = V::Null;
         let result = (|| -> Result<V> {
             ensure!(q["v"] == protocol_version(), "VERSION_MISMATCH");
             let site = if profile.is_empty() {
@@ -169,7 +169,7 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                     "version": env!("CARGO_PKG_VERSION"),
                     "protocol": protocol_version(),
                     "platform": std::env::consts::OS,
-                    "capabilities": permissions::capabilities("sandbox").collect::<Vec<_>>(),
+                    "capabilities": permissions::capabilities(websharp::platform::LocalAccess::Sandbox).collect::<Vec<_>>(),
                     "connectionId": conn,
                     "maxControlBytes": websharp::MAX,
                     "port": state.port
@@ -185,13 +185,14 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 identity = ss["identity"].clone();
                 one_time = review::once_only(ss);
                 full = ss["mode"] == "full";
-                sandbox_mode = ss["sandboxMode"].clone();
+                local_access = ss["localAccess"].clone();
             }
             if q["op"] == "fs.select" {
                 state.authorize(conn, &q)?;
                 let origin = s(&state.sessions[conn], "origin")?.to_owned();
+                let from_none = permissions::local_access_of(&state.sessions[conn]).is_none();
                 drop(state);
-                let selection = selection::Selection::pick(&origin, &q["params"])?;
+                let selection = selection::Selection::pick(&origin, &q["params"], from_none)?;
                 state = st.lock().unwrap();
                 ensure!(
                     state
@@ -273,12 +274,19 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                         reply["error"]["review"] = json!({"full":full});
                     }
                     let op = q["op"].as_str().unwrap_or("");
+                    let storage_scope = permissions::is_storage_request(op, &q["params"]);
                     reply["error"]["canRemember"] =
-                        (permissions::can_remember(op) && !one_time).into();
+                        ((permissions::can_remember(op) || storage_scope) && !one_time).into();
                     reply["error"]["category"] = permissions::category(op)?.into();
                     reply["error"]["background"] = permissions::background(op, &q["params"]).into();
-                    reply["error"]["sandboxMode"] = sandbox_mode;
+                    reply["error"]["localAccess"] = local_access;
                     reply["error"]["revision"] = revision;
+                    if permissions::is_sensitive(op) {
+                        reply["error"]["sensitive"] = true.into();
+                    }
+                    if storage_scope {
+                        reply["error"]["storageScope"] = true.into();
+                    }
                     if !identity.is_null() {
                         reply["error"]["identity"] = identity;
                     }

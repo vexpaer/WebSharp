@@ -3,7 +3,7 @@ import Foundation
 import Security
 import WebKit
 
-private let kVersion = "0.1.4"
+private let kVersion = "0.1.5"
 private let kHostName = "dev.websharp.runtime"
 private let kFirefoxGecko = "websharp@vexpaer.com"
 private let kReleasesApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest"
@@ -358,13 +358,14 @@ final class MacRuntimeManager {
     }
 
     func installAll(loginAutoStart: Bool, idleSleep: Bool) throws {
-        for sub in ["bin", "config", "state", "spool", "extensions"] {
+        for sub in ["bin", "config", "state", "spool", "extensions", "apps"] {
             let d = rootDir.appendingPathComponent(sub, isDirectory: true)
             try fm.createDirectory(at: d, withIntermediateDirectories: true)
         }
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDir.path)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDir.appendingPathComponent("state").path)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDir.appendingPathComponent("config").path)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDir.appendingPathComponent("apps").path)
 
         try stopSupervisor()
 

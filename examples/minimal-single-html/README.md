@@ -3,7 +3,7 @@
 这是一个零框架依赖、可直接复制开工的 **Web# 单文件 HTML 应用模板**，完整演示：
 - **渐进增强**：在没有安装 Web# 的普通浏览器中自动使用 `localStorage` 与文件下载；连接 Web# 后自动解锁本机能力。
 - **零侵入自动识别**：引入 `@websharp/sdk` 自动被 Web# 扩展识别，同时在 `<head>` 附带可选 `<meta name="websharp" content="runtime">`。
-- **标准 `PathRef` 用法**：私密草稿存于 `{ root: "app", path: "note.txt" }`（无需弹窗），打开/导出用户文件夹使用 `rt.fs.select()` + `rt.fs.child()`。
+- **标准 `PathRef` 用法**：私密草稿存于 `{ root: "app", path: "note.txt" }`（首次存取时向用户申请专属沙箱工作目录），打开/导出用户文件夹通过 `rt.fs.select()` 直接调起系统目录选择器并自动获得选定目录的沙箱管理权。
 - **单文件构建**：`node build.mjs` 输出零 CDN、可双击直接打开的 `dist/app.html`。
 
 ## 构建方式

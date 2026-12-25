@@ -6,23 +6,26 @@ import {
   FolderOpen,
   FolderSearch,
   Globe,
+  HardDrive,
   Monitor,
+  ShieldAlert,
   SquareTerminal,
 } from "lucide-react";
 import { displaySite } from "./site";
 import {
   categoryName,
-  selectionLabel,
-  type Category,
+  type PermissionGroup,
   type Translate,
 } from "./categories";
-import type { AppIdentity, FileSelection } from "../web-sdk/types";
+import type { AppIdentity, LocalAccess } from "../web-sdk/types";
 
 type Intent = {
   invalidSignature?: false;
   review?: { full: boolean };
-  category: Category;
-  sandboxMode: "sandbox" | "unsandboxed";
+  category: PermissionGroup;
+  localAccess: LocalAccess;
+  sensitive?: boolean;
+  storageScope?: boolean;
   canRemember: boolean;
   background?: boolean;
   identity?: AppIdentity;
@@ -56,9 +59,37 @@ function formatExecutable(
   return exe.root ? `${exe.root}/${exe.path ?? ""}` : exe.path;
 }
 function description(
-  { op, params, background, sandboxMode }: Intent,
+  { op, params, background, localAccess, storageScope }: Intent,
   t: Translate,
 ) {
+  if (op === "access.global.request") {
+    return {
+      Icon: ShieldAlert,
+      title: t(
+        "Allow global access (disable sandbox)?",
+        "允许全局访问（关闭沙箱）吗？",
+      ),
+      warning: t(
+        "This site is requesting to leave sandbox isolation. Once approved, it can read and edit any file on your device, and any approved programs or terminals will run with your full system privileges.",
+        "此网站申请关闭沙箱隔离。批准后，网站可访问和编辑此电脑上的任意文件，且已批准运行的程序和终端将以你的完整系统权限运行。",
+      ),
+      target: undefined,
+    };
+  }
+  if (op === "fs.storage.request" || storageScope) {
+    return {
+      Icon: HardDrive,
+      title: t(
+        "Allow a sandboxed workspace folder?",
+        "允许使用专属沙箱工作目录吗？",
+      ),
+      warning: t(
+        "Web# will allocate an isolated workspace folder for this site to store and edit files. Other files on your device remain isolated.",
+        "Web# 将为此网站分配独立的沙箱工作目录用于存储和编辑文件，不会接触你电脑上的其他文件。",
+      ),
+      target: undefined,
+    };
+  }
   if (op === "artifact.ensure") {
     const hash = params.sha256
       ? ` · SHA-256 ${params.sha256.slice(0, 12)}`
@@ -120,17 +151,6 @@ function description(
           )
         : t("Monitor file changes?", "允许监控文件变化吗？"),
       target: params.ref?.path,
-    };
-  }
-  if (op === "fs.select") {
-    // The runtime validates the two picker fields before sending a challenge.
-    const selection = params as FileSelection;
-    const label = selectionLabel(selection, t);
-    return {
-      Icon: selection.kind === "directory" ? FolderOpen : FileText,
-      title: t(label + "?", "允许" + label + "吗？"),
-      warning: undefined,
-      target: undefined,
     };
   }
   const p = op === "service.launch" ? (params.process ?? {}) : params;
@@ -220,12 +240,12 @@ function description(
           ),
       warning:
         t(
-          sandboxMode === "sandbox"
-            ? "The terminal runs in the site sandbox and can use the files shared with it."
-            : "This terminal runs without a sandbox and can access your files and network.",
-          sandboxMode === "sandbox"
-            ? "终端在网站沙箱中运行，可使用你共享的文件。"
-            : "终端将在沙箱外运行，可读写你的文件并联网。",
+          localAccess === "global"
+            ? "Global access is active: this terminal runs outside the sandbox with your full system privileges."
+            : "The terminal runs in the site sandbox and is confined to the site's workspace and selected folders.",
+          localAccess === "global"
+            ? "当前处于全局访问模式：终端将在沙箱外运行，拥有你的完整系统权限。"
+            : "终端在网站沙箱中运行，影响范围局限于工作目录和已选目录。",
         ) +
         (!background
           ? t(" Closing the page ends this terminal.", "关闭网页后终端结束。")
@@ -255,12 +275,12 @@ function description(
         : title,
       warning:
         t(
-          sandboxMode === "sandbox"
-            ? "The program runs in the site sandbox and can send results to the site."
-            : "This program runs without a sandbox and can access your files and network.",
-          sandboxMode === "sandbox"
-            ? "程序在网站沙箱中运行，网站可以接收运行结果。"
-            : "程序将在沙箱外运行，可读写你的文件并联网。",
+          localAccess === "global"
+            ? "Global access is active: this program runs outside the sandbox with your full system privileges."
+            : "The program runs in the site sandbox and cannot affect files outside the site's workspace.",
+          localAccess === "global"
+            ? "当前处于全局访问模式：程序将在沙箱外运行，拥有你的完整系统权限。"
+            : "程序在网站沙箱中运行，造成的影响不能超出网站的工作目录。",
         ) +
         (background
           ? t(
@@ -407,10 +427,10 @@ export function Consent() {
       t(`This page requested ${category}.`, `本页正在申请「${category}」。`),
       intent.review.full &&
         t("The previous grant includes full access.", "原授权包括完全访问。"),
-      intent.sandboxMode === "unsandboxed" &&
+      intent.localAccess === "global" &&
         t(
-          "Isolation was disabled. Programs can run as you.",
-          "原授权已关闭沙箱，程序可用你的系统权限运行。",
+          "Global access is active (sandbox disabled). Files and programs run with your system privileges.",
+          "原授权已开启全局访问（关闭沙箱），文件和程序可用你的完整系统权限运行。",
         ),
     ]
       .filter(Boolean)
@@ -448,14 +468,15 @@ export function Consent() {
       </main>
     );
   }
+  const sensitive = !!intent.sensitive;
   return (
     <main
-      className="consent"
+      className={"consent" + (sensitive ? " sensitive" : "")}
       lang={lang}
       aria-label={"Web# · " + categoryName(intent.category, t)}
     >
       <div className="request">
-        <div className="symbol">
+        <div className={"symbol" + (sensitive ? " symbol-warn" : "")}>
           <Icon size={22} strokeWidth={1.7} />
         </div>
         <div>
@@ -464,6 +485,11 @@ export function Consent() {
               ? `${identity.appId} (${identity.fingerprint.slice(0, 8)}…)`
               : displaySite(origin).replace(/^https:\/\//, "")}
           </b>
+          {sensitive && (
+            <small className="sensitive-badge">
+              {t("⚠️ Sensitive permission", "⚠️ 敏感权限")}
+            </small>
+          )}
           {identity &&
             identity.mode !== "https" &&
             identity.mode !== "unverified" && (
@@ -524,7 +550,9 @@ export function Consent() {
       )}
       <div className="choices">
         <button className="primary" onClick={() => answer("once")}>
-          {t("Only this time", "仅本次")}
+          {sensitive
+            ? t("This session", "仅本次会话")
+            : t("Only this time", "仅本次")}
         </button>
         {intent.canRemember && (
           <button onClick={() => answer("always")}>

@@ -185,7 +185,12 @@ impl State {
                     if let Some(page_origin) = ss["origin"].as_str() {
                         identities.insert(
                             grant_origin.to_owned(),
-                            json!({"location":page_origin, "identity": ss["identity"]}),
+                            json!({
+                                "location": page_origin,
+                                "identity": ss["identity"],
+                                "localAccess": ss["localAccess"],
+                                "storageGranted": ss["storageGranted"],
+                            }),
                         );
                     }
                 }
@@ -265,7 +270,10 @@ impl State {
             return self.ticket(conn, Scope::NETWORK, Resource::Network(endpoint));
         }
         let handles = self.authorize(conn, q)?;
+        // Refresh session snapshot after authorize (access.global.request / storageGranted may have updated it).
+        let session = self.sessions[conn].clone();
         let owner = s(&session, "sessionId")?;
+        let local_access = permissions::local_access_of(&session);
         if op == "session.mux.open" {
             return self.open_mux(conn);
         }
@@ -274,8 +282,9 @@ impl State {
                 "origin": session["origin"],
                 "grantOrigin": session["grantOrigin"],
                 "mode": session["mode"],
-                "sandboxMode": session["sandboxMode"].as_str().unwrap_or("sandbox"),
-                "capabilities": permissions::capabilities(s(&session,"sandboxMode")?).collect::<Vec<_>>(),
+                "localAccess": local_access.as_str(),
+                "storageGranted": self.is_storage_granted(conn),
+                "capabilities": permissions::capabilities(local_access).collect::<Vec<_>>(),
                 "protocolVersion": protocol_version(),
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
                 "platform": std::env::consts::OS,
@@ -285,6 +294,21 @@ impl State {
         if op == "session.close" {
             self.close(conn);
             return Ok(V::Null);
+        }
+        if op == permissions::GLOBAL_ACCESS_OP {
+            return Ok(json!({
+                "localAccess": local_access.as_str(),
+                "capabilities": permissions::capabilities(local_access).collect::<Vec<_>>(),
+            }));
+        }
+        if op == permissions::STORAGE_OP {
+            let app_dir = websharp::pathref::app_storage_dir(&home(), app, "data")?;
+            let _ = websharp::pathref::app_storage_dir(&home(), app, "cache")?;
+            return Ok(json!({
+                "ref": { "root": "app", "path": "" },
+                "cacheRef": { "root": "cache", "path": "" },
+                "displayPath": app_dir,
+            }));
         }
         if let Some(launch) = jobs::Launch::plan(op, p) {
             let proc_params = launch.params;
@@ -304,14 +328,20 @@ impl State {
             } else {
                 None
             };
-            let sandbox_mode = match session["sandboxMode"].as_str() {
-                Some("unsandboxed") => websharp::platform::SandboxMode::Unsandboxed,
-                _ => websharp::platform::SandboxMode::Sandbox,
-            };
-            let sandbox_spec = if sandbox_mode.is_sandboxed() {
-                let app_dir = websharp::pathref::app_storage_dir(&home(), app, "data")?;
-                let cache_dir = websharp::pathref::app_storage_dir(&home(), app, "cache")?;
-                let artifacts_dir = websharp::artifact::artifacts_root(&home())?;
+            let sandbox_spec = if local_access.is_sandboxed() {
+                let has_storage = self.is_storage_granted(conn);
+                let app_dir = if has_storage {
+                    Some(websharp::pathref::app_storage_dir(&home(), app, "data")?)
+                } else {
+                    None
+                };
+                let cache_dir = if has_storage {
+                    Some(websharp::pathref::app_storage_dir(&home(), app, "cache")?)
+                } else {
+                    None
+                };
+                let runtime_dir = home().join("spool").join("sandbox").join(id());
+                let artifacts_dir = home().join("artifacts");
                 let selections = self
                     .selections
                     .get(conn)
@@ -332,9 +362,9 @@ impl State {
                     != Some("deny");
                 Some(websharp::platform::SandboxSpec {
                     app_key: app.to_owned(),
-                    mode: sandbox_mode,
                     app_dir,
                     cache_dir,
+                    runtime_dir,
                     artifacts_dir,
                     selections,
                     allow_network,

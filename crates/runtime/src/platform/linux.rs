@@ -206,9 +206,15 @@ fn build_ruleset(spec: &SandboxSpec, executable: &Path) -> Option<OwnedFd> {
 }
 
 pub fn spawn_landlock(spec: &SandboxSpec, req: &SpawnRequest) -> Result<SandboxedProcess> {
-    let _ = std::fs::create_dir_all(&spec.app_dir);
-    let _ = std::fs::create_dir_all(&spec.cache_dir);
-    let _ = std::fs::create_dir_all(&spec.artifacts_dir);
+    if let Some(app_dir) = &spec.app_dir {
+        let _ = std::fs::create_dir_all(app_dir);
+    }
+    if let Some(cache_dir) = &spec.cache_dir {
+        let _ = std::fs::create_dir_all(cache_dir);
+    }
+    if spec.app_dir.is_none() || spec.cache_dir.is_none() {
+        let _ = std::fs::create_dir_all(&spec.runtime_dir);
+    }
 
     let ruleset = build_ruleset(spec, &req.executable);
     let ruleset_fd = ruleset.as_ref().map(|f| f.0).unwrap_or(-1);
@@ -269,7 +275,7 @@ pub fn spawn_landlock(spec: &SandboxSpec, req: &SpawnRequest) -> Result<Sandboxe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::{SandboxGrant, SandboxMode};
+    use crate::platform::SandboxGrant;
     use std::io::Read;
 
     #[test]
@@ -277,6 +283,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let app_dir = tmp.path().join("app");
         let cache_dir = tmp.path().join("cache");
+        let runtime_dir = tmp.path().join("runtime");
         let artifacts_dir = tmp.path().join("artifacts");
         let secret_dir = tmp.path().join("secret");
         std::fs::create_dir_all(&app_dir)?;
@@ -293,9 +300,9 @@ mod tests {
 
         let spec = SandboxSpec {
             app_key: "test|https://landlock.example".into(),
-            mode: SandboxMode::Sandbox,
-            app_dir: app_dir.clone(),
-            cache_dir,
+            app_dir: Some(app_dir.clone()),
+            cache_dir: Some(cache_dir),
+            runtime_dir,
             artifacts_dir: artifacts_dir.clone(),
             selections: vec![SandboxGrant {
                 path: allowed_file.clone(),

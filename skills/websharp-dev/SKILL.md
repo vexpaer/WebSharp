@@ -13,10 +13,11 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
    - The SDK package name is `@websharp/sdk` (local workspace or vendored SDK; exports `probe`, `connect`, `autoConnect`, `WebSharpError`).
    - Do **NOT** rename internal protocol names (`websharp.request`, `websharp.response`, `dev.websharp.runtime`, `WebSharpError` error codes).
    - Check optional features dynamically via `session.has("capability.name")` instead of branching on version numbers.
-2. **OS Kernel Sandbox by Default**:
-   - Every site starts in `sandboxMode: "sandbox"` (Windows AppContainer / macOS App Sandbox / Linux Landlock).
+2. **Unified 3-Tier Local Access & OS Kernel Sandbox by Default**:
+   - Every site starts in `localAccess: "sandbox"` (Windows AppContainer / macOS App Sandbox / Linux Landlock), confining BOTH file operations and program/terminal execution.
    - **Never** hardcode host absolute paths like `C:\Users\...` or `/Users/...` for normal storage.
-   - **Never** write code that attempts to switch to `unsandboxed` mode — only the user can toggle `unsandboxed` manually in the Web# Dashboard.
+   - Use `rt.fs.requestStorage()` (or first `app`/`cache` access) to allocate the site's isolated workspace folder, and `rt.fs.select(...)` (implicit directory picker authorization) to open a user-chosen workspace folder.
+   - Only apps that genuinely require host-wide access (e.g., AI Agents, system utilities) should call `rt.access.requestGlobal()` inside a live user click/gesture handler (`USER_GESTURE_REQUIRED` otherwise), which prompts a sensitive confirmation.
 3. **Progressive Enhancement**:
    - Apps MUST work cleanly in a plain browser without Web# installed (e.g., IndexedDB drafts, File API downloads, Canvas/WebAudio), and upgrade seamlessly when `autoConnect()` or `connect()` succeeds.
 4. **Zero-Intrusion Extension Detection**:
@@ -25,17 +26,18 @@ Use this skill whenever the user wants to **create a new Web# web/HTML applicati
 5. **Security Hygiene**:
    - Never persist raw API keys or secrets into `localStorage`.
    - Never pass untrusted user input directly into shell command strings; prefer `executable` + `args` arrays.
-   - `fs.select()` MUST be called inside a live user click/gesture handler (`USER_GESTURE_REQUIRED` otherwise).
+   - `fs.select()`, `terminal.open`, and `access.requestGlobal()` MUST be called inside a live user click/gesture handler (`USER_GESTURE_REQUIRED` otherwise).
 
 ---
 
 ## Verified `@websharp/sdk` API Surface (Do NOT Invent Methods)
 
 ### Connection & Lifecycle
-- `probe(options?: ConnectOptions): Promise<ProbeResult>` — Side-effect-free millisecond check (`available`, `extensionInstalled`, `hostConnected`, `sandboxMode`, `capabilities`, `identity`).
+- `probe(options?: ConnectOptions): Promise<ProbeResult>` — Side-effect-free millisecond check (`available`, `extensionInstalled`, `hostConnected`, `localAccess`, `capabilities`, `identity`).
 - `connect(options?: ConnectOptions): Promise<Session>` — Opens a session.
 - `autoConnect(update: (session: Session | undefined, mode: "basic" | "full" | "") => void): () => void` — Recommended lifecycle helper; handles reconnects, permission changes, and bfcache restore.
-- `session.info(): Promise<SessionInfo>`
+- `session.info(): Promise<SessionInfo>` (`localAccess: "none" | "sandbox" | "global"`, `storageGranted?: boolean`)
+- `session.access.requestGlobal(): Promise<GlobalAccessResult>` — Requests sensitive `global` (unsandboxed) access inside a user gesture handler.
 - `session.has(capability: string): boolean`
 - `session.on("state" | "close" | "revoked", listener): () => void`
 - `session.disconnect(): Promise<void>`
@@ -47,13 +49,14 @@ type PathRef = {
   path: string;
 };
 ```
-- Use `{ root: "app", path: "data.json" }` for persistent isolated app data (no picker prompt).
+- Use `{ root: "app", path: "data.json" }` for persistent isolated app workspace data (allocated after user approves storage via `rt.fs.requestStorage()` or first access).
 - Use `{ root: "cache", path: "thumb.bin" }` for disposable caches.
-- Use `const dir = await rt.fs.select({ kind: "directory", access: "readwrite" })` and **`rt.fs.child(dir.ref, "sub/file.txt")`** for user-selected files/folders. (There is NO `rt.fs.pickDir()`!)
-- Use `root: "host"` ONLY when `info.sandboxMode === "unsandboxed"`.
+- Use `const dir = await rt.fs.select({ kind: "directory", access: "readwrite" })` and **`rt.fs.child(dir.ref, "sub/file.txt")`** for user-selected files/folders (implicit authorization; choosing a folder from `none` directly enters `sandbox`). (There is NO `rt.fs.pickDir()`!)
+- Use `root: "host"` ONLY when `info.localAccess === "global"`.
 
 ### Filesystem (`rt.fs`)
-- `rt.fs.select({ kind: "file" | "directory", access: "read" | "readwrite" | "create" }): Promise<{ ref: PathRef, displayPath: string }>`
+- `rt.fs.requestStorage(): Promise<WorkspaceStorage>` — Explicitly requests allocation of the site's isolated `app`/`cache` sandbox workspace folder.
+- `rt.fs.select({ kind: "file" | "directory", access: "read" | "readwrite" | "create" }): Promise<{ ref: PathRef, displayPath: string, localAccess?: LocalAccess }>`
 - `rt.fs.child(parent: PathRef, relativePath: string): PathRef`
 - `rt.fs.list(ref, { cursor?, limit? }): Promise<{ items: FileEntry[]; next?: string }>`
 - `rt.fs.stat(ref): Promise<FileEntry>`

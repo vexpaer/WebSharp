@@ -7,7 +7,7 @@ try {
   const h = await rt.host(),
     ctx = { origin: "https://workspace.test", doc: uuid() };
   await h.call("grant.approve", { mode: "full" }, ctx);
-  await h.call("grant.sandbox", { sandboxMode: "unsandboxed" }, ctx);
+  await h.call("grant.localAccess", { localAccess: "global" }, ctx);
   const sessionId = (await h.call("session.open", {}, ctx)).result;
   await confirmSavedAccess(h, sessionId);
   const path = join(rt.root, "directory"),

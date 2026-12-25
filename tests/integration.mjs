@@ -22,13 +22,14 @@ try {
   );
   async function checkUnprivileged(host, ctx) {
     const sessionId = ok(await host.call("session.open", {}, ctx));
-    assert.equal(
-      ok(await host.call("session.info", {}, { sessionId })).mode,
-      "basic",
-    );
+    const info = ok(await host.call("session.info", {}, { sessionId }));
+    assert.equal(info.mode, "basic");
+    assert.equal(info.localAccess, "sandbox");
+    assert.equal(info.storageGranted, false);
     for (const spec of specs) {
       if (spec["x-permission"] === "session") continue;
       const op = spec.const;
+      if (op === "fs.select") continue;
       const params =
         {
           "terminal.open": { shell: "cmd" },
@@ -38,12 +39,11 @@ try {
             protocol: "stdio-framed-v1",
             process: { executable: process.execPath },
           },
-          "fs.select": { kind: "directory", access: "readwrite" },
           "network.open": { url: "https://example.org/", method: "GET" },
         }[op] ?? {};
       if (
         op.startsWith("fs.") &&
-        !["fs.select", "fs.watch.subscribe"].includes(op)
+        !["fs.storage.request", "fs.watch.subscribe"].includes(op)
       ) {
         const ref = { root: "host", path: rt.root };
         const handles = ["fs.readAt", "fs.writeAt", "fs.close"].includes(op);
@@ -59,12 +59,28 @@ try {
         );
         continue;
       }
-      if (op === "fs.watch.subscribe") params.ref = { root: "app", path: "" };
+      if (op === "fs.watch.subscribe") {
+        params.ref = { root: "app", path: "" };
+        assert.equal(
+          (await host.call(op, params, { sessionId })).error.code,
+          "DENIED",
+          op,
+        );
+        continue;
+      }
       const { error } = await host.call(op, params, { sessionId });
       assert.equal(error.code, "PERMISSION_REQUIRED", op);
       assert.equal(error.category, spec["x-permission"], op);
       assert.equal(error.canRemember, !!spec["x-remember"], op);
+      if (op === "fs.storage.request") assert.equal(error.storageScope, true);
+      if (op === "access.global.request") assert.equal(error.sensitive, true);
     }
+    const appPrompt = (
+      await host.call("fs.stat", { ref: { root: "app", path: "" } }, { sessionId })
+    ).error;
+    assert.equal(appPrompt.code, "PERMISSION_REQUIRED");
+    assert.equal(appPrompt.storageScope, true);
+    assert.equal(appPrompt.canRemember, true);
     for (const params of [
       { kind: "file", access: "create" },
       { kind: "directory", access: "full" },
@@ -229,7 +245,7 @@ try {
       env,
       timeoutMs: 15000,
     });
-    assert.equal(proc.sandboxMode, "sandbox");
+    assert.equal(proc.localAccess, "sandbox");
     assert.doesNotMatch(proc.executable, /\\(?:Users|WindowsApps)\\/i);
     const logs = async (channel) =>
       (await admin.call("admin.logs", { id: proc.id, channel })).result?.text ||
@@ -302,7 +318,7 @@ try {
     cols: 80,
     rows: 25,
   });
-  assert.equal(term.sandboxMode, "sandbox");
+  assert.equal(term.localAccess, "sandbox");
   await call("terminal.resize", { id: term.id, cols: 92, rows: 31 });
   await call("job.stop", { id: term.id, force: true });
   const ref = { root: "app", path: "测试 workspace" };
@@ -321,7 +337,7 @@ try {
   const open = { shell: "cmd", cols: 80, rows: 24, lifetime: "session", singletonKey: "console" };
   const prompt = await h2.call("terminal.open", open, { sessionId });
   assert.equal(prompt.error.category, "terminal");
-  assert.equal(prompt.error.sandboxMode, "sandbox");
+  assert.equal(prompt.error.localAccess, "sandbox");
   const current = await call("terminal.open", open, {
     decision: "once",
     revision: prompt.error.revision,
@@ -383,6 +399,22 @@ try {
   const request = (op, params, meta = {}) =>
     h2.call(op, params, { sessionId, ...meta });
   const subscribe = { ref: { root: "app", path: "" }, recursive: false };
+  assert.equal(
+    (await request("fs.watch.subscribe", subscribe)).error.code,
+    "DENIED",
+  );
+  const storageAsk = await request("fs.storage.request", {});
+  assert.equal(storageAsk.error.code, "PERMISSION_REQUIRED");
+  assert.equal(storageAsk.error.storageScope, true);
+  assert.equal(
+    ok(
+      await request("fs.storage.request", {}, {
+        decision: "always",
+        revision: storageAsk.error.revision,
+      }),
+    ).ref.root,
+    "app",
+  );
   const monitor = await request("fs.watch.subscribe", subscribe);
   assert.equal(monitor.error.category, "monitor");
   const watch = ok(
@@ -412,7 +444,7 @@ try {
   }
   await config("files", "ask");
   console.log(
-    "PASS monitoring is independent, scoped to file policy and revoked live",
+    "PASS workspace storage gating and monitoring scoped to file policy and revoked live",
   );
 
   const shell = { shell: "powershell", command: "Start-Sleep -Seconds 30" };
@@ -482,8 +514,45 @@ try {
     (await after.call("terminal.open", open, { sessionId })).error.code,
     "PERMISSION_REQUIRED",
   );
+  ok(await admin.call("grant.localAccess", { localAccess: "none" }, a));
+  assert.equal(
+    (await after.call("fs.storage.request", {}, { sessionId })).error.code,
+    "DENIED",
+  );
+  assert.equal(
+    (await after.call("terminal.open", open, { sessionId })).error.code,
+    "DENIED",
+  );
+  assert.equal(
+    (await after.call("access.global.request", {}, { sessionId })).error.code,
+    "DENIED",
+  );
+  ok(await admin.call("grant.localAccess", { localAccess: "sandbox" }, a));
+  const globalAsk = await after.call("access.global.request", {}, { sessionId });
+  assert.equal(globalAsk.error.code, "PERMISSION_REQUIRED");
+  assert.equal(globalAsk.error.sensitive, true);
+  assert.equal(
+    ok(
+      await after.call(
+        "access.global.request",
+        {},
+        { sessionId, decision: "once", revision: globalAsk.error.revision },
+      ),
+    ).localAccess,
+    "global",
+  );
+  assert.equal(
+    ok(
+      await after.call(
+        "fs.stat",
+        { ref: { root: "host", path: rt.root } },
+        { sessionId },
+      ),
+    ).kind,
+    "directory",
+  );
   console.log(
-    "PASS live job controls, no implicit regrant and persistent category policy",
+    "PASS live job controls, 3-tier local access boundary, sensitive global request and persistent category policy",
   );
 } finally {
   await rt.close();

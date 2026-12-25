@@ -210,15 +210,13 @@ document.getElementById("send").onclick = async () => {
     assert.match(text, operation);
     if (source) {
       assert(text.includes(source));
-      assert.equal(
+      assert.ok(
         await ui.evaluate(
           () =>
             chrome.extension
               .getViews({ type: "popup" })[0]
-              .document.querySelectorAll("main.consent p, main.consent small")
-              .length,
+              .document.querySelectorAll("main.consent p.warning").length === 1,
         ),
-        0,
       );
       assert.match(text, /Only this time[\s\S]*Always[\s\S]*Deny/);
       assert.doesNotMatch(text, /Free download/);
@@ -332,61 +330,73 @@ document.getElementById("send").onclick = async () => {
       window.rt = await WebSharp.connect();
     });
   };
-  // Explicitly enable host paths only for these exact-path permission tests.
-  async function enableHost(origin) {
+  // Test default sandbox workspace storage gating before enabling global access.
+  async function enableGlobal(origin) {
     const reply = await admin.call(
-      "grant.sandbox",
-      { sandboxMode: "unsandboxed" },
+      "grant.localAccess",
+      { localAccess: "global" },
       { origin },
     );
     assert.ok(reply.ok, reply.error?.code);
   }
-  await enableHost(origin);
   await sdk();
-  const output = join(rt.root, "本地文件.txt");
-  const write = prompt("Only this time", /Create a file/);
-  await app.evaluate(async (path) => {
-    const writer = (
-      await window.rt.fs.write({ root: "host", path }, { mode: "create" })
-    ).getWriter();
+  const appRef = { root: "app", path: "本地文件.txt" };
+  const writeApp = prompt("Only this time", /Allow a sandboxed workspace folder\?/);
+  await app.evaluate(async (ref) => {
+    const writer = (await window.rt.fs.write(ref, { mode: "create" })).getWriter();
     await writer.write(new TextEncoder().encode("Local HTML · 读写"));
     await writer.close();
-  }, output);
-  await write;
-  const read = (path) =>
-    app.evaluate(
-      async (path) =>
-        new Response(await window.rt.fs.read({ root: "host", path })).text(),
-      path,
-    );
-  // No artificial delay between permission requests, including popup teardown.
-  const pair = app.evaluate(async (path) => {
-    const read = async () =>
-      new Response(await window.rt.fs.read({ root: "host", path })).text();
-    return [await read(), await read()];
-  }, output);
-  await prompt("Only this time", /Read this file/);
-  await prompt("Only this time", /Read this file/);
-  assert.deepEqual(await pair, ["Local HTML · 读写", "Local HTML · 读写"]);
-  console.log("PASS consecutive prompts without a pause");
-  const dismissed = prompt("dismiss", /Read this file/);
-  await assert.rejects(read(output), /CANCELLED/);
-  await dismissed;
-  assert.deepEqual((await grants())[0].rules ?? {}, {});
-  console.log("PASS toolbar dismissal cancels without a grant or denial");
-  const allow = prompt("Always", /Read this file/);
-  assert.equal(await read(output), "Local HTML · 读写");
-  await allow;
-  assert.equal(readFileSync(output, "utf8"), "Local HTML · 读写");
-  const deny = prompt("Deny", /different/);
-  await assert.rejects(read(output + "different"), /DENIED/);
-  await deny;
+  }, appRef);
+  await writeApp;
+  assert.equal(
+    await app.evaluate(
+      async (ref) => new Response(await window.rt.fs.read(ref)).text(),
+      appRef,
+    ),
+    "Local HTML · 读写",
+  );
+  assert.deepEqual(await grants(), []);
+  // Reload resets session-only storage approval.
   await app.reload();
   await connected();
   await sdk();
-  assert.equal(await read(output), "Local HTML · 读写");
-  await assert.rejects(read(output + "different"), /DENIED/);
-  assert.equal(Object.keys((await grants())[0].rules).length, 2);
+  const readApp = () =>
+    app.evaluate(
+      async (ref) => new Response(await window.rt.fs.read(ref)).text(),
+      appRef,
+    );
+  const dismissed = prompt("dismiss", /Allow a sandboxed workspace folder\?/);
+  await assert.rejects(readApp(), /CANCELLED/);
+  await dismissed;
+  assert.deepEqual(await grants(), []);
+  console.log("PASS workspace storage prompt and toolbar dismissal without grant");
+  // No artificial delay between consecutive permission prompts, including popup teardown.
+  const resolveTool = (tool) =>
+    app.evaluate(async (t) => (await window.rt.environment.resolve(t)).available, tool);
+  const pair = app.evaluate(async () => [
+    (await window.rt.environment.resolve("cmd.exe")).available,
+    (await window.rt.environment.resolve("cmd.exe")).available,
+  ]);
+  await prompt("Only this time", /cmd\.exe/);
+  await prompt("Only this time", /cmd\.exe/);
+  assert.deepEqual(await pair, [true, true]);
+  console.log("PASS consecutive prompts without a pause");
+  const allowStorage = prompt("Always", /Allow a sandboxed workspace folder\?/);
+  assert.equal(await readApp(), "Local HTML · 读写");
+  await allowStorage;
+  const allowTool = prompt("Always", /cmd\.exe/);
+  assert.equal(await resolveTool("cmd.exe"), true);
+  await allowTool;
+  const denyTool = prompt("Deny", /powershell\.exe/);
+  await assert.rejects(resolveTool("powershell.exe"), /DENIED/);
+  await denyTool;
+  await app.reload();
+  await connected();
+  await sdk();
+  assert.equal(await readApp(), "Local HTML · 读写");
+  assert.equal(await resolveTool("cmd.exe"), true);
+  await assert.rejects(resolveTool("powershell.exe"), /DENIED/);
+  assert.equal(Object.keys((await grants())[0].rules).length, 3);
   console.log("PASS once, always, deny, exact parameters, reload and icon");
   stop = true;
   await pump;
@@ -396,9 +406,10 @@ document.getElementById("send").onclick = async () => {
   await app.goto(origin);
   await connected();
   await sdk();
-  assert.equal(await read(output), "Local HTML · 读写");
-  await assert.rejects(read(output + "different"), /DENIED/);
-  assert.equal(Object.keys((await grants())[0].rules).length, 2);
+  assert.equal(await readApp(), "Local HTML · 读写");
+  assert.equal(await resolveTool("cmd.exe"), true);
+  await assert.rejects(resolveTool("powershell.exe"), /DENIED/);
+  assert.equal(Object.keys((await grants())[0].rules).length, 3);
   console.log(
     "PASS persistent profile after closing browser and restarting supervisor",
   );
@@ -418,37 +429,54 @@ document.getElementById("send").onclick = async () => {
     );
   };
   await mode("full");
-  assert.equal(await read(output), "Local HTML · 读写");
+  assert.equal(await readApp(), "Local HTML · 读写");
   await mode("basic");
-  const rules = (await grants())[0].rules;
-  assert.equal(Object.keys(rules).length, 2);
+  assert.equal(Object.keys((await grants())[0].rules).length, 3);
   await ui.bringToFront();
   const reset = ui.getByRole("button", { name: "Reset Files and folders" });
   await reset.waitFor();
   assert.equal(await reset.count(), 1);
   await reset.click();
   await reset.waitFor({ state: "detached" });
-  assert.equal(Object.keys((await grants())[0].rules).length, 0);
+  assert.equal(Object.keys((await grants())[0].rules).length, 2);
   await app.bringToFront();
-  const again = prompt("Deny", /Read this file/);
-  await assert.rejects(read(output), /DENIED/);
+  await app.reload();
+  await connected();
+  await sdk();
+  const again = prompt("Deny", /Allow a sandboxed workspace folder\?/);
+  await assert.rejects(readApp(), /DENIED/);
   await again;
   console.log("PASS settings full access, downgrade and category reset");
+  const output = join(rt.root, "本地文件.txt");
+  await enableGlobal(origin);
+  await app.evaluate(async (path) => {
+    const writer = (
+      await window.rt.fs.write({ root: "host", path }, { mode: "create" })
+    ).getWriter();
+    await writer.write(new TextEncoder().encode("Local HTML · 全局"));
+    await writer.close();
+  }, output);
+  assert.equal(readFileSync(output, "utf8"), "Local HTML · 全局");
   const other = await ctx.newPage();
   const secondFile = join(rt.root, "second.html");
   writeFileSync(secondFile, makeLocalFixtureHtml("Web# Local Second"));
   const second = pathToFileURL(secondFile).href;
-  await enableHost(second);
   await other.goto(second);
   await other.getByText(/^(已连接|Connected)$/).waitFor();
   await other.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
-  const denied = prompt("Deny", /Read this file/);
-  await assert.rejects(
-    other.evaluate(
+  assert.equal(
+    await other.evaluate(
       async (path) =>
-        (await WebSharp.connect()).fs.read({ root: "host", path }),
+        (await WebSharp.connect()).fs
+          .read({ root: "host", path })
+          .catch((e) => e.code),
       output,
     ),
+    "SANDBOX_RESTRICTED",
+  );
+  const denied = prompt("Deny", /Allow a sandboxed workspace folder\?/);
+  await assert.rejects(
+    other.evaluate(async () => (await WebSharp.connect()).fs.requestStorage()),
     /DENIED/,
   );
   await denied;
@@ -606,23 +634,21 @@ document.getElementById("send").onclick = async () => {
     "PASS popup, website and category views, live block, scoped allowance and preconfiguration",
   );
   await https.bringToFront();
-  await enableHost(example);
+  await enableGlobal(example);
   await https.evaluate(async () => {
     window.rt = await WebSharp.connect();
   });
-  const confirmRisk = prompt("Keep for page", /Identity uncertain[\s\S]*System information[\s\S]*Isolation was disabled/);
+  const confirmRisk = prompt("Keep for page", /Identity uncertain[\s\S]*System information[\s\S]*Global access is active/);
   await https.evaluate(()=>window.rt.system.snapshot());
   await confirmRisk;
   console.log("PASS unverified HTTPS document reviews previous access before use");
   const uncommitted = join(rt.root, "uncommitted.txt");
-  const writeOnce = prompt("Only this time", /Create a file/);
   await https.evaluate(async (path) => {
     window.upload = (
       await window.rt.fs.write({ root: "host", path }, { mode: "create" })
     ).getWriter();
     await window.upload.write(new TextEncoder().encode("test"));
   }, uncommitted);
-  await writeOnce;
   for (const policy of ["deny", "ask"]) {
     assert(
       (
@@ -841,7 +867,7 @@ document.getElementById("send").onclick = async () => {
   console.log("PASS invalid signature is blocked with a notice, no approval option");
 
   // Two unrelated pages using just the public SDK, with a deliberately
-  // misleading button. Only the extension describes the actual capability.
+  // misleading button. Only the extension describes the sensitive global request.
   const site = await ctx.newPage();
   await site.route(/^https:\/\/[a-z]+\.picker\.test(:8443)?\//, (route) =>
     route.fulfill({
@@ -854,25 +880,20 @@ document.getElementById("send").onclick = async () => {
     await site.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
     await site.evaluate(async () => {
       const rt = await WebSharp.connect();
+      window.rt = rt;
       document.querySelector("button").onclick = async () => {
         const output = document.querySelector("output");
         output.textContent = "";
         try {
-          await rt.fs.select(window.requested);
-          output.textContent = "SELECTED";
+          const res = await rt.access.requestGlobal();
+          output.textContent = "GLOBAL:" + res.localAccess;
         } catch (e) {
           output.textContent = e.code;
         }
       };
     });
   }
-  async function pick(kind, access, result, choice, title, host) {
-    await site.evaluate(
-      (p) => {
-        window.requested = p;
-      },
-      { kind, access },
-    );
+  async function askGlobal(result, choice, title, host) {
     await site.getByRole("button").click();
     if (choice) await prompt(choice, title, host);
     await site.getByText(result, { exact: true }).waitFor();
@@ -880,55 +901,36 @@ document.getElementById("send").onclick = async () => {
   const first = "alpha.picker.test:8443";
   const secondSite = "beta.picker.test";
   await openSite(first);
-  const edit = /Read and edit files in the selected folder and subfolders\?/;
-  await pick("directory", "readwrite", "CANCELLED", "dismiss", edit, first);
+  const globalTitle = /Sensitive permission[\s\S]*Allow global access \(disable sandbox\)\?/;
+  await askGlobal("CANCELLED", "dismiss", globalTitle, first);
   assert(!(await grants()).some((g) => g.origin.includes(first)));
-  await pick("directory", "readwrite", "DENIED", "Deny", edit, first);
-  await pick("directory", "readwrite", "DENIED");
+  await askGlobal("DENIED", "Deny", globalTitle, first);
+  await askGlobal("DENIED");
   await openSite(secondSite);
-  await pick(
-    "directory",
-    "readwrite",
-    "CANCELLED",
-    "dismiss",
-    edit,
-    secondSite,
+  await askGlobal("CANCELLED", "dismiss", globalTitle, secondSite);
+  await askGlobal("GLOBAL:global", "Only this time", globalTitle, secondSite);
+  assert.equal(
+    await site.evaluate(async () => (await window.rt.info()).localAccess),
+    "global",
   );
-  await pick(
-    "file",
-    "read",
-    "CANCELLED",
-    "dismiss",
-    /Read selected files\?/,
-    secondSite,
-  );
-  await pick(
-    "directory",
-    "create",
-    "CANCELLED",
-    "dismiss",
-    /Create files in a folder you choose\?/,
-    secondSite,
-  );
+  assert(!(await grants()).some((g) => g.origin.includes(secondSite)));
   await ui.bringToFront();
   await input.fill("https://" + first);
   await input.press("Enter");
   await ui.getByRole("heading", { name: first }).waitFor();
-  const files = ui.locator(".permission.files");
-  await files.locator("summary").click();
-  await files
-    .getByText("Read and edit files in the selected folder and subfolders", {
-      exact: true,
-    })
-    .waitFor();
-  await files.getByRole("button", { name: /Reset/ }).click();
-  await files.getByText("Ask when needed", { exact: true }).first().waitFor();
+  await ui.getByRole("radio", { name: /No access/ }).click();
   await site.bringToFront();
   await openSite(first);
-  await pick("directory", "readwrite", "CANCELLED", "dismiss", edit, first);
-  assert.deepEqual((await admin.call("admin.status")).result.selections, []);
+  assert.equal(
+    await site.evaluate(() => window.rt.fs.requestStorage().catch((e) => e.code)),
+    "DENIED",
+  );
+  await ui.bringToFront();
+  await ui.getByRole("radio", { name: /Sandboxed/ }).click();
+  await site.bringToFront();
+  await askGlobal("CANCELLED", "dismiss", globalTitle, first);
   console.log(
-    "PASS first-use picker prompt, verified origins, cancel, remembered denial, reset and isolation",
+    "PASS sensitive global access prompt, verified origins, cancel, remembered denial, 3-tier radio control and isolation",
   );
   // The path may be identical while the two open documents have different bytes.
   const sharedPath = join(rt.root, "versions.html");

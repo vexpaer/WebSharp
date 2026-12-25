@@ -1,5 +1,5 @@
-//! A site may remember the kind of access it can request through the picker.
-//! Only a native selection gives one document access to an actual item.
+//! Native directory/file selection is implicit authorization for one document.
+//! Choosing a folder grants sandboxed management inside it (or reports its path in global mode).
 use super::*;
 use std::path::{Component, Path};
 
@@ -13,14 +13,14 @@ pub struct Selection {
     identity: FileIdentity,
 }
 
-// Validate before prompting. Only these two fields may become a saved scope.
+// Validate picker fields before launching the native OS dialog.
 pub(super) fn action(p: &V) -> Result<&'static str> {
     ensure!(
         p.as_object().is_some_and(|o| o.len() == 2),
         "INVALID_ARGUMENT"
     );
     Ok(match (s(p, "kind")?, s(p, "access")?) {
-        ("directory", "readwrite") => "读取、修改和新建此文件夹及子目录中的文件",
+        ("directory", "readwrite") => "读取、修改和管理此文件夹及子目录中的文件",
         ("directory", "read") => "读取此文件夹及子目录中的文件",
         ("directory", "create") => "在此文件夹中新建文件",
         ("file", "readwrite") => "读取和修改此文件",
@@ -29,18 +29,17 @@ pub(super) fn action(p: &V) -> Result<&'static str> {
     })
 }
 
-// A folder includes individual files. Creating files alone never implies reading.
-pub(super) fn includes(scope: &V, request: &V) -> bool {
-    (scope["kind"] == request["kind"] || scope["kind"] == "directory")
-        && (scope["access"] == request["access"] || scope["access"] == "readwrite")
-}
-
 impl Selection {
-    pub fn pick(origin: &str, p: &V) -> Result<Self> {
+    pub fn pick(origin: &str, p: &V, from_none: bool) -> Result<Self> {
         let action = action(p)?;
         let directory = p["kind"] == "directory";
         let access = s(p, "access")?;
-        let dialog = rfd::FileDialog::new().set_title(format!("本次允许 {origin} {action}"));
+        let title = if from_none {
+            format!("为 {origin} 选择工作目录（进入沙箱访问）· {action}")
+        } else {
+            format!("本次允许 {origin} {action}")
+        };
+        let dialog = rfd::FileDialog::new().set_title(title);
         let path = if directory {
             dialog.pick_folder()
         } else {
@@ -89,9 +88,12 @@ impl Selection {
         let allowed = match op {
             "fs.read.open" | "fs.stat" => self.access != "create",
             "fs.list" => self.directory && self.access != "create",
+            "fs.mkdir" | "fs.remove" | "fs.move.from" | "fs.move.to" => {
+                self.directory && self.access == "readwrite"
+            }
             "fs.write.open" => match s(p, "mode")? {
                 "create" => self.directory && self.access != "read",
-                "replace" => self.access == "readwrite",
+                "replace" | "append" => self.access == "readwrite",
                 _ => false,
             },
             "fs.open" => match s(p, "mode")? {
@@ -137,6 +139,7 @@ impl Selection {
                 _ => bail!("DENIED"),
             }
         }
+        let allow_missing_ancestors = op == "fs.mkdir" && flag(p, "recursive");
         for dir in path
             .ancestors()
             .skip(1)
@@ -154,6 +157,9 @@ impl Selection {
             if !dir.starts_with(anchor) {
                 continue;
             }
+            if allow_missing_ancestors && found && !dir.exists() {
+                continue;
+            }
             let (handle, info) = inspect(dir)?;
             ensure!(info.is_dir, "DENIED");
             if dir == anchor {
@@ -169,18 +175,21 @@ impl Selection {
             held.push(handle);
         } else {
             ensure!(found, "DENIED");
-            let is_create = matches!(op, "fs.write.open" | "fs.open")
-                && matches!(
-                    p["mode"].as_str(),
-                    Some("create" | "readwrite" | "truncate")
-                )
-                && !path.exists();
-            if !is_create {
+            let may_not_exist = matches!(op, "fs.mkdir" | "fs.move.to")
+                || (matches!(op, "fs.write.open" | "fs.open")
+                    && matches!(
+                        p["mode"].as_str(),
+                        Some("create" | "readwrite" | "truncate" | "append")
+                    ));
+            if !(may_not_exist && !path.exists()) {
                 let (handle, info) = inspect(path)?;
                 if !info.is_dir {
                     ensure!(info.nlink == 1, "DENIED");
                 }
-                if op != "fs.write.open" {
+                if !matches!(
+                    op,
+                    "fs.write.open" | "fs.remove" | "fs.move.from" | "fs.move.to"
+                ) {
                     held.push(handle);
                 }
             }
@@ -194,7 +203,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picker_permission_does_not_grant_paths_and_never_widens() -> Result<()> {
+    fn picker_is_implicit_and_selecting_from_none_enters_sandbox() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
         let site = "https://first.test:8443";
         let open = |st: &mut State, conn: &str, profile: &str, origin: &str| {
@@ -204,91 +213,82 @@ mod tests {
                 &json!({"op":"session.open","origin":origin,"doc":conn}),
             )
         };
-        let sid = open(&mut st, "a", "p", site)?;
-        let picker = |sid: &V, kind: &str, access: &str| json!({"op":"fs.select","sessionId":sid,"params":{"kind":kind,"access":access}});
-        let read = picker(&sid, "directory", "read");
-        let edit = picker(&sid, "directory", "readwrite");
-        let required = |st: &mut State, conn: &str, q: &V| {
-            assert_eq!(
-                st.authorize(conn, q).unwrap_err().to_string(),
-                "PERMISSION_REQUIRED"
-            );
-        };
-        required(&mut st, "a", &read);
-        let answer = |st: &State, mut q: V, decision: &str| {
-            q["decision"] = decision.into();
-            q["revision"] = st.sessions["a"]["revision"].clone();
-            q
-        };
-        let grant = answer(&st, read.clone(), "always");
-        st.authorize("a", &grant)?;
-        // Cancelling the OS picker here cannot leave either kind of grant.
-        assert!(st.grants.is_empty() && st.selections.is_empty());
-        required(&mut st, "a", &read);
-        let tmp = tempfile::tempdir()?;
-        let folder = || Selection::new(tmp.path().into(), true, "read");
-        st.accept_selection("a", &grant, folder()?)?;
-        let saved = &st.grants[&format!("p|{site}")]["rules"];
-        assert_eq!(saved.as_object().unwrap().len(), 1);
-        assert_eq!(
-            saved.as_object().unwrap().values().next().unwrap()["selection"],
-            read["params"]
-        );
-        st.authorize("a", &picker(&sid, "file", "read"))?;
-        required(&mut st, "a", &edit);
-        required(&mut st, "a", &picker(&sid, "directory", "create"));
-        let peer = open(&mut st, "b", "p", site)?;
-        let again = picker(&peer, "directory", "read");
-        assert_eq!(
-            st.authorize("b", &again).unwrap_err().to_string(),
-            "IDENTITY_REVIEW_REQUIRED"
-        );
-        let revision = st.sessions["b"]["revision"].clone();
-        st.review(
-            "b",
-            &json!({"sessionId":peer,"revision":revision,"params":{"choice":"keep"}}),
+        // Set localAccess to "none" first.
+        st.request(
+            "ui",
+            "p",
+            &json!({"op":"grant.localAccess","origin":site,"params":{"localAccess":"none"}}),
         )?;
-        st.authorize("b", &again)?;
-        let selected = format!("selection:{}", st.selections["a"][0].id);
-        assert_eq!(st.authorize("b",&json!({"op":"fs.list","sessionId":peer,"params":{"ref":{"root":selected,"path":""}}})).unwrap_err().to_string(),"DENIED");
-        for (profile, origin) in [
-            ("p", "https://first.test"),
-            ("p", "https://another.test"),
-            ("other", site),
-        ] {
-            let conn = id();
-            let other = open(&mut st, &conn, profile, origin)?;
-            required(&mut st, &conn, &picker(&other, "directory", "read"));
-        }
-        let refuse = answer(&st, edit.clone(), "deny");
+        let sid = open(&mut st, "a", "p", site)?;
+        assert_eq!(st.sessions["a"]["localAccess"], "none");
+
+        // In "none" mode, direct app storage & processes are denied.
         assert_eq!(
-            st.authorize("a", &refuse).unwrap_err().to_string(),
+            st.authorize(
+                "a",
+                &json!({"op":"fs.storage.request","sessionId":sid,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
             "DENIED"
         );
         assert_eq!(
-            st.authorize("b", &picker(&peer, "directory", "readwrite"))
-                .unwrap_err()
-                .to_string(),
+            st.authorize(
+                "a",
+                &json!({"op":"process.shell","sessionId":sid,"params":{"shell":"sh","command":"echo hi"}})
+            )
+            .unwrap_err()
+            .to_string(),
             "DENIED"
         );
-        st.authorize("a", &read)?;
-        let reset =
-            json!({"op":"grant.policy","origin":site,"params":{"category":"files","policy":"ask"}});
-        st.request("ui", "p", &reset)?;
+
+        // fs.select requires no pre-prompt ("目录选择即授权").
+        let select = json!({"op":"fs.select","sessionId":sid,"params":{"kind":"directory","access":"readwrite"}});
+        st.authorize("a", &select)?;
+        // Cancelling the OS picker leaves localAccess at "none" and adds no selection.
+        assert_eq!(st.sessions["a"]["localAccess"], "none");
+        assert!(st.selections.is_empty());
+
+        // Completing selection directly enters "sandbox" mode!
+        let tmp = tempfile::tempdir()?;
+        let selected = st.accept_selection(
+            "a",
+            &select,
+            Selection::new(tmp.path().into(), true, "readwrite")?,
+        )?;
+        assert_eq!(selected["localAccess"], "sandbox");
+        assert_eq!(st.sessions["a"]["localAccess"], "sandbox");
+        assert_eq!(st.grants[&format!("p|{site}")]["localAccess"], "sandbox");
+
+        // Selection is bound to the active document; another tab cannot use it.
+        let peer = open(&mut st, "b", "p", site)?;
+        let selected_root = selected["ref"]["root"].as_str().unwrap();
+        assert_eq!(
+            st.authorize(
+                "b",
+                &json!({"op":"fs.list","sessionId":peer,"params":{"ref":{"root":selected_root,"path":""}}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "DENIED"
+        );
+
+        // Explicitly blocking the files category still denies fs.select.
+        st.request(
+            "ui",
+            "p",
+            &json!({"op":"grant.policy","origin":site,"params":{"category":"files","policy":"deny"}}),
+        )?;
         assert!(st.selections.is_empty());
         assert_eq!(
-            st.accept_selection("a", &grant, folder()?)
-                .unwrap_err()
-                .to_string(),
-            "REVOKED"
+            st.authorize("a", &select).unwrap_err().to_string(),
+            "DENIED"
         );
-        required(&mut st, "a", &read);
-        required(&mut st, "a", &edit);
         Ok(())
     }
 
     #[test]
-    fn project_access_follows_the_selection_and_ends_with_the_session() -> Result<()> {
+    fn project_access_covers_workspace_management_and_ends_with_session() -> Result<()> {
         let (mut state, _listener) = initialize(Connection::open_in_memory()?)?;
         let root = tempfile::tempdir()?;
         let project = root.path().join("工作区");
@@ -298,24 +298,25 @@ mod tests {
         fs::write(project.join("another"), "test")?;
         let open = json!({"op":"session.open","origin":"https://code.test","doc":"a"});
         let sid = state.request("one", "profile", &open)?;
-        let mut select = json!({"op":"fs.select","sessionId":sid,"params":{"kind":"directory","access":"readwrite"}});
-        assert_eq!(
-            state.authorize("one", &select).unwrap_err().to_string(),
-            "PERMISSION_REQUIRED"
-        );
-        select["revision"] = state.sessions["one"]["revision"].clone();
-        select["decision"] = "once".into();
+        let select = json!({"op":"fs.select","sessionId":sid,"params":{"kind":"directory","access":"readwrite"}});
+        // Implicit consent: authorize succeeds without a separate browser popup.
         state.authorize("one", &select)?;
         assert!(state.selections.is_empty());
         let item = Selection::new(project.clone(), true, "readwrite")?;
         let selected = state.accept_selection("one", &select, item)?;
         assert_eq!(selected["displayPath"], project.to_str().unwrap());
+        let rel = |path: &Path| {
+            json!({
+                "root": selected["ref"]["root"],
+                "path": path.strip_prefix(&project).unwrap_or(path).to_string_lossy().replace('\\', "/")
+            })
+        };
         let request = |op: &str, path: &Path| {
-            let r = json!({"root":selected["ref"]["root"],"path":path.strip_prefix(&project).unwrap_or(path).to_string_lossy().replace('\\',"/")});
+            let r = rel(path);
             let params = match op {
                 "process.shell" => json!({"shell":"cmd","command":"echo ok"}),
                 "terminal.open" => json!({"shell":"cmd"}),
-                "fs.move" => json!({"from":r,"to":r}),
+                "fs.move" => json!({"from":r,"to":rel(&project.join("src/moved.txt"))}),
                 _ => json!({"ref":r,"mode":"replace"}),
             };
             json!({"op":op,"sessionId":sid,"params":params})
@@ -340,12 +341,34 @@ mod tests {
         assert!(page["next"].is_string());
         list["params"]["cursor"] = page["next"].clone();
         state.request("one", "profile", &list)?;
+
+        // Workspace management (stat, read, write, mkdir, move, remove inside dir) is covered!
         for op in ["fs.stat", "fs.read.open", "fs.write.open", "fs.stat"] {
             state.request("one", "profile", &request(op, &file))?;
         }
+        state.request(
+            "one",
+            "profile",
+            &json!({"op":"fs.mkdir","sessionId":sid,"params":{"ref":rel(&project.join("nested/sub")),"recursive":true}}),
+        )?;
+        assert!(project.join("nested/sub").is_dir());
+        state.request("one", "profile", &request("fs.move", &file))?;
+        assert!(project.join("src/moved.txt").is_file());
+        // Cannot delete or move the selected workspace root itself!
+        assert_eq!(
+            state
+                .request(
+                    "one",
+                    "profile",
+                    &json!({"op":"fs.remove","sessionId":sid,"params":{"ref":rel(&project),"recursive":true}})
+                )
+                .unwrap_err()
+                .to_string(),
+            "DENIED"
+        );
+
+        // Monitoring, terminal, shell, and system info remain independent permissions!
         for op in [
-            "fs.remove",
-            "fs.move",
             "fs.watch.subscribe",
             #[cfg(windows)]
             "terminal.open",
@@ -354,7 +377,11 @@ mod tests {
         ] {
             assert_eq!(
                 state
-                    .request("one", "profile", &request(op, &file))
+                    .request(
+                        "one",
+                        "profile",
+                        &request(op, &project.join("src/moved.txt"))
+                    )
                     .unwrap_err()
                     .to_string(),
                 "PERMISSION_REQUIRED"
@@ -373,17 +400,15 @@ mod tests {
         assert!(state.grants.is_empty());
         let status = state.request("ui", "profile", &json!({"op":"admin.status"}))?;
         assert_eq!(status["selections"].as_array().unwrap().len(), 1);
-        let mut read = request("fs.read.open", &file);
+        let mut read = request("fs.read.open", &project.join("src/moved.txt"));
         read["sessionId"] = state.request(
             "two",
             "profile",
             &json!({"doc":"b", "op":"session.open","origin":"https://code.test"}),
         )?;
         assert!(state.request("two", "profile", &read).is_err());
-        // The confirmation is valid at preparation, but disconnect precedes commit.
-        let mut remove = request("fs.remove", &file);
-        remove["revision"] = state.sessions["one"]["revision"].clone();
-        remove["decision"] = "once".into();
+        // Removal prepared before disconnect is aborted at commit point.
+        let remove = json!({"op":"fs.remove","sessionId":sid,"params":{"ref":rel(&project.join("src/moved.txt"))}});
         let pending = state.directory("one", &remove)?.unwrap();
         state.close("one");
         assert_eq!(
@@ -394,7 +419,7 @@ mod tests {
                 .to_string(),
             "REVOKED"
         );
-        assert_eq!(fs::read(&file)?, b"Hello");
+        assert_eq!(fs::read(project.join("src/moved.txt"))?, b"Hello");
         assert!(state.selections.is_empty() && state.data.tickets.lock().unwrap().is_empty());
         let late = Selection::new(project, true, "readwrite")?;
         assert!(state.accept_selection("one", &select, late).is_err());
@@ -416,14 +441,19 @@ mod tests {
         policy(&mut st, "selected")?;
         let root = tempfile::tempdir()?;
         let file = |name: &str| root.path().join(name);
-        let mut select =
+        let select =
             json!({"op":"fs.select","sessionId":sid,"params":{"kind":"file","access":"read"}});
+        // Under "selected" policy, fs.select still works implicitly, while app storage is denied.
+        st.authorize("conn", &select)?;
         assert_eq!(
-            st.authorize("conn", &select).unwrap_err().to_string(),
-            "PERMISSION_REQUIRED"
+            st.authorize(
+                "conn",
+                &json!({"op":"fs.storage.request","sessionId":sid,"params":{}})
+            )
+            .unwrap_err()
+            .to_string(),
+            "DENIED"
         );
-        select["revision"] = st.sessions["conn"]["revision"].clone();
-        select["decision"] = "once".into();
         for name in ["first", "second"] {
             fs::write(file(name), b"ok")?;
             st.accept_selection("conn", &select, Selection::new(file(name), false, "read")?)?;
@@ -477,9 +507,11 @@ mod tests {
         assert!(folder
             .cover_path("fs.write.open", &replace, &file)?
             .is_none());
+        assert!(folder.cover_path("fs.remove", &replace, &file)?.is_none());
         assert!(single
             .cover_path("fs.read.open", &replace, &file)?
             .is_some());
+        assert!(single.cover_path("fs.remove", &replace, &file)?.is_none());
         assert!(single.resolve_rel("two").is_err());
         assert!(folder.resolve_rel("../project-two").is_err());
         assert!(export

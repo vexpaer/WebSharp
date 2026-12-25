@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { groups } from "../packages/extension/categories.ts";
+import { groups, localAccessMeta } from "../packages/extension/categories.ts";
 
 const specs = JSON.parse(readFileSync("contracts/request.schema.json", "utf8"))
   .properties.op.oneOf;
@@ -24,11 +24,16 @@ test("public operations are unique and exclude private controls", () => {
 
 test("the permission center covers the public operations", () => {
   // Session lifecycle is internal to the connection. Background is a modifier
-  // of a launch, never an independent device operation.
+  // of a launch, never an independent device operation. Local access is a
+  // top-level 3-tier boundary rendered separately from capability switches.
   const primary = new Set(specs.map((s) => s["x-permission"]));
   assert.ok(primary.delete("session"));
   assert.ok(!primary.has("background"));
-  assert.deepEqual(new Set(groups), new Set([...primary, "background"]));
+  assert.ok(localAccessMeta.title[0] && localAccessMeta.title[1]);
+  assert.deepEqual(
+    new Set([...groups, "localAccess"]),
+    new Set([...primary, "background"]),
+  );
 });
 
 test("platform TypeScript imports respect the SDK and extension boundaries", () => {

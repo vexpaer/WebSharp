@@ -113,6 +113,15 @@ pub struct Job {
     readers: Vec<thread::JoinHandle<()>>,
     cancelled: bool,
     deadline: Option<Instant>,
+    scratch_dir: Option<PathBuf>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(dir) = self.scratch_dir.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
 }
 
 fn size(p: &V) -> Result<PtySize> {
@@ -161,6 +170,7 @@ pub fn restore(st: &mut State) -> Result<()> {
                 readers: vec![],
                 cancelled: false,
                 deadline: None,
+                scratch_dir: None,
             },
         );
     }
@@ -273,6 +283,9 @@ impl Job {
         }
         self.process = None;
         self.readers.clear();
+        if let Some(dir) = self.scratch_dir.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
         self.log.finish(&mut self.info);
         let _ = self.save(db);
         false
@@ -338,7 +351,7 @@ impl Job {
         } = launch;
         let service = io_mode == "framed";
         let terminal = io_mode == "pty";
-        let use_os_sandbox = sandbox_spec.is_some_and(|spec| spec.mode.is_sandboxed());
+        let use_os_sandbox = sandbox_spec.is_some();
 
         // A singleton is local to its owning session. It never confers
         // authority on another session of the same origin.
@@ -355,7 +368,7 @@ impl Job {
                     !existing.access_revoked
                         && existing.info["state"] == "running"
                         && existing.launch_fingerprint == launch_fingerprint
-                        && (existing.info["sandboxMode"] == "sandbox") == use_os_sandbox,
+                        && (existing.info["localAccess"] == "sandbox") == use_os_sandbox,
                     "CONFLICT"
                 );
                 let mut reused = existing.info.clone();
@@ -413,11 +426,14 @@ impl Job {
             .map(PathBuf::from)
             .or_else(|| p["cwd"].as_str().map(PathBuf::from));
 
-        let actual_sandbox_mode = if use_os_sandbox {
-            "sandbox"
-        } else {
-            "unsandboxed"
-        };
+        let actual_local_access = if use_os_sandbox { "sandbox" } else { "global" };
+        let scratch_dir = sandbox_spec.and_then(|spec| {
+            if spec.app_dir.is_none() || spec.cache_dir.is_none() {
+                Some(spec.runtime_dir.clone())
+            } else {
+                None
+            }
+        });
 
         let req = SpawnRequest {
             executable: exe.clone(),
@@ -437,10 +453,15 @@ impl Job {
             terminal: master,
         } = process::spawn(
             req,
-            sandbox_spec.filter(|_| use_os_sandbox),
+            sandbox_spec,
             if terminal { Some(size(p)?) } else { None },
             service,
-        )?;
+        )
+        .inspect_err(|_| {
+            if let Some(dir) = &scratch_dir {
+                let _ = fs::remove_dir_all(dir);
+            }
+        })?;
         let frames = if terminal {
             readers.push(output::drain(output, &key, 2, updates.clone()));
             None
@@ -455,7 +476,7 @@ impl Job {
             )
         };
 
-        let mut info = json!({"id":key,"operation":op,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal,"io":io_mode,"sandboxMode":actual_sandbox_mode});
+        let mut info = json!({"id":key,"operation":op,"pid":pid,"startedAt":now(),"state":"running","lifetime":lifetime,"outputTruncated":false,"executable":exe,"terminal":terminal,"io":io_mode,"localAccess":actual_local_access});
         if use_shell {
             info["shell"] = p["shell"].clone();
         }
@@ -483,6 +504,7 @@ impl Job {
             deadline: p["timeoutMs"]
                 .as_u64()
                 .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms))),
+            scratch_dir,
         };
         if job.save(&st.db).is_err() {
             job.stop(true)?;

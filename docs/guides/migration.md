@@ -48,7 +48,7 @@ const configRef = rt.fs.child(projectDir.ref, "src/index.ts");
 - **正确模式**：使用极短命令行（< 400 字符）+ `stdin: "pipe"`，进程拉起后把完整脚本文本或 Base64 通过 `proc.write(...)` 从 stdin 喂入执行，并配合 `singletonKey` 在当前会话内复用常驻 worker。
 
 ### 第 4 步：尊重安全红线与用户控制权
-1. **不要试图绕过或引导关闭默认沙箱**：普通应用 95% 的场景用 `app` + `selection:*` + `artifact:*` + `network` 即可完全跑通；只有确实需要全盘宿主机访问（如桌面自动化 Computer Use 或系统级 CLI Agent）时，才在 UI 提示用户**自行**前往 Web# 管理中心手动切换无沙箱，并诚实展示降级说明。
+1. **优先在默认沙箱内完成功能，仅在确有必要时申请全局访问**：普通应用 95% 的场景用 `app`（按需申请工作目录）+ `selection:*`（目录选择即授权）+ `artifact:*` + `network` 即可完全跑通；只有确实需要全盘宿主机访问（如桌面自动化 Computer Use 或系统级 AI Agent）时，才在用户点击后调用 `rt.access.requestGlobal()` 申请敏感的「全局访问」权限，并在拒绝时诚实展示沙箱降级能力。
 2. **永远不要把敏感 API Key 写进 `localStorage`**：敏感密钥保留在内存或会话态中，或者使用 OAuth 令牌刷新机制。
 3. **支持无插件降级与特征检测**：先用 `rt.has("fs.open")` / `rt.has("artifact.ensure")` 检测能力，避免在能力受限平台（如移动端）直接崩溃。
 

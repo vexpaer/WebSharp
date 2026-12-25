@@ -47,8 +47,8 @@ for bin in websharp supervisor websharp-host; do
 done
 
 umask 077
-mkdir -p "${INSTALL_ROOT}/bin" "${INSTALL_ROOT}/config" "${INSTALL_ROOT}/state" "${INSTALL_ROOT}/spool"
-chmod 700 "${INSTALL_ROOT}" "${INSTALL_ROOT}/state" "${INSTALL_ROOT}/config"
+mkdir -p "${INSTALL_ROOT}/bin" "${INSTALL_ROOT}/config" "${INSTALL_ROOT}/state" "${INSTALL_ROOT}/spool" "${INSTALL_ROOT}/apps"
+chmod 700 "${INSTALL_ROOT}" "${INSTALL_ROOT}/state" "${INSTALL_ROOT}/config" "${INSTALL_ROOT}/apps"
 
 for bin in websharp supervisor websharp-host; do
   install -m 755 "${BIN_SRC}/${bin}" "${INSTALL_ROOT}/bin/${bin}"

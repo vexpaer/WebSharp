@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 icacls.exe $root /inheritance:r /grant:r "*$($sid):(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Cannot secure runtime directory' }
-foreach ($dir in 'bin','config','state','spool') { New-Item -ItemType Directory -Path "$root\$dir" | Out-Null }
+foreach ($dir in 'bin','config','state','spool','apps') { New-Item -ItemType Directory -Path "$root\$dir" | Out-Null }
 foreach ($exe in 'websharp','supervisor','websharp-host') { Copy-Item -LiteralPath "$PSScriptRoot\bin\$exe.exe" -Destination "$root\bin" }
 Copy-Item -LiteralPath "$PSScriptRoot\Start.ps1","$PSScriptRoot\Uninstall.ps1" -Destination $root
 $origin="chrome-extension://$($ExtensionId.ToLowerInvariant())/"

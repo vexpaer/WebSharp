@@ -8,20 +8,22 @@ import {
   Plus,
   LockKeyhole,
   ArrowUpRight,
+  HardDrive,
 } from "lucide-react";
 import { displaySite, grantKey } from "./site";
 import {
   categories,
   groups,
+  localAccessMeta,
   categoryName,
-  selectionLabel,
   type Category,
+  type PermissionGroup,
   type Translate,
 } from "./categories";
 import type {
   AppIdentity,
-  FileSelection,
   JobInfo,
+  LocalAccess,
   SystemSnapshot,
 } from "../web-sdk/types";
 
@@ -29,15 +31,15 @@ type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
 type Grant = {
   origin: string;
   mode: "basic" | "blocked" | "full";
-  sandboxMode?: "sandbox" | "unsandboxed";
+  localAccess?: LocalAccess;
   identity?: AppIdentity;
   lastOrigin?: string;
   rules?: Record<
     string,
     {
-      category: Category;
+      op?: string;
+      category: PermissionGroup;
       decision: string;
-      selection?: FileSelection;
       background?: boolean;
       destination?: string;
       method?: string;
@@ -49,7 +51,15 @@ export type Status = {
   snapshot: SystemSnapshot;
   version: string;
   origins: string[];
-  identities: Record<string, { location: string; identity?: AppIdentity }>;
+  identities: Record<
+    string,
+    {
+      location: string;
+      identity?: AppIdentity;
+      localAccess?: LocalAccess;
+      storageGranted?: boolean;
+    }
+  >;
   labels: Map<string, string>;
   grants: Grant[];
   selections: {
@@ -71,6 +81,14 @@ type Controls = {
 };
 export const running = (j: JobInfo) =>
   ["running", "stopping"].includes(j.state);
+const LOCAL_SCOPED_CATEGORIES: Category[] = [
+  "files",
+  "monitor",
+  "terminal",
+  "programs",
+];
+const LOCAL_TIERS: LocalAccess[] = ["none", "sandbox", "global"];
+
 // Index each snapshot once. Two open tabs can refer to different versions
 // of the same file. Identical copies have just one grant key.
 export function siteLabels({
@@ -117,11 +135,147 @@ function siteMode(mode: Grant["mode"], t: Translate) {
   if (mode === "blocked") return t("Blocked", "已阻止");
   return t("By permission", "按权限管理");
 }
+function localAccessLabel(level: LocalAccess, t: Translate, short = false) {
+  const tier = localAccessMeta.tiers[level];
+  const [en, zh] = short ? tier.short : tier.label;
+  return t(en, zh);
+}
 const hint = (t: Translate) =>
   t(
     "On lets a site ask. Off blocks access and clears choices.",
     "开启可按需申请，关闭将阻止访问并清除该类授权。",
   );
+
+function LocalAccessControl({
+  origin,
+  status,
+  t,
+  busy,
+  change,
+  compact,
+  inline,
+}: Controls & { origin: string; compact?: boolean; inline?: boolean }) {
+  const grant = status.grants.find((g) => g.origin === origin);
+  const mode = grant?.mode ?? "basic";
+  const persisted: LocalAccess = grant?.localAccess ?? "sandbox";
+  const live = status.identities[origin]?.localAccess;
+  const sessionGlobal = live === "global" && persisted !== "global";
+  const globalDenied = Object.values(grant?.rules ?? {}).some(
+    (r) => r.category === "localAccess" && r.decision === "deny",
+  );
+  const limited = limitedAccess(status, origin);
+  const activeJobs = status.jobs.filter((j) => j.origin === origin && running(j));
+
+  const chooseTier = (next: LocalAccess) => {
+    if (
+      (next === persisted &&
+        !(next === "sandbox" && (sessionGlobal || globalDenied))) ||
+      busy ||
+      mode === "blocked"
+    )
+      return;
+    if (next === "global") {
+      if (
+        !confirm(
+          siteLabel(origin, status) +
+            "\n\n" +
+            t(
+              "Enable Global access (disable sandbox)? This site will be able to access arbitrary files on your device, and approved programs or terminals will run with your full system privileges. Open pages will reconnect.",
+              "确定切换为「全局访问」并关闭沙箱隔离吗？此网站将可访问电脑上的任意文件，且已批准运行的程序和终端将使用你的完整系统权限。已打开的页面将断开重连。",
+            ),
+        )
+      )
+        return;
+      change("localAccess", { origin, localAccess: "global" });
+      return;
+    }
+    if (next === "none") {
+      const stop =
+        activeJobs.length > 0 &&
+        confirm(
+          siteLabel(origin, status) +
+            "\n\n" +
+            t(
+              "Also force stop this site's running tasks?",
+              "同时强制停止此网站正在运行的任务吗？",
+            ),
+        );
+      change("localAccess", { origin, localAccess: "none", stop });
+      return;
+    }
+    change("localAccess", { origin, localAccess: next });
+  };
+
+  return (
+    <div
+      className={
+        "local-access-card" +
+        (compact ? " compact" : "") +
+        (inline ? " inline" : "") +
+        (persisted === "global" || sessionGlobal ? " is-global" : "") +
+        (persisted === "none" ? " is-none" : "")
+      }
+    >
+      {!inline && (
+        <div className="local-access-head">
+          <span className="permission-icon local-access-icon">
+            <localAccessMeta.Icon size={compact ? 16 : 19} strokeWidth={1.8} />
+          </span>
+          <div className="grow">
+            <b>{t(localAccessMeta.title[0], localAccessMeta.title[1])}</b>
+            {!compact && (
+              <small>
+                {t(localAccessMeta.help[0], localAccessMeta.help[1])}
+              </small>
+            )}
+          </div>
+          {sessionGlobal && (
+            <span className="tier-pill warn">
+              {t("Session global", "本次会话全局")}
+            </span>
+          )}
+        </div>
+      )}
+      <div
+        className="local-access-options"
+        role="radiogroup"
+        aria-label={t("Local access", "本地访问权限")}
+      >
+        {LOCAL_TIERS.map((tier) => {
+          const checked = persisted === tier;
+          const disabled =
+            busy || mode === "blocked" || (limited && tier === "global");
+          const meta = localAccessMeta.tiers[tier];
+          return (
+            <button
+              key={tier}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              disabled={disabled}
+              className={
+                "local-access-option tier-" +
+                tier +
+                (checked ? " active" : "")
+              }
+              onClick={() => chooseTier(tier)}
+            >
+              <span className="radio-dot" aria-hidden="true" />
+              <span className="tier-copy">
+                <strong>
+                  {localAccessLabel(tier, t, compact || inline)}
+                </strong>
+                {!compact && !inline && (
+                  <small>{t(meta.help[0], meta.help[1])}</small>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 type RowProps = Controls & {
   origin: string;
@@ -145,6 +299,10 @@ function PermissionRow({
   const grant = status.grants.find((g) => g.origin === origin);
   const mode = grant?.mode ?? "basic";
   const managed = mode === "basic";
+  const localAccess: LocalAccess =
+    status.identities[origin]?.localAccess ?? grant?.localAccess ?? "sandbox";
+  const localBlocked =
+    localAccess === "none" && LOCAL_SCOPED_CATEGORIES.includes(group);
   const policy = grant?.policies?.[group] ?? "ask";
   const enabled = managed && policy !== "deny";
   const meta = categories[group];
@@ -155,6 +313,8 @@ function PermissionRow({
   );
   const allowed = rules.filter((r) => r.decision === "always").length;
   const denied = rules.length - allowed;
+  const sessionStorage =
+    group === "files" && !!status.identities[origin]?.storageGranted;
   const files =
     group === "files"
       ? status.selections.filter((x) => x.origin === origin)
@@ -176,12 +336,18 @@ function PermissionRow({
     change("policy", { origin, category: group, policy });
   const summary: string[] = [];
   if (!managed) summary.push(siteMode(mode, t));
+  else if (localBlocked)
+    summary.push(t("Blocked by Local access", "已由「禁止访问」拦截"));
   else if (!enabled) summary.push(t("Blocked", "已阻止"));
   else if (monitorBlocked)
     summary.push(t("Restricted by file settings", "受文件访问设置限制"));
   else {
     if (policy !== "ask" && "option" in meta)
       summary.push(t(meta.option[1], meta.option[2]));
+    if (group === "files" && localAccess === "global" && policy === "ask")
+      summary.push(t("Global scope", "全局访问范围"));
+    else if (group === "files" && sessionStorage && !allowed)
+      summary.push(t("Workspace active", "已分配工作目录"));
     if (allowed)
       summary.push(t(allowed + " allowed", "已允许 " + allowed + " 项"));
     if (denied) summary.push(t(denied + " denied", "已拒绝 " + denied + " 项"));
@@ -226,7 +392,13 @@ function PermissionRow({
             </span>
             <span className="grow">
               <b dir="auto">{title}</b>
-              <small className={jobs.length || files.length ? "accent" : ""}>
+              <small
+                className={
+                  !localBlocked && (jobs.length || files.length || sessionStorage)
+                    ? "accent"
+                    : ""
+                }
+              >
                 {summary.join(" · ")}
               </small>
             </span>
@@ -234,6 +406,14 @@ function PermissionRow({
           </summary>
           <div className="scope">
             <p>{t(meta.help[0], meta.help[1])}</p>
+            {localBlocked && (
+              <p>
+                {t(
+                  "Local access is set to No access. Switch to Sandboxed or Global access above (or pick a folder on the site) to use this capability.",
+                  "当前「本地访问权限」为禁止访问。切换为沙箱访问或全局访问（或在页面主动选择目录）后方可使用。",
+                )}
+              </p>
+            )}
             {!managed ? (
               <p>
                 {mode === "full"
@@ -282,12 +462,16 @@ function PermissionRow({
                   <p>{t(meta.effect[0], meta.effect[1])}</p>
                 )}
                 {rules.map(
-                  ({ selection, decision, destination, method }, i) =>
-                    (selection || destination) && (
+                  ({ op, decision, destination, method }, i) =>
+                    (op === "fs.storage.request" || destination) && (
                       <div className="scope-item" key={i}>
+                        {op === "fs.storage.request" && <HardDrive size={16} />}
                         <span className="grow" dir="ltr">
-                          {selection
-                            ? selectionLabel(selection, t)
+                          {op === "fs.storage.request"
+                            ? t(
+                                "Default sandbox workspace directory",
+                                "默认沙箱工作目录",
+                              )
                             : method === "POST"
                               ? t("Send to ", "发送至 ") + destination
                               : method === "GET" || !method
@@ -329,7 +513,10 @@ function PermissionRow({
                       : x.access === "create"
                         ? t("Create only", "仅新建")
                         : t("Read only", "只读")}{" "}
-                    · {t("This page", "仅本页")}
+                    ·{" "}
+                    {localAccess === "global"
+                      ? t("Workspace path", "指定路径")
+                      : t("Sandboxed · This page", "沙箱保护 · 仅本页")}
                   </small>
                 </div>
                 <button
@@ -419,8 +606,8 @@ function SitePermissions(
         siteLabel(origin, status) +
           "\n\n" +
           t(
-            "Allow full access for all pages on this site? They can use Web# without further prompts, even after restart. Sandbox settings stay unchanged.",
-            "允许整个网站完全访问吗？所有同源页面都能免确认使用 Web#，重启后仍有效。沙箱设置保持不变。",
+            "Allow full access for all pages on this site? They can use Web# without further prompts, even after restart. Local access boundary stays unchanged.",
+            "允许整个网站完全访问吗？所有同源页面都能免确认使用 Web#，重启后仍有效。本地访问权限边界保持不变。",
           ),
       )
     )
@@ -437,33 +624,9 @@ function SitePermissions(
       return;
     change("mode", { origin, mode: next });
   };
-  const sandboxMode = grant?.sandboxMode ?? "sandbox";
-  const setSandboxMode = (next: "sandbox" | "unsandboxed") => {
-    if (next === sandboxMode) return;
-    if (next === "unsandboxed") {
-      if (
-        !confirm(
-          siteLabel(origin, status) +
-            "\n\n" +
-            t(
-              "Step 1/2: Disable isolation? Programs will run with your system privileges and can access your files. For websites this applies to every page of the same origin.",
-              "确认 1/2：关闭沙箱后，程序将使用你的系统权限，可以访问你的本机文件。对于网站，此设置影响所有同源页面。",
-            ),
-        )
-      )
-        return;
-      if (
-        !confirm(
-          t(
-            "Step 2/2: Final confirmation — switch this app to Unsandboxed Mode and reconnect open pages?",
-            "确认 2/2：最终确认切换为「无沙箱模式」？当前已打开的页面将断开重连并应用新隔离级别。",
-          ),
-        )
-      )
-        return;
-    }
-    change("sandbox", { origin, sandboxMode: next });
-  };
+  const persistedAccess: LocalAccess = grant?.localAccess ?? "sandbox";
+  const effectiveAccess: LocalAccess =
+    status.identities[origin]?.localAccess ?? persistedAccess;
   const identity = identityFor(status, origin);
   const limited = limitedAccess(status, origin);
   const identityLabel =
@@ -477,10 +640,6 @@ function SitePermissions(
             )
           : t("Unsigned local file", "未签名本地文件")
         : "";
-  const sandboxLabel =
-    sandboxMode === "unsandboxed"
-      ? t("Unsandboxed", "无沙箱")
-      : t("OS Sandbox", "OS 沙箱");
   return (
     <section className="site-permissions">
       <div className="site-heading">
@@ -491,7 +650,9 @@ function SitePermissions(
               ? t("Connected", "已连接")
               : t("Website", "网站")}
             {identityLabel ? " · " + identityLabel : ""}
-            {mode !== "blocked" ? " · " + sandboxLabel : ""}
+            {mode !== "blocked"
+              ? " · " + localAccessLabel(effectiveAccess, t, true)
+              : ""}
             {mode !== "basic" ? " · " + siteMode(mode, t) : ""}
           </small>
         </span>
@@ -510,44 +671,7 @@ function SitePermissions(
           </select>
         )}
       </div>
-      {!compact && mode !== "blocked" && (
-        <div
-          className={
-            "sandbox-bar" +
-            (sandboxMode === "unsandboxed" ? " sandbox-unsandboxed" : "")
-          }
-        >
-          <span className="grow">
-            <b>{t("Execution isolation", "执行隔离")}</b>
-            <small>
-              {sandboxMode === "unsandboxed"
-                ? t(
-                    "Unsandboxed: full OS user privileges and root:'host' access enabled.",
-                    "无沙箱模式：已解除内核隔离，允许访问完整宿主路径与本机环境。",
-                  )
-                : t(
-                    "OS Sandbox (default): processes run isolated with access limited to app storage, selected items, and verified read-only artifacts.",
-                    "OS 沙箱（默认）：子进程由系统内核隔离，仅限应用目录、显式选取文件与只读校验包。",
-                  )}
-            </small>
-          </span>
-          <select
-            aria-label={t("Execution isolation", "执行隔离")}
-            value={sandboxMode}
-            disabled={busy}
-            onChange={(e) =>
-              setSandboxMode(e.target.value as "sandbox" | "unsandboxed")
-            }
-          >
-            <option value="sandbox">
-              {t("OS Sandbox (Default)", "OS 沙箱（默认）")}
-            </option>
-            <option value="unsandboxed" disabled={limited}>
-              {t("Unsandboxed (Full Trust)", "无沙箱（完全信任）")}
-            </option>
-          </select>
-        </div>
-      )}
+      {mode !== "blocked" && <LocalAccessControl {...props} />}
       {limited && (
         <p className="notice">
           {t(
@@ -571,18 +695,13 @@ function SitePermissions(
           <p>
             {mode === "full"
               ? t(
-                  "This site has full access, including running programs without confirmation.",
-                  "此网站拥有完全访问权限，可直接运行程序。",
+                  "This site has full access within its Local access boundary, including running programs without confirmation.",
+                  "此网站在当前「本地访问权限」边界内拥有完全访问权限，可直接运行程序。",
                 )
-              : mode === "blocked"
-                ? t(
-                    "This site cannot connect to your device.",
-                    "已阻止这个网站连接本机。",
-                  )
-                : t(
-                    "This site can only read one file.",
-                    "此网站只能读取单个文件。",
-                  )}
+              : t(
+                  "This site cannot connect to your device.",
+                  "已阻止这个网站连接本机。",
+                )}
           </p>
           <button disabled={busy} onClick={() => setMode("basic")}>
             {t("Manage by permission", "按权限管理")}
@@ -648,7 +767,7 @@ export { SitePermissions };
 export function Permissions(props: Controls & { initial: string }) {
   const { t, status, initial } = props;
   const [site, choose] = useState(initial);
-  const [group, pick] = useState<Category>("files");
+  const [group, pick] = useState<PermissionGroup>("localAccess");
   const [view, setView] = useState<"sites" | "categories">();
   const [search, find] = useState("");
   const sites = Array.from(
@@ -678,10 +797,12 @@ export function Permissions(props: Controls & { initial: string }) {
     setView("sites");
     find("");
   };
-  const meta = categories[group];
+  const sidebarGroups: PermissionGroup[] = ["localAccess", ...groups];
   const selectedSites = sites.filter((origin) =>
     status.origins.includes(origin),
   ).length;
+  const activeMeta =
+    group === "localAccess" ? localAccessMeta : categories[group];
   return (
     <div className="permissions">
       <aside>
@@ -697,8 +818,11 @@ export function Permissions(props: Controls & { initial: string }) {
           </button>
         </div>
         {byCategory ? (
-          groups.map((key) => {
-            const Icon = categories[key].Icon;
+          sidebarGroups.map((key) => {
+            const Icon =
+              key === "localAccess"
+                ? localAccessMeta.Icon
+                : categories[key].Icon;
             return (
               <button
                 key={key}
@@ -790,12 +914,36 @@ export function Permissions(props: Controls & { initial: string }) {
         <section className="category-view">
           <div className={"site-heading " + group}>
             <span className="permission-icon">
-              <meta.Icon size={22} />
+              <activeMeta.Icon size={22} />
             </span>
             <h2>{categoryName(group, t)}</h2>
           </div>
-          <p>{t(meta.help[0], meta.help[1])}</p>
-          {sites.length > 0 && (
+          <p>{t(activeMeta.help[0], activeMeta.help[1])}</p>
+          {sites.length > 0 && group === "localAccess" && (
+            <div className="permission-list">
+              {sites.map((origin) => (
+                <div className="permission localAccess-row" key={origin}>
+                  <div className="local-access-site-head">
+                    <span className="permission-icon">
+                      <Globe size={18} />
+                    </span>
+                    <b className="grow" dir="ltr">
+                      {siteLabel(origin, status)}
+                    </b>
+                    <button
+                      className="text-button"
+                      onClick={() => selectSite(origin)}
+                    >
+                      {t("All site permissions", "该网站的全部权限")}
+                      <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                  <LocalAccessControl origin={origin} inline {...props} />
+                </div>
+              ))}
+            </div>
+          )}
+          {sites.length > 0 && group !== "localAccess" && (
             <>
               <small className="policy-hint">{hint(t)}</small>
               <div className="permission-list">

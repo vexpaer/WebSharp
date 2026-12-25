@@ -7,46 +7,82 @@ import {
   FolderSearch,
   Clock3,
   Globe,
+  Shield,
 } from "lucide-react";
-import type { FileSelection } from "../web-sdk/types";
 
 export type Translate = (en: string, zh: string) => string;
+
+export const localAccessMeta = {
+  Icon: Shield,
+  title: ["Local access", "本地访问权限"],
+  help: [
+    "Sets the shared boundary for both file operations and program execution. Sandboxed mode is the default; choosing a folder from No access enters Sandboxed mode automatically.",
+    "统一约束文件操作与程序运行的本地边界。默认处于沙箱模式；无权限状态下主动选择目录将直接进入沙箱模式。",
+  ],
+  tiers: {
+    none: {
+      label: ["No access", "禁止访问"],
+      short: ["No access", "禁止访问"],
+      help: [
+        "No workspace directory, file access, or local program execution. Picking a folder enters Sandboxed mode.",
+        "不分配工作目录，禁止访问文件和运行程序（选择目录可直接进入沙箱）。",
+      ],
+    },
+    sandbox: {
+      label: ["Sandboxed (Recommended)", "沙箱访问（推荐）"],
+      short: ["Sandboxed", "沙箱访问"],
+      help: [
+        "Files and programs stay confined to the approved workspace folder and user-selected folders.",
+        "文件操作与程序运行均严格限制在专属工作目录与已选目录内。",
+      ],
+    },
+    global: {
+      label: ["Global access ⚠️", "全局访问 ⚠️"],
+      short: ["Global ⚠️", "全局访问 ⚠️"],
+      help: [
+        "Sensitive permission: disables the sandbox so the site can access arbitrary files and run programs with your full system privileges.",
+        "敏感权限：关闭沙箱隔离，允许访问任意本地文件并以你的完整系统权限运行程序。",
+      ],
+    },
+  },
+} as const;
+
 export const categories = {
   files: {
     Icon: FolderOpen,
     title: ["Files and folders", "文件与文件夹"],
     help: [
-      "The site asks before you choose. Always remembers the access you allow. You still choose each item for the current page.",
-      "先确认网站能做什么，再选择文件或文件夹。「始终允许」只记住访问方式，每次仍由你选择，范围仅对当前页面有效。",
+      "Default sandbox workspace storage requires your approval before creation. Choosing a folder via the picker grants access to that folder directly without an extra prompt.",
+      "默认沙箱工作目录需经你批准才会分配。通过目录选择器主动选择文件夹时，选择即授权，无需二次确认。",
     ],
     option: ["selected", "Only selected items", "仅限所选项目"],
     effect: [
-      "Ask before the first selection. Block requests for other paths, monitoring, moving and deleting.",
-      "首次选择前仍会询问。拦截其他路径、监视、移动和删除请求。",
+      "Only user-selected files and folders are accessible. Blocks default workspace storage and monitoring.",
+      "仅允许访问用户主动选择的文件或目录，拦截默认工作目录与文件监控。",
     ],
   },
   monitor: {
     Icon: FolderSearch,
     title: ["File monitoring", "文件活动监控"],
     help: [
-      "Receive file names when items change. File access must be on and set to Ask when needed. Blocking stops active watches.",
-      "文件发生变化时，网站能收到文件名。需要开启「文件与文件夹」并设为「按需询问」。关闭监控会停止现有监听。",
+      "Receive file names when items change inside allowed locations. Requires local access and Files and folders set to Ask when needed.",
+      "文件发生变化时，网站能收到文件名。需要允许本地访问并将「文件与文件夹」设为「按需询问」。关闭监控会停止现有监听。",
     ],
   },
   terminal: {
     Icon: SquareTerminal,
     title: ["Terminal", "终端"],
     help: [
-      "A terminal follows the site’s isolation settings. You can remember a terminal. Single commands ask each time.",
-      "终端受当前站点的隔离设置约束。交互终端可记住授权，单条命令每次询问。",
+      "Controls whether this site can open terminals or run shell commands. Where they can run and what files they can touch is governed by Local access.",
+      "独立控制网站能否使用终端或运行命令；终端能在哪里运行、能影响哪些资源由「本地访问权限」决定。",
     ],
   },
   programs: {
     Icon: AppWindow,
     title: ["Run applications", "运行应用程序"],
     help: [
-      "Each launch requires approval. Outside the sandbox, programs run with your system privileges.",
-      "本机程序和服务每次启动都需同意。关闭沙箱后，程序将使用你的系统权限。",
+      "Controls whether this site can launch native programs or services. Their isolation boundary is governed by Local access.",
+      "独立控制网站能否启动本机程序或服务；程序运行的沙箱边界由「本地访问权限」决定。",
     ],
   },
   background: {
@@ -93,27 +129,13 @@ export const categories = {
   },
 } as const;
 export type Category = keyof typeof categories;
+export type PermissionGroup = Category | "localAccess";
 export const groups = Object.keys(categories) as Category[];
-export function categoryName(group: Category, t: Translate) {
+export function categoryName(group: PermissionGroup, t: Translate) {
+  if (group === "localAccess") {
+    const [en, zh] = localAccessMeta.title;
+    return t(en, zh);
+  }
   const [en, zh] = categories[group].title;
   return t(en, zh);
-}
-
-// Use the same scope names in the trusted prompt and the permission center.
-export function selectionLabel({ kind, access }: FileSelection, t: Translate) {
-  if (access === "create")
-    return t("Create files in a folder you choose", "在所选文件夹中新建文件");
-  if (kind === "directory")
-    return access === "readwrite"
-      ? t(
-          "Read and edit files in the selected folder and subfolders",
-          "读写所选文件夹和子文件夹中的文件",
-        )
-      : t(
-          "Read files in the selected folder and subfolders",
-          "读取所选文件夹和子文件夹中的文件",
-        );
-  return access === "readwrite"
-    ? t("Read and edit selected files", "读取和编辑所选文件")
-    : t("Read selected files", "读取所选文件");
 }

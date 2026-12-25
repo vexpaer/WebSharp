@@ -3,8 +3,8 @@
 use crate::{
     artifact::{self, ArtifactRequest, DEFAULT_MAX_STORE_BYTES},
     handles::{HandleStore, OpenMode},
-    pathref::{resolve_virtual, PathRef, PathRoot},
-    platform::SandboxMode,
+    pathref::{app_storage_dir, resolve_virtual, PathRef, PathRoot},
+    platform::LocalAccess,
     protocol_version,
 };
 use anyhow::{bail, ensure, Result};
@@ -147,7 +147,7 @@ impl MobileRuntime {
                 "runtimeVersion": env!("CARGO_PKG_VERSION"),
                 "platform": self.platform.as_str(),
                 "mode": "basic",
-                "sandboxMode": SandboxMode::Sandbox.as_str(),
+                "localAccess": LocalAccess::Sandbox.as_str(),
                 "identity": { "mode": "https" },
                 "capabilities": caps,
             })),
@@ -191,7 +191,7 @@ impl MobileRuntime {
                 Ok(json!({
                     "origin": sess.origin,
                     "mode": "basic",
-                    "sandboxMode": SandboxMode::Sandbox.as_str(),
+                    "localAccess": LocalAccess::Sandbox.as_str(),
                     "protocolVersion": protocol_version(),
                     "runtimeVersion": env!("CARGO_PKG_VERSION"),
                     "platform": self.platform.as_str(),
@@ -199,8 +199,8 @@ impl MobileRuntime {
                     "capabilities": caps,
                 }))
             }
-            "fs.stat" | "fs.list" | "fs.mkdir" | "fs.remove" | "fs.open" | "fs.readAt"
-            | "fs.writeAt" | "fs.close" | "artifact.ensure" | "artifact.remove"
+            "fs.storage.request" | "fs.stat" | "fs.list" | "fs.mkdir" | "fs.remove" | "fs.open"
+            | "fs.readAt" | "fs.writeAt" | "fs.close" | "artifact.ensure" | "artifact.remove"
             | "artifact.list" => {
                 let sid = request["sessionId"]
                     .as_str()
@@ -214,6 +214,15 @@ impl MobileRuntime {
                     (sess.app_key.clone(), Arc::downgrade(&sess._scope))
                 };
                 match op {
+                    "fs.storage.request" => {
+                        let app_dir = app_storage_dir(&self.home, &app_key, "data")?;
+                        let _ = app_storage_dir(&self.home, &app_key, "cache")?;
+                        Ok(json!({
+                            "ref": { "root": "app", "path": "" },
+                            "cacheRef": { "root": "cache", "path": "" },
+                            "displayPath": app_dir,
+                        }))
+                    }
                     "fs.stat" => {
                         let path = self.resolve_ref(&app_key, &params["ref"], false)?;
                         stat_entry(&path)
@@ -442,7 +451,7 @@ mod tests {
         );
         assert_eq!(probe_ios["ok"], true);
         assert_eq!(probe_ios["result"]["platform"], "ios");
-        assert_eq!(probe_ios["result"]["sandboxMode"], "sandbox");
+        assert_eq!(probe_ios["result"]["localAccess"], "sandbox");
         let caps: Vec<&str> = probe_ios["result"]["capabilities"]
             .as_array()
             .unwrap()
@@ -450,6 +459,7 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert!(caps.contains(&"fs.open"));
+        assert!(caps.contains(&"fs.storage.request"));
         assert!(!caps.contains(&"proc.start"));
         assert!(!caps.contains(&"artifact.ensure"));
 
@@ -459,6 +469,7 @@ mod tests {
             "fs.move",
             "job.list",
             "terminal.open",
+            "access.global.request",
         ] {
             assert!(!caps.contains(&unsupported));
         }
@@ -470,6 +481,14 @@ mod tests {
             &json!({"v": protocol_version(), "id": "o1", "op": "session.open", "params": {}}),
         );
         let sid = open["result"].as_str().unwrap().to_owned();
+
+        let storage = android.handle_request(
+            "https://app.example",
+            &json!({"v": protocol_version(), "id": "s1", "op": "fs.storage.request", "sessionId": sid, "params": {}}),
+        );
+        assert_eq!(storage["ok"], true);
+        assert_eq!(storage["result"]["ref"]["root"], "app");
+        assert_eq!(storage["result"]["cacheRef"]["root"], "cache");
 
         let foreign_close = android.handle_request(
             "https://other.example",

@@ -43,7 +43,7 @@ export interface ShellOptions
   command: string;
   distribution?: string; // optional WSL distro
 }
-export type SandboxMode = "sandbox" | "unsandboxed";
+export type LocalAccess = "none" | "sandbox" | "global";
 export type ArtifactFormat = "raw" | "zip";
 export interface ArtifactEnsureOptions {
   url: string | URL;
@@ -95,7 +95,7 @@ export interface JobInfo {
   lifetime: Lifetime;
   outputTruncated: boolean;
   io?: ProcIo;
-  sandboxMode: SandboxMode;
+  localAccess: Exclude<LocalAccess, "none">;
   singletonKey?: string;
   reused?: boolean;
   protocol?: ServiceLaunch["protocol"];
@@ -147,6 +147,16 @@ export interface PathRef {
 export interface SelectedPath {
   readonly ref: PathRef;
   readonly displayPath: string;
+  readonly localAccess?: LocalAccess;
+}
+export interface WorkspaceStorage {
+  readonly ref: PathRef;
+  readonly cacheRef: PathRef;
+  readonly displayPath: string;
+}
+export interface GlobalAccessResult {
+  readonly localAccess: LocalAccess;
+  readonly capabilities: string[];
 }
 export type FileOpenMode = "read" | "readwrite" | "create" | "truncate";
 export interface FileHandle {
@@ -219,8 +229,10 @@ export type AppIdentity =
 export interface SessionInfo {
   origin: string;
   mode: "full" | "basic";
-  /** OS kernel isolation level (`"sandbox"` by default; only toggleable in Dashboard). */
-  sandboxMode?: SandboxMode;
+  /** Unified 3-tier local access boundary (`"none"` | `"sandbox"` | `"global"`). Default is `"sandbox"`. */
+  localAccess?: LocalAccess;
+  /** Whether the site's default sandbox workspace (`app` & `cache`) is currently authorized. */
+  storageGranted?: boolean;
   /** Operations implemented by the runtime. Each request still needs authorization. */
   capabilities: string[];
   protocolVersion?: number;
@@ -237,7 +249,7 @@ export interface ProbeResult {
   runtimeVersion?: string;
   platform?: string;
   mode?: "full" | "basic" | "blocked";
-  sandboxMode?: SandboxMode;
+  localAccess?: LocalAccess;
   identity?: AppIdentity;
   capabilities?: string[];
   reason?: string;
@@ -260,6 +272,11 @@ export interface Session {
     listener: (payload: SessionEventMap[K]) => void,
   ): () => void;
   disconnect(): Promise<void>;
+  /** Unified local access boundary requests. */
+  access: {
+    /** Request sensitive global (unsandboxed) local access. Requires a user gesture and explicit user approval. */
+    requestGlobal(call?: CallOptions): Promise<GlobalAccessResult>;
+  };
   network: {
     /** Native HTTPS or loopback HTTP with streaming bodies, safe headers, and controlled redirects. */
     fetch(url: string | URL, options?: NetworkOptions): Promise<Response>;
@@ -304,7 +321,9 @@ export interface Session {
     forget(id: string): Promise<void>;
   };
   fs: {
-    /** Ask for access, then let the user pick a local item for this page. */
+    /** Request allocation and access to the site's default sandbox workspace (`app` & `cache`). */
+    requestStorage(call?: CallOptions): Promise<WorkspaceStorage>;
+    /** Let the user pick a local folder or file (selection itself authorizes access; from `none`, enters `sandbox`). */
     select(options: FileSelection): Promise<SelectedPath>;
     /** Build a portable child `PathRef` relative to a virtual or picked root. */
     child(parent: PathRef, relativePath: string): PathRef;

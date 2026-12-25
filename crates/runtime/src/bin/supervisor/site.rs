@@ -45,7 +45,7 @@ impl Site {
     pub fn resolve(q: &V) -> Result<Option<Self>> {
         let session = match s(q, "op")? {
             "session.probe" | "session.open" => true,
-            "grant.policy" | "grant.approve" | "grant.sandbox" | "grant.release"
+            "grant.policy" | "grant.approve" | "grant.localAccess" | "grant.release"
             | "grant.revoke" => false,
             _ => return Ok(None),
         };
@@ -107,7 +107,7 @@ impl Site {
     }
 
     // A location can suggest an old permission set for explicit review. It
-    // must never select another app's storage, jobs, Full Access or sandbox.
+    // must never select another app's storage, jobs, Full Access or global access.
     pub fn prior_key(&self, st: &State, prefix: &str) -> Option<String> {
         if self.identity["mode"] != "unverified" {
             return None;
@@ -140,6 +140,9 @@ impl Site {
             .max_by_key(|g| g["createdAt"].as_str())?;
         self.identity["contentChanged"] = true.into();
         let mut only = json!({"origin":self.key,"mode":if prior["mode"]=="blocked"{"blocked"}else{"basic"},"createdAt":now()});
+        if prior["localAccess"] == "none" {
+            only["localAccess"] = "none".into();
+        }
         for field in ["rules", "policies"] {
             if let Some(entries) = prior[field].as_object() {
                 for (key, v) in entries {
@@ -149,7 +152,11 @@ impl Site {
                 }
             }
         }
-        if only["mode"] != "blocked" && only["rules"].is_null() && only["policies"].is_null() {
+        if only["mode"] != "blocked"
+            && only["localAccess"] != "none"
+            && only["rules"].is_null()
+            && only["policies"].is_null()
+        {
             return None;
         }
         stamp(&mut only, &self.identity, &self.location);

@@ -330,8 +330,12 @@ fn profile_dir(parent: &Path, name: &str) -> Result<PathBuf> {
 }
 
 fn build_env_block(spec: &SandboxSpec, req: &SpawnRequest) -> Result<Vec<u16>> {
-    let cache = long_path(&spec.cache_dir)?;
-    let home = profile_dir(&long_path(&spec.app_dir)?, "home")?;
+    let home_base = spec.app_dir.as_deref().unwrap_or(&spec.runtime_dir);
+    let cache_base = spec.cache_dir.as_deref().unwrap_or(&spec.runtime_dir);
+    fs::create_dir_all(home_base)?;
+    fs::create_dir_all(cache_base)?;
+    let cache = long_path(cache_base)?;
+    let home = profile_dir(&long_path(home_base)?, "home")?;
     let roaming = profile_dir(&home, "AppData")?;
     let local = profile_dir(&cache, "LocalAppData")?;
     // Windows rewrites LOCALAPPDATA and TEMP for lowbox tokens at startup.
@@ -423,6 +427,9 @@ impl WindowsSandbox {
         req: &SpawnRequest,
         terminal: Option<(u16, u16)>,
     ) -> Result<(SandboxedProcess, Option<Console>)> {
+        if spec.app_dir.is_none() || spec.cache_dir.is_none() {
+            fs::create_dir_all(&spec.runtime_dir)?;
+        }
         let sid = ensure_app_container_sid(&spec.container_name())?;
         for grant in spec.effective_grants() {
             grant_sid_access(&grant.path, sid.0, grant.writable)?;
@@ -431,7 +438,12 @@ impl WindowsSandbox {
         // Grant read+execute on the executable's parent directory if it lives inside artifacts/app,
         // or on the executable file itself so AppContainer can load the image.
         if let Some(parent) = req.executable.parent() {
-            if parent.starts_with(&spec.artifacts_dir) || parent.starts_with(&spec.app_dir) {
+            if parent.starts_with(&spec.artifacts_dir)
+                || spec
+                    .app_dir
+                    .as_deref()
+                    .is_some_and(|dir| parent.starts_with(dir))
+            {
                 grant_sid_access(parent, sid.0, false)?;
             }
         }

@@ -92,7 +92,7 @@ editorEl.addEventListener("input", () => {
 void probe().then((p) => {
   if (!session) {
     statusEl.textContent = p.available
-      ? `Web# ready (${p.sandboxMode ?? "sandbox"})`
+      ? `Web# ready (${p.localAccess ?? "sandbox"})`
       : "Pure Browser Mode (Web# not connected)";
   }
 });
@@ -113,7 +113,7 @@ autoConnect((rt, mode) => {
     .info()
     .then((info) => {
       statusEl.className = "pill ok";
-      statusEl.textContent = `Connected · ${mode} · ${info.sandboxMode ?? "sandbox"}`;
+      statusEl.textContent = `Connected · ${mode} · ${info.localAccess ?? "sandbox"}`;
       log(
         `Connected (${info.platform ?? "unknown"}, ${info.capabilities.length} capabilities).`,
       );
@@ -135,7 +135,7 @@ btnConnect.addEventListener("click", async () => {
       syncButtons();
       const info = await session.info();
       statusEl.className = "pill ok";
-      statusEl.textContent = `Connected · ${info.mode} · ${info.sandboxMode ?? "sandbox"}`;
+      statusEl.textContent = `Connected · ${info.mode} · ${info.localAccess ?? "sandbox"}`;
       log("Connected manually.");
     }
   } catch (e) {

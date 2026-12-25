@@ -1,6 +1,6 @@
 # Web# (WebSharp)
 
-> Web# lets HTTPS sites and local HTML apps request native capabilities. The SDK, extension and desktop runtime use control protocol v3 and PB2. Mobile support is limited to the subset advertised by the Rust mobile core.
+> Web# lets HTTPS sites and local HTML apps request native capabilities. The SDK, extension and desktop runtime use control protocol v4 and PB2. Mobile support is limited to the subset advertised by the Rust mobile core.
 
 ## Core Documentation
 - [DEVELOPMENT.md](DEVELOPMENT.md) defines engineering rules and review criteria for contributors.

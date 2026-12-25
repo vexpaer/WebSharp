@@ -104,8 +104,12 @@ try {
   const unknown = await open(url(a));
   const info = ok(await unknown.invoke("session.info"));
   assert.equal(info.identity.mode, "unverified");
-  assert.equal(info.sandboxMode, "sandbox");
+  assert.equal(info.localAccess, "sandbox");
   assert.equal(info.grantOrigin, url(a));
+  assert.equal(
+    (await unknown.invoke("access.global.request")).error.code,
+    "DENIED",
+  );
   const suspect = (await unknown.inspect()).error;
   assert.equal(suspect.code, "IDENTITY_REVIEW_REQUIRED");
   ok(await unknown.choice("keep", suspect.revision));
@@ -117,6 +121,10 @@ try {
   writeFileSync(b, "<script src = './lib.js'></script>");
   sign(b);
   const external = await open(url(b));
+  assert.equal(
+    (await external.invoke("access.global.request")).error.code,
+    "DENIED",
+  );
   const ask = (await external.inspect()).error;
   assert.equal(ask.canRemember, false);
   assert.equal(ask.identity.hasExternalScripts, true);

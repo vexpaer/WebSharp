@@ -490,7 +490,7 @@ mod linux_app {
         }
 
         pub(crate) fn install_all(&self, login_autostart: bool, idle_sleep: bool) -> Result<()> {
-            for sub in ["bin", "config", "state", "spool", "extensions"] {
+            for sub in ["bin", "config", "state", "spool", "extensions", "apps"] {
                 fs::create_dir_all(self.root_dir.join(sub))?;
             }
             let _ = fs::set_permissions(&self.root_dir, fs::Permissions::from_mode(0o700));
@@ -500,6 +500,10 @@ mod linux_app {
             );
             let _ = fs::set_permissions(
                 self.root_dir.join("config"),
+                fs::Permissions::from_mode(0o700),
+            );
+            let _ = fs::set_permissions(
+                self.root_dir.join("apps"),
                 fs::Permissions::from_mode(0o700),
             );
 
