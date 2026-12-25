@@ -514,7 +514,8 @@ try {
     (await after.call("terminal.open", open, { sessionId })).error.code,
     "PERMISSION_REQUIRED",
   );
-  ok(await admin.call("grant.localAccess", { localAccess: "none" }, a));
+  ok(await after.call("grant.localAccess", { localAccess: "none" }, a));
+  sessionId = ok(await after.call("session.open", {}, a));
   assert.equal(
     (await after.call("fs.storage.request", {}, { sessionId })).error.code,
     "DENIED",
@@ -527,7 +528,8 @@ try {
     (await after.call("access.global.request", {}, { sessionId })).error.code,
     "DENIED",
   );
-  ok(await admin.call("grant.localAccess", { localAccess: "sandbox" }, a));
+  ok(await after.call("grant.localAccess", { localAccess: "sandbox" }, a));
+  sessionId = ok(await after.call("session.open", {}, a));
   const globalAsk = await after.call("access.global.request", {}, { sessionId });
   assert.equal(globalAsk.error.code, "PERMISSION_REQUIRED");
   assert.equal(globalAsk.error.sensitive, true);

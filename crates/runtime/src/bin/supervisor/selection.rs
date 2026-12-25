@@ -181,7 +181,7 @@ impl Selection {
                         p["mode"].as_str(),
                         Some("create" | "readwrite" | "truncate" | "append")
                     ));
-            if !(may_not_exist && !path.exists()) {
+            if !may_not_exist || path.exists() {
                 let (handle, info) = inspect(path)?;
                 if !info.is_dir {
                     ensure!(info.nlink == 1, "DENIED");

@@ -218,7 +218,7 @@ document.getElementById("send").onclick = async () => {
               .document.querySelectorAll("main.consent p.warning").length === 1,
         ),
       );
-      assert.match(text, /Only this time[\s\S]*Always[\s\S]*Deny/);
+      assert.match(text, /(?:Only this time|This session)[\s\S]*Always[\s\S]*Deny/);
       assert.doesNotMatch(text, /Free download/);
       assert.notEqual(
         await ui.evaluate(
@@ -449,6 +449,9 @@ document.getElementById("send").onclick = async () => {
   console.log("PASS settings full access, downgrade and category reset");
   const output = join(rt.root, "本地文件.txt");
   await enableGlobal(origin);
+  await app.waitForTimeout(300);
+  await connected();
+  await sdk();
   await app.evaluate(async (path) => {
     const writer = (
       await window.rt.fs.write({ root: "host", path }, { mode: "create" })
@@ -908,7 +911,7 @@ document.getElementById("send").onclick = async () => {
   await askGlobal("DENIED");
   await openSite(secondSite);
   await askGlobal("CANCELLED", "dismiss", globalTitle, secondSite);
-  await askGlobal("GLOBAL:global", "Only this time", globalTitle, secondSite);
+  await askGlobal("GLOBAL:global", "This session", globalTitle, secondSite);
   assert.equal(
     await site.evaluate(async () => (await window.rt.info()).localAccess),
     "global",
@@ -918,7 +921,9 @@ document.getElementById("send").onclick = async () => {
   await input.fill("https://" + first);
   await input.press("Enter");
   await ui.getByRole("heading", { name: first }).waitFor();
-  await ui.getByRole("radio", { name: /No access/ }).click();
+  const noneRadio = ui.getByRole("radio", { name: /No access/ });
+  await noneRadio.click();
+  await ui.locator("[role=radio][aria-checked=true]", { hasText: /No access/ }).waitFor();
   await site.bringToFront();
   await openSite(first);
   assert.equal(
@@ -927,7 +932,9 @@ document.getElementById("send").onclick = async () => {
   );
   await ui.bringToFront();
   await ui.getByRole("radio", { name: /Sandboxed/ }).click();
+  await ui.locator("[role=radio][aria-checked=true]", { hasText: /Sandboxed/ }).waitFor();
   await site.bringToFront();
+  await openSite(first);
   await askGlobal("CANCELLED", "dismiss", globalTitle, first);
   console.log(
     "PASS sensitive global access prompt, verified origins, cancel, remembered denial, 3-tier radio control and isolation",
