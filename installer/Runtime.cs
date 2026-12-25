@@ -16,7 +16,7 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.3";
+    internal const string Version = "0.1.4";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
@@ -30,10 +30,18 @@ internal sealed class Runtime {
     static readonly bool IsZh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
     static string L(string zh, string en) { return IsZh ? zh : en; }
 
-    readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     readonly string root;
     readonly bool sandbox;
+    internal string BrowserProfileBaseOverride;
     internal readonly Dictionary<string, string> Registrations = new Dictionary<string, string>();
+    readonly Dictionary<string, ProfileCacheEntry> profileCache = new Dictionary<string, ProfileCacheEntry>(StringComparer.OrdinalIgnoreCase);
+
+    sealed class ProfileCacheEntry {
+        internal DateTime LastWriteUtc;
+        internal long Length;
+        internal Map Parsed;
+    }
 
     internal Runtime(string directory, bool test) {
         root = directory;
@@ -58,8 +66,27 @@ internal sealed class Runtime {
         }
     }
 
+    internal string[] MissingCoreFiles() {
+        var missing = new List<string>();
+        if (!File.Exists(Config("install"))) missing.Add(@"config\install.json");
+        if (!File.Exists(Bin("supervisor"))) missing.Add(@"bin\supervisor.exe");
+        if (!File.Exists(Bin("websharp"))) missing.Add(@"bin\websharp.exe");
+        if (!File.Exists(Bin("websharp-host"))) missing.Add(@"bin\websharp-host.exe");
+        return missing.ToArray();
+    }
+
+    internal bool HasAnyBinary {
+        get {
+            return File.Exists(Bin("supervisor")) || File.Exists(Bin("websharp")) || File.Exists(Bin("websharp-host"));
+        }
+    }
+
     internal bool IsInstalled {
-        get { return File.Exists(Config("install")) && File.Exists(Bin("supervisor")); }
+        get { return MissingCoreFiles().Length == 0; }
+    }
+
+    internal bool IsCorrupted {
+        get { return !IsInstalled && (HasAnyBinary || IsSupervisorRunning()); }
     }
 
     internal static string FindBrowserExe(string browser) {
@@ -218,20 +245,50 @@ internal sealed class Runtime {
         var exe = Bin("supervisor");
         Guard(exe);
         if (!File.Exists(exe) || File.ReadAllBytes(exe).SequenceEqual(replacement)) return;
-        StopSupervisor();
+        StopSupervisor(true);
     }
 
     internal void StopSupervisor() {
+        StopSupervisor(true);
+    }
+
+    internal void StopSupervisor(bool allowForceIfBroken) {
         var exe = Bin("supervisor");
         Guard(exe);
         using (var running = FindRunningSupervisor()) {
             if (running == null) return;
             var cli = Bin("websharp");
             Guard(cli);
-            var info = new ProcessStartInfo(cli, "shutdown --json") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            if (!File.Exists(cli)) {
+                if (!allowForceIfBroken)
+                    throw new IOException(L("缺少 bin\\websharp.exe，请点击“修复”重新安装。", "Missing bin\\websharp.exe. Click Repair to reinstall."));
+                try { running.Kill(); running.WaitForExit(5000); } catch { }
+                return;
+            }
+            var info = new ProcessStartInfo(cli, "shutdown --json") {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
             using (var p = Process.Start(info)) {
-                if (!p.WaitForExit(5000) || p.ExitCode != 0 || !running.WaitForExit(5000))
+                string output = p.StandardOutput.ReadToEnd();
+                bool exited = p.WaitForExit(5000);
+                if (exited && p.ExitCode == 0 && running.WaitForExit(5000)) return;
+                string errCode = "";
+                try {
+                    var parsed = json.Deserialize<Map>(output);
+                    if (parsed != null && parsed.ContainsKey("error") && parsed["error"] is string)
+                        errCode = (string)parsed["error"];
+                } catch { }
+                if (String.Equals(errCode, "BUSY", StringComparison.OrdinalIgnoreCase))
                     throw new IOException(L("当前服务仍在使用。请先断开网页连接并等待本机任务完成。", "Web# runtime is still in use. Disconnect open web sessions and wait for tasks to finish."));
+                if (allowForceIfBroken && (String.Equals(errCode, "VERSION_MISMATCH", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(errCode, "NOT_CONNECTED", StringComparison.OrdinalIgnoreCase) || String.IsNullOrEmpty(errCode))) {
+                    try { running.Kill(); running.WaitForExit(5000); } catch { }
+                    if (running.HasExited) return;
+                }
+                throw new IOException(L("当前服务仍在使用。请先断开网页连接并等待本机任务完成。", "Web# runtime is still in use. Disconnect open web sessions and wait for tasks to finish."));
             }
         }
     }
@@ -425,6 +482,10 @@ internal sealed class Runtime {
             }
             foreach (var exe in new[] { "supervisor", "websharp-host", "websharp" })
                 Save(Bin(exe), Bytes(zip.GetEntry("bin/" + exe + ".exe")));
+            var obsoleteBackend = Bin("websharp-backend");
+            if (File.Exists(obsoleteBackend)) {
+                try { Guard(obsoleteBackend); File.Delete(obsoleteBackend); } catch { }
+            }
             foreach (var script in new[] { "Start.ps1", "Uninstall.ps1" })
                 Save(Path.Combine(root, script), Bytes(zip.GetEntry(script)));
         }
@@ -480,15 +541,13 @@ internal sealed class Runtime {
                 Guard(dest); Directory.CreateDirectory(dest);
                 if (b == "Firefox") continue;
                 ids[b] = "chrome-extension://" + Id(keys[b]) + "/";
-                if (!File.Exists(Path.Combine(dest, "manifest.json"))) {
-                    foreach (var entry in zip.Entries.Where(x => x.FullName.StartsWith("extension/") && x.Name != "")) {
-                        var bytes = Bytes(entry);
-                        if (entry.Name == "manifest.json") {
-                            var manifest = json.Deserialize<Map>(Encoding.UTF8.GetString(bytes));
-                            manifest["key"] = keys[b];
-                            SaveJson(Path.Combine(dest, entry.Name), manifest);
-                        } else Save(Path.Combine(dest, entry.Name), bytes);
-                    }
+                foreach (var entry in zip.Entries.Where(x => x.FullName.StartsWith("extension/") && x.Name != "")) {
+                    var bytes = Bytes(entry);
+                    if (entry.Name == "manifest.json") {
+                        var manifest = json.Deserialize<Map>(Encoding.UTF8.GetString(bytes));
+                        manifest["key"] = keys[b];
+                        SaveJson(Path.Combine(dest, entry.Name), manifest);
+                    } else Save(Path.Combine(dest, entry.Name), bytes);
                 }
             }
         }
@@ -608,7 +667,12 @@ internal sealed class Runtime {
     }
 
     internal void Start() {
+        var missing = MissingCoreFiles();
+        if (missing.Length > 0)
+            throw new IOException(L("安装文件不完整（缺少 ", "Incomplete installation (missing ") + String.Join(", ", missing) + L("），请点击“修复”重新安装。", "). Click Repair to reinstall."));
         if (Doctor()) return;
+        // If an incompatible older supervisor is holding the pipe, stop it before starting.
+        if (IsSupervisorRunning()) StopSupervisor(true);
         // The background runtime must not keep the launcher's standard handles open.
         using (Process.Start(new ProcessStartInfo(Bin("supervisor")) {
             UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden,
@@ -622,8 +686,28 @@ internal sealed class Runtime {
     }
 
     internal void Restart() {
-        StopSupervisor();
+        var missing = MissingCoreFiles();
+        if (missing.Length > 0)
+            throw new IOException(L("安装文件不完整（缺少 ", "Incomplete installation (missing ") + String.Join(", ", missing) + L("），请点击“修复”重新安装。", "). Click Repair to reinstall."));
+        StopSupervisor(true);
         Start();
+    }
+
+    static void DeleteWithRetry(string path) {
+        if (!File.Exists(path)) return;
+        Guard(path);
+        for (int i = 0; i < 20; i++) {
+            try {
+                File.Delete(path);
+                return;
+            } catch (IOException) {
+                if (i == 19) throw;
+                System.Threading.Thread.Sleep(100);
+            } catch (UnauthorizedAccessException) {
+                if (i == 19) throw;
+                System.Threading.Thread.Sleep(100);
+            }
+        }
     }
 
     internal void Uninstall(bool keepGrants) {
@@ -634,7 +718,7 @@ internal sealed class Runtime {
             if (Directory.Exists(p)) Guard(p);
         }
 
-        if (File.Exists(Bin("supervisor"))) StopSupervisor();
+        if (File.Exists(Bin("supervisor")) || IsSupervisorRunning()) StopSupervisor(true);
         ApplyLoginAutoStartRegistry(false);
         RemoveHostRegistration(@"Microsoft\Edge", Config("edge"));
         RemoveHostRegistration(@"Google\Chrome", Config("chromium"));
@@ -652,15 +736,13 @@ internal sealed class Runtime {
             try { if (!Directory.EnumerateFileSystemEntries(extRoot).Any()) Directory.Delete(extRoot); } catch { }
         }
 
+        // Delete supervisor.exe first (with brief handle-release retry) so a locked supervisor
+        // never leaves websharp.exe / websharp-host.exe missing in a broken half-uninstalled state.
         foreach (var file in new[] {
-            @"bin\websharp.exe", @"bin\websharp-host.exe", @"bin\supervisor.exe",
+            @"bin\supervisor.exe", @"bin\websharp-host.exe", @"bin\websharp.exe", @"bin\websharp-backend.exe",
             "Start.ps1", "Uninstall.ps1"
         }) {
-            var p = Path.Combine(root, file);
-            if (File.Exists(p)) {
-                Guard(p);
-                File.Delete(p);
-            }
+            DeleteWithRetry(Path.Combine(root, file));
         }
 
         var spool = Path.Combine(root, "spool");
@@ -701,8 +783,61 @@ internal sealed class Runtime {
         }
     }
 
+    internal static bool TryParseReleaseTagUrl(string rawUrl, out string version, out string releaseUrl) {
+        version = "";
+        releaseUrl = ReleasesLatestPage;
+        if (String.IsNullOrWhiteSpace(rawUrl)) return false;
+        string abs = rawUrl.Trim();
+        try {
+            Uri uri;
+            if (Uri.TryCreate(abs, UriKind.Absolute, out uri)) abs = uri.AbsoluteUri;
+            else if (Uri.TryCreate(new Uri(ReleasesLatestPage), abs, out uri)) abs = uri.AbsoluteUri;
+        } catch { }
+        const string marker = "/releases/tag/";
+        int idx = abs.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return false;
+        string rest = abs.Substring(idx + marker.Length);
+        int cut = rest.IndexOfAny(new[] { '?', '#', '/' });
+        if (cut >= 0) rest = rest.Substring(0, cut);
+        rest = Uri.UnescapeDataString(rest).Trim();
+        if (String.IsNullOrEmpty(rest)) return false;
+        version = rest.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? rest.Substring(1) : rest;
+        releaseUrl = abs;
+        return !String.IsNullOrEmpty(version);
+    }
+
+    static bool TryFetchRedirectRelease(string method, out string version, out string releaseUrl) {
+        version = "";
+        releaseUrl = ReleasesLatestPage;
+        var req = (HttpWebRequest)WebRequest.Create(ReleasesLatestPage);
+        req.Method = method;
+        req.AllowAutoRedirect = false;
+        req.UserAgent = "WebSharp-Manager/" + Version;
+        req.Timeout = 8000;
+        req.ReadWriteTimeout = 8000;
+        using (var resp = (HttpWebResponse)req.GetResponse()) {
+            string loc = resp.Headers["Location"] ?? "";
+            if (!String.IsNullOrEmpty(loc) && TryParseReleaseTagUrl(loc, out version, out releaseUrl))
+                return true;
+            if (resp.ResponseUri != null && TryParseReleaseTagUrl(resp.ResponseUri.AbsoluteUri, out version, out releaseUrl))
+                return true;
+        }
+        return false;
+    }
+
     internal Map CheckLatestRelease() {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        string ver, url;
+        // Prefer GitHub's unthrottled 302 redirect on /releases/latest to avoid 403 API IP rate limits.
+        try {
+            if (TryFetchRedirectRelease("HEAD", out ver, out url))
+                return new Map { { "latestVersion", ver }, { "releaseUrl", url } };
+        } catch { }
+        try {
+            if (TryFetchRedirectRelease("GET", out ver, out url))
+                return new Map { { "latestVersion", ver }, { "releaseUrl", url } };
+        } catch { }
+
         var req = (HttpWebRequest)WebRequest.Create(ReleasesLatestApi);
         req.Method = "GET";
         req.UserAgent = "WebSharp-Manager/" + Version;
@@ -714,16 +849,309 @@ internal sealed class Runtime {
             var body = reader.ReadToEnd();
             var parsed = json.Deserialize<Map>(body);
             string tag = (parsed.ContainsKey("tag_name") ? parsed["tag_name"] as string : "") ?? "";
-            string ver = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag.Substring(1) : tag;
-            string url = (parsed.ContainsKey("html_url") ? parsed["html_url"] as string : "") ?? ReleasesLatestPage;
+            ver = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag.Substring(1) : tag;
+            url = (parsed.ContainsKey("html_url") ? parsed["html_url"] as string : "") ?? ReleasesLatestPage;
             return new Map { { "latestVersion", ver }, { "releaseUrl", url } };
         }
     }
 
+    Dictionary<string, string> expectedBrowserIds;
+    Dictionary<string, string> GetExpectedBrowserIds() {
+        if (expectedBrowserIds != null) return expectedBrowserIds;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try {
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
+            using (var zip = new ZipArchive(resource, ZipArchiveMode.Read)) {
+                var entry = zip.GetEntry("browser-keys.json");
+                if (entry != null) {
+                    var keys = json.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(Bytes(entry)));
+                    if (keys != null) {
+                        foreach (var kv in keys) map[kv.Key] = Id(kv.Value);
+                    }
+                }
+            }
+        } catch { }
+        expectedBrowserIds = map;
+        return map;
+    }
+
+    bool CheckBinariesMatchPayload() {
+        if (!IsInstalled) return false;
+        try {
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
+            using (var zip = new ZipArchive(resource, ZipArchiveMode.Read)) {
+                foreach (var exe in new[] { "supervisor", "websharp-host", "websharp" }) {
+                    var entry = zip.GetEntry("bin/" + exe + ".exe");
+                    if (entry == null) continue;
+                    var path = Bin(exe);
+                    var fi = new FileInfo(path);
+                    if (!fi.Exists || fi.Length != entry.Length) return false;
+                    if (!File.ReadAllBytes(path).SequenceEqual(Bytes(entry))) return false;
+                }
+            }
+            return true;
+        } catch {
+            return true;
+        }
+    }
+
+    Map ReadJsonCached(string path) {
+        if (!File.Exists(path)) return null;
+        try {
+            var fi = new FileInfo(path);
+            ProfileCacheEntry cached;
+            if (profileCache.TryGetValue(path, out cached) &&
+                cached.LastWriteUtc == fi.LastWriteTimeUtc &&
+                cached.Length == fi.Length) {
+                return cached.Parsed;
+            }
+            string text;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8)) {
+                text = sr.ReadToEnd();
+            }
+            var parsed = json.Deserialize<Map>(text);
+            profileCache[path] = new ProfileCacheEntry {
+                LastWriteUtc = fi.LastWriteTimeUtc,
+                Length = fi.Length,
+                Parsed = parsed
+            };
+            return parsed;
+        } catch {
+            return null;
+        }
+    }
+
+    string ReadStagedExtensionVersion(string browser) {
+        if (browser == "Firefox") return "";
+        var path = Path.Combine(Folder(browser), "manifest.json");
+        var m = ReadJsonCached(path);
+        return ReadString(m, "version", "");
+    }
+
+    static int ReadInt(Map map, string key, int fallback) {
+        if (map == null || !map.ContainsKey(key) || map[key] == null) return fallback;
+        try { return Convert.ToInt32(map[key]); }
+        catch { return fallback; }
+    }
+
+    static bool IsWebSharpManifest(Map manifest) {
+        if (manifest == null) return false;
+        string name = ReadString(manifest, "name", "");
+        if (String.Equals(name, "Web#", StringComparison.OrdinalIgnoreCase)) return true;
+        if (String.Equals(name, "WebSharp", StringComparison.OrdinalIgnoreCase)) return true;
+        string desc = ReadString(manifest, "description", "");
+        return desc.IndexOf("Web# runtime", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    internal Map InspectBrowserExtension(string browser, string targetVersion) {
+        string stagedVersion = ReadStagedExtensionVersion(browser);
+        var result = new Map {
+            { "extStatus", "unknown" },
+            { "extVersion", "" },
+            { "stagedVersion", stagedVersion }
+        };
+        bool useOverride = !String.IsNullOrEmpty(BrowserProfileBaseOverride);
+        if (sandbox && !useOverride) return result;
+
+        if (browser == "Firefox") {
+            string baseDir = useOverride
+                ? Path.Combine(BrowserProfileBaseOverride, "Firefox")
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Mozilla\Firefox\Profiles");
+            if (!Directory.Exists(baseDir)) return result;
+            var files = new List<string>();
+            var direct = Path.Combine(baseDir, "extensions.json");
+            if (File.Exists(direct)) files.Add(direct);
+            try {
+                foreach (var dir in Directory.GetDirectories(baseDir)) {
+                    var f = Path.Combine(dir, "extensions.json");
+                    if (File.Exists(f)) files.Add(f);
+                }
+            } catch { }
+            if (files.Count == 0) return result;
+
+            bool parsedAny = false;
+            string foundVer = "";
+            bool foundActive = false;
+            bool foundAny = false;
+            foreach (var f in files) {
+                var doc = ReadJsonCached(f);
+                if (doc == null || !doc.ContainsKey("addons")) continue;
+                parsedAny = true;
+                var addons = doc["addons"] as System.Collections.IEnumerable;
+                if (addons == null) continue;
+                foreach (var item in addons) {
+                    var addon = item as Map;
+                    if (addon == null) continue;
+                    if (!String.Equals(ReadString(addon, "id", ""), Gecko, StringComparison.OrdinalIgnoreCase)) continue;
+                    string ver = ReadString(addon, "version", "");
+                    bool active = ReadBool(addon, "active", true) && !ReadBool(addon, "userDisabled", false);
+                    if (!foundAny || (active && !foundActive) || (active && ver == targetVersion)) {
+                        foundAny = true;
+                        foundVer = ver;
+                        foundActive = active;
+                    }
+                }
+            }
+            if (!parsedAny) return result;
+            if (!foundAny) {
+                result["extStatus"] = "not_installed";
+                return result;
+            }
+            result["extVersion"] = foundVer;
+            if (!foundActive) result["extStatus"] = "disabled";
+            else if (!String.IsNullOrEmpty(targetVersion) && foundVer == targetVersion) result["extStatus"] = "ok";
+            else result["extStatus"] = "outdated";
+            return result;
+        }
+
+        // Chromium-family browsers (Edge, Chrome, Opera)
+        string expectedId;
+        if (!GetExpectedBrowserIds().TryGetValue(browser, out expectedId) || String.IsNullOrEmpty(expectedId))
+            return result;
+
+        string userData;
+        if (useOverride) {
+            userData = Path.Combine(BrowserProfileBaseOverride, browser);
+        } else if (browser == "Edge") {
+            userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Edge\User Data");
+        } else if (browser == "Chrome") {
+            userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\User Data");
+        } else if (browser == "Opera") {
+            userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Opera Software\Opera Stable");
+        } else {
+            return result;
+        }
+        if (!Directory.Exists(userData)) return result;
+
+        var prefFiles = new List<string>();
+        var profileDirs = new List<string>();
+        if (browser == "Opera" || File.Exists(Path.Combine(userData, "Preferences")) || File.Exists(Path.Combine(userData, "Secure Preferences"))) {
+            profileDirs.Add(userData);
+        }
+        try {
+            foreach (var dir in Directory.GetDirectories(userData)) {
+                string name = Path.GetFileName(dir);
+                if (String.Equals(name, "Default", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase)) {
+                    profileDirs.Add(dir);
+                }
+            }
+        } catch { }
+        foreach (var dir in profileDirs) {
+            foreach (var fn in new[] { "Secure Preferences", "Preferences" }) {
+                var p = Path.Combine(dir, fn);
+                if (File.Exists(p)) prefFiles.Add(p);
+            }
+        }
+        if (prefFiles.Count == 0) return result;
+
+        bool parsedAnyPref = false;
+        bool hasExpected = false;
+        string expVer = "";
+        bool expEnabled = false;
+        bool expUnpacked = false;
+        bool hasWrongId = false;
+        string wrongVer = "";
+
+        foreach (var pf in prefFiles) {
+            var doc = ReadJsonCached(pf);
+            if (doc == null) continue;
+            parsedAnyPref = true;
+            var exts = doc.ContainsKey("extensions") ? doc["extensions"] as Map : null;
+            var settings = exts != null && exts.ContainsKey("settings") ? exts["settings"] as Map : null;
+            if (settings == null) continue;
+
+            foreach (var kv in settings) {
+                var entry = kv.Value as Map;
+                if (entry == null) continue;
+                var manifest = entry.ContainsKey("manifest") ? entry["manifest"] as Map : null;
+                if (manifest == null) continue;
+                int state = ReadInt(entry, "state", 1);
+                int location = ReadInt(entry, "location", 0);
+                string ver = ReadString(manifest, "version", "");
+                bool enabled = state == 1;
+                bool unpacked = location == 4;
+
+                if (String.Equals(kv.Key, expectedId, StringComparison.OrdinalIgnoreCase)) {
+                    if (!hasExpected || (enabled && !expEnabled) || (enabled && ver == targetVersion)) {
+                        hasExpected = true;
+                        expVer = ver;
+                        expEnabled = enabled;
+                        expUnpacked = unpacked;
+                    }
+                } else if (IsWebSharpManifest(manifest)) {
+                    if (!hasWrongId || enabled) {
+                        hasWrongId = true;
+                        wrongVer = ver;
+                    }
+                }
+            }
+        }
+
+        if (!parsedAnyPref) return result;
+        if (hasExpected) {
+            result["extVersion"] = expVer;
+            if (!expEnabled) {
+                result["extStatus"] = "disabled";
+            } else if (!String.IsNullOrEmpty(targetVersion) && expVer == targetVersion) {
+                result["extStatus"] = "ok";
+            } else if (expUnpacked && !String.IsNullOrEmpty(stagedVersion) && stagedVersion == targetVersion && expVer != targetVersion) {
+                result["extStatus"] = "reload_needed";
+            } else {
+                result["extStatus"] = "outdated";
+            }
+            return result;
+        }
+        if (hasWrongId) {
+            result["extStatus"] = "wrong_id";
+            result["extVersion"] = wrongVer;
+            return result;
+        }
+        result["extStatus"] = "not_installed";
+        return result;
+    }
+
     internal Map GetStatusSnapshot(bool dark) {
         var cfg = ReadConfigOrNull();
-        var installed = IsInstalled;
-        var running = installed && IsSupervisorRunning();
+        var missing = MissingCoreFiles();
+        var installed = missing.Length == 0;
+        var runningProcess = IsSupervisorRunning();
+        var corrupted = !installed && (HasAnyBinary || runningProcess);
+        var running = installed && runningProcess;
+
+        bool healthy = false;
+        string doctorError = "";
+        string liveVersion = "";
+        if (installed && running) {
+            string docRaw = RunDoctorJson(out healthy);
+            try {
+                var parsed = json.Deserialize<Map>(docRaw);
+                if (parsed != null) {
+                    doctorError = ReadString(parsed, "error", "");
+                    var hello = parsed.ContainsKey("hello") ? parsed["hello"] as Map : null;
+                    if (hello != null) {
+                        var hres = hello.ContainsKey("result") ? hello["result"] as Map : null;
+                        if (hres != null) liveVersion = ReadString(hres, "version", "");
+                        if (String.IsNullOrEmpty(liveVersion)) liveVersion = ReadString(hello, "version", "");
+                    }
+                }
+            } catch { }
+            if (!healthy && String.IsNullOrEmpty(doctorError)) doctorError = "NOT_CONNECTED";
+        } else if (corrupted) {
+            doctorError = "NOT_INSTALLED";
+        }
+
+        bool binariesMatch = installed && CheckBinariesMatchPayload();
+        string cfgVersion = ReadString(cfg, "version", "");
+        // Never pretend an old install.json without a "version" field matches the bundled version.
+        string reportedVersion = installed
+            ? (!String.IsNullOrEmpty(liveVersion) ? liveVersion : cfgVersion)
+            : (corrupted ? cfgVersion : Version);
+        if (installed && String.IsNullOrEmpty(reportedVersion)) reportedVersion = "0.1.0";
+        bool needsRepair = corrupted || (installed && (!binariesMatch || (running && !healthy)));
+
+        string targetExtVersion = !String.IsNullOrEmpty(reportedVersion) ? reportedVersion : Version;
         var bridgedSet = ReadBrowsers(cfg);
         var browsers = new List<Map>();
         foreach (var b in DisplayOrder) {
@@ -736,11 +1164,15 @@ internal sealed class Runtime {
                     }
                 } catch { }
             }
+            var extInfo = InspectBrowserExtension(b, targetExtVersion);
             browsers.Add(new Map {
                 { "id", b },
                 { "name", b },
                 { "detected", FindBrowserExe(b) != null },
-                { "bridged", installed && regOk }
+                { "bridged", installed && regOk },
+                { "extStatus", extInfo["extStatus"] },
+                { "extVersion", extInfo["extVersion"] },
+                { "stagedVersion", extInfo["stagedVersion"] }
             });
         }
         return new Map {
@@ -748,10 +1180,16 @@ internal sealed class Runtime {
             { "dark", dark },
             { "sysLang", IsZh ? "zh" : "en" },
             { "installed", installed },
-            { "running", running },
-            { "version", installed ? ReadString(cfg, "version", Version) : Version },
+            { "corrupted", corrupted },
+            { "missingFiles", corrupted ? missing : new string[0] },
+            { "binariesMatch", binariesMatch },
+            { "needsRepair", needsRepair },
+            { "running", running || (corrupted && runningProcess) },
+            { "healthy", healthy },
+            { "doctorError", doctorError },
+            { "version", reportedVersion },
             { "bundledVersion", Version },
-            { "memoryMb", running ? GetSupervisorMemoryMb() : 0.0 },
+            { "memoryMb", runningProcess ? GetSupervisorMemoryMb() : 0.0 },
             { "rootPath", root },
             { "loginAutoStart", ReadLoginAutoStart() },
             { "idleSleep", ReadBool(cfg, "idleSleep", true) },

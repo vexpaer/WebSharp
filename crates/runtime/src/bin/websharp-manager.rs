@@ -136,8 +136,35 @@ mod linux_app {
             cfg_home.join("autostart/websharp-supervisor.desktop")
         }
 
+        fn missing_core_files(&self) -> Vec<&'static str> {
+            let mut missing = Vec::new();
+            if !self.config("install").is_file() {
+                missing.push("config/install.json");
+            }
+            if !self.bin("supervisor").is_file() {
+                missing.push("bin/supervisor");
+            }
+            if !self.bin("websharp").is_file() {
+                missing.push("bin/websharp");
+            }
+            if !self.bin("websharp-host").is_file() {
+                missing.push("bin/websharp-host");
+            }
+            missing
+        }
+
+        fn has_any_binary(&self) -> bool {
+            self.bin("supervisor").is_file()
+                || self.bin("websharp").is_file()
+                || self.bin("websharp-host").is_file()
+        }
+
         fn is_installed(&self) -> bool {
-            self.config("install").is_file() && self.bin("supervisor").is_file()
+            self.missing_core_files().is_empty()
+        }
+
+        fn is_corrupted(&self) -> bool {
+            !self.is_installed() && (self.has_any_binary() || self.find_supervisor_pid().is_some())
         }
 
         fn read_config(&self) -> Option<V> {
@@ -259,15 +286,48 @@ mod linux_app {
         }
 
         fn stop_supervisor(&self) -> Result<()> {
-            if self.find_supervisor_pid().is_none() {
+            let Some(pid) = self.find_supervisor_pid() else {
                 return Ok(());
-            }
+            };
             let cli = self.bin("websharp");
             if !cli.is_file() {
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .status();
+                for _ in 0..20 {
+                    if self.find_supervisor_pid().is_none() {
+                        return Ok(());
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .status();
                 return Ok(());
             }
             let out = Command::new(&cli).args(["shutdown", "--json"]).output()?;
             if !out.status.success() {
+                let err_code = serde_json::from_slice::<V>(&out.stdout)
+                    .ok()
+                    .and_then(|v| v["error"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                if err_code != "BUSY"
+                    && matches!(err_code.as_str(), "VERSION_MISMATCH" | "NOT_CONNECTED" | "")
+                {
+                    let _ = Command::new("kill")
+                        .args(["-TERM", &pid.to_string()])
+                        .status();
+                    for _ in 0..20 {
+                        if self.find_supervisor_pid().is_none() {
+                            return Ok(());
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    let _ = Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .status();
+                    return Ok(());
+                }
                 bail!(
                     "{}",
                     l(
@@ -286,19 +346,29 @@ mod linux_app {
         }
 
         fn start_supervisor(&self) -> Result<()> {
-            if self.run_doctor_json().0 {
-                return Ok(());
-            }
-            let sup = self.bin("supervisor");
-            if !sup.is_file() {
+            let missing = self.missing_core_files();
+            if !missing.is_empty() {
                 bail!(
                     "{}",
                     l(
-                        "未找到 Runtime 可执行文件，请重新安装。",
-                        "Runtime binary missing; please reinstall."
+                        &format!(
+                            "安装文件不完整（缺少 {}），请点击“修复”重新安装。",
+                            missing.join(", ")
+                        ),
+                        &format!(
+                            "Incomplete installation (missing {}). Click Repair to reinstall.",
+                            missing.join(", ")
+                        )
                     )
                 );
             }
+            if self.run_doctor_json().0 {
+                return Ok(());
+            }
+            if self.find_supervisor_pid().is_some() {
+                self.stop_supervisor()?;
+            }
+            let sup = self.bin("supervisor");
             Command::new(&sup)
                 .current_dir(self.root_dir.join("bin"))
                 .stdin(Stdio::null())
@@ -633,7 +703,62 @@ mod linux_app {
             Ok(())
         }
 
+        fn parse_release_tag_url(raw_url: &str) -> Option<(String, String)> {
+            let trimmed = raw_url.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let abs = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                trimmed.to_string()
+            } else if trimmed.starts_with('/') {
+                format!("https://github.com{trimmed}")
+            } else {
+                format!("{RELEASES_PAGE}/{trimmed}")
+            };
+            let lower = abs.to_ascii_lowercase();
+            let marker = "/releases/tag/";
+            let idx = lower.find(marker)?;
+            let rest = &abs[idx + marker.len()..];
+            let cut = rest.find(['?', '#', '/']).unwrap_or(rest.len());
+            let tag = rest[..cut].trim();
+            if tag.is_empty() {
+                return None;
+            }
+            let ver = tag.trim_start_matches(['v', 'V']).to_string();
+            if ver.is_empty() {
+                None
+            } else {
+                Some((ver, abs))
+            }
+        }
+
+        fn fetch_redirect_release(&self, use_head: bool) -> Option<(String, String)> {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .http_status_as_error(false)
+                .build()
+                .into();
+            let ua = format!("WebSharp-Manager/{VERSION}");
+            let resp = if use_head {
+                agent.head(RELEASES_PAGE).header("User-Agent", &ua).call()
+            } else {
+                agent.get(RELEASES_PAGE).header("User-Agent", &ua).call()
+            }
+            .ok()?;
+            resp.headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .and_then(Self::parse_release_tag_url)
+        }
+
         fn check_latest_release(&self) -> Result<(String, String)> {
+            if let Some(res) = self.fetch_redirect_release(true) {
+                return Ok(res);
+            }
+            if let Some(res) = self.fetch_redirect_release(false) {
+                return Ok(res);
+            }
             let text = ureq::get(RELEASES_API)
                 .header("User-Agent", &format!("WebSharp-Manager/{VERSION}"))
                 .header("Accept", "application/vnd.github+json")
@@ -651,10 +776,283 @@ mod linux_app {
             Ok((ver, url))
         }
 
+        fn read_staged_extension_version(&self, browser: &str) -> String {
+            if browser == "Firefox" {
+                return String::new();
+            }
+            let path = self.root_dir.join("extensions/chromium/manifest.json");
+            fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<V>(&b).ok())
+                .and_then(|v| v["version"].as_str().map(str::to_string))
+                .unwrap_or_default()
+        }
+
+        fn is_websharp_manifest(manifest: &V) -> bool {
+            let name = manifest["name"].as_str().unwrap_or("");
+            if name.eq_ignore_ascii_case("Web#") || name.eq_ignore_ascii_case("WebSharp") {
+                return true;
+            }
+            manifest["description"]
+                .as_str()
+                .is_some_and(|d| d.to_ascii_lowercase().contains("web# runtime"))
+        }
+
+        pub(crate) fn inspect_browser_extension(
+            &self,
+            browser: &str,
+            target_version: &str,
+        ) -> (&'static str, String, String) {
+            let staged = self.read_staged_extension_version(browser);
+            if browser == "Firefox" {
+                let bases = [
+                    self.home_dir.join(".mozilla/firefox"),
+                    self.home_dir.join("snap/firefox/common/.mozilla/firefox"),
+                    self.home_dir
+                        .join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+                ];
+                let mut files = Vec::new();
+                for base in bases {
+                    if !base.is_dir() {
+                        continue;
+                    }
+                    let direct = base.join("extensions.json");
+                    if direct.is_file() {
+                        files.push(direct);
+                    }
+                    if let Ok(entries) = fs::read_dir(&base) {
+                        for entry in entries.flatten() {
+                            let f = entry.path().join("extensions.json");
+                            if f.is_file() {
+                                files.push(f);
+                            }
+                        }
+                    }
+                }
+                if files.is_empty() {
+                    return ("unknown", String::new(), staged);
+                }
+                let mut parsed_any = false;
+                let mut found_any = false;
+                let mut found_active = false;
+                let mut found_ver = String::new();
+                for f in files {
+                    let Ok(bytes) = fs::read(&f) else { continue };
+                    let Ok(doc) = serde_json::from_slice::<V>(&bytes) else {
+                        continue;
+                    };
+                    let Some(addons) = doc["addons"].as_array() else {
+                        continue;
+                    };
+                    parsed_any = true;
+                    for addon in addons {
+                        if !addon["id"]
+                            .as_str()
+                            .is_some_and(|id| id.eq_ignore_ascii_case(FIREFOX_GECKO))
+                        {
+                            continue;
+                        }
+                        let ver = addon["version"].as_str().unwrap_or("").to_string();
+                        let active = addon["active"].as_bool().unwrap_or(true)
+                            && !addon["userDisabled"].as_bool().unwrap_or(false);
+                        if !found_any
+                            || (active && !found_active)
+                            || (active && ver == target_version)
+                        {
+                            found_any = true;
+                            found_active = active;
+                            found_ver = ver;
+                        }
+                    }
+                }
+                if !parsed_any {
+                    return ("unknown", String::new(), staged);
+                }
+                if !found_any {
+                    return ("not_installed", String::new(), staged);
+                }
+                if !found_active {
+                    return ("disabled", found_ver, staged);
+                }
+                let status = if !target_version.is_empty() && found_ver == target_version {
+                    "ok"
+                } else {
+                    "outdated"
+                };
+                return (status, found_ver, staged);
+            }
+
+            let Some(expected_id) = browser_ext_id(browser) else {
+                return ("unknown", String::new(), staged);
+            };
+            let roots: Vec<PathBuf> = match browser {
+                "Chrome" => vec![
+                    self.home_dir.join(".config/google-chrome"),
+                    self.home_dir.join(".config/chromium"),
+                ],
+                "Edge" => vec![self.home_dir.join(".config/microsoft-edge")],
+                "Opera" => vec![self.home_dir.join(".config/opera")],
+                _ => vec![],
+            };
+            let mut pref_files = Vec::new();
+            for root in roots {
+                if !root.is_dir() {
+                    continue;
+                }
+                let mut profile_dirs = Vec::new();
+                if browser == "Opera"
+                    || root.join("Preferences").is_file()
+                    || root.join("Secure Preferences").is_file()
+                {
+                    profile_dirs.push(root.clone());
+                }
+                if let Ok(entries) = fs::read_dir(&root) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let s = name.to_string_lossy();
+                        if s.eq_ignore_ascii_case("Default") || s.starts_with("Profile ") {
+                            profile_dirs.push(entry.path());
+                        }
+                    }
+                }
+                for dir in profile_dirs {
+                    for fn_name in ["Secure Preferences", "Preferences"] {
+                        let p = dir.join(fn_name);
+                        if p.is_file() {
+                            pref_files.push(p);
+                        }
+                    }
+                }
+            }
+            if pref_files.is_empty() {
+                return ("unknown", String::new(), staged);
+            }
+
+            let mut parsed_any = false;
+            let mut has_expected = false;
+            let mut exp_ver = String::new();
+            let mut exp_enabled = false;
+            let mut exp_unpacked = false;
+            let mut has_wrong_id = false;
+            let mut wrong_ver = String::new();
+
+            for pf in pref_files {
+                let Ok(bytes) = fs::read(&pf) else { continue };
+                let Ok(doc) = serde_json::from_slice::<V>(&bytes) else {
+                    continue;
+                };
+                parsed_any = true;
+                let Some(settings) = doc["extensions"]["settings"].as_object() else {
+                    continue;
+                };
+                for (id, entry) in settings {
+                    let manifest = &entry["manifest"];
+                    if !manifest.is_object() {
+                        continue;
+                    }
+                    let ver = manifest["version"].as_str().unwrap_or("").to_string();
+                    let enabled = entry["state"].as_i64().unwrap_or(1) == 1;
+                    let unpacked = entry["location"].as_i64().unwrap_or(0) == 4;
+                    if id.eq_ignore_ascii_case(expected_id) {
+                        if !has_expected
+                            || (enabled && !exp_enabled)
+                            || (enabled && ver == target_version)
+                        {
+                            has_expected = true;
+                            exp_ver = ver;
+                            exp_enabled = enabled;
+                            exp_unpacked = unpacked;
+                        }
+                    } else if Self::is_websharp_manifest(manifest) && (!has_wrong_id || enabled) {
+                        has_wrong_id = true;
+                        wrong_ver = ver;
+                    }
+                }
+            }
+
+            if !parsed_any {
+                return ("unknown", String::new(), staged);
+            }
+            if has_expected {
+                if !exp_enabled {
+                    return ("disabled", exp_ver, staged);
+                }
+                if !target_version.is_empty() && exp_ver == target_version {
+                    return ("ok", exp_ver, staged);
+                }
+                if exp_unpacked
+                    && !staged.is_empty()
+                    && staged == target_version
+                    && exp_ver != target_version
+                {
+                    return ("reload_needed", exp_ver, staged);
+                }
+                return ("outdated", exp_ver, staged);
+            }
+            if has_wrong_id {
+                return ("wrong_id", wrong_ver, staged);
+            }
+            ("not_installed", String::new(), staged)
+        }
+
         pub(crate) fn snapshot(&self, latest_ver: &str, release_url: &str) -> V {
             let cfg = self.read_config();
-            let installed = self.is_installed();
-            let running = installed && self.find_supervisor_pid().is_some();
+            let missing = self.missing_core_files();
+            let installed = missing.is_empty();
+            let running_proc = self.find_supervisor_pid().is_some();
+            let corrupted = self.is_corrupted();
+            let running = installed && running_proc;
+
+            let mut healthy = false;
+            let mut doctor_error = String::new();
+            let mut live_version = String::new();
+            if installed && running {
+                let (ok, raw) = self.run_doctor_json();
+                healthy = ok;
+                if let Ok(parsed) = serde_json::from_str::<V>(&raw) {
+                    if let Some(err) = parsed["error"].as_str() {
+                        doctor_error = err.to_string();
+                    }
+                    if let Some(v) = parsed["hello"]["result"]["version"]
+                        .as_str()
+                        .or_else(|| parsed["hello"]["version"].as_str())
+                    {
+                        live_version = v.to_string();
+                    }
+                }
+                if !healthy && doctor_error.is_empty() {
+                    doctor_error = "NOT_CONNECTED".to_string();
+                }
+            } else if corrupted {
+                doctor_error = "NOT_INSTALLED".to_string();
+            }
+
+            let cfg_ver = cfg
+                .as_ref()
+                .and_then(|c| c["version"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut reported_ver = if installed {
+                if !live_version.is_empty() {
+                    live_version
+                } else {
+                    cfg_ver
+                }
+            } else if corrupted {
+                cfg_ver
+            } else {
+                VERSION.to_string()
+            };
+            if installed && reported_ver.is_empty() {
+                reported_ver = "0.1.0".to_string();
+            }
+            let needs_repair = corrupted || (installed && running && !healthy);
+            let target_ext_ver = if !reported_ver.is_empty() {
+                reported_ver.as_str()
+            } else {
+                VERSION
+            };
+
             let bridged: HashSet<String> = cfg
                 .as_ref()
                 .and_then(|c| c["browsers"].as_array())
@@ -667,11 +1065,16 @@ mod linux_app {
             let browsers: Vec<V> = DISPLAY_ORDER
                 .iter()
                 .map(|b| {
+                    let (ext_status, ext_version, staged_version) =
+                        self.inspect_browser_extension(b, target_ext_ver);
                     json!({
                         "id": b,
                         "name": b,
                         "detected": self.is_browser_detected(b),
-                        "bridged": installed && bridged.contains(*b)
+                        "bridged": installed && bridged.contains(*b),
+                        "extStatus": ext_status,
+                        "extVersion": ext_version,
+                        "stagedVersion": staged_version
                     })
                 })
                 .collect();
@@ -679,10 +1082,15 @@ mod linux_app {
                 "platform": "linux",
                 "sysLang": if is_zh_locale() { "zh" } else { "en" },
                 "installed": installed,
-                "running": running,
-                "version": if installed { cfg.as_ref().and_then(|c| c["version"].as_str()).unwrap_or(VERSION) } else { VERSION },
+                "corrupted": corrupted,
+                "missingFiles": if corrupted { missing } else { vec![] },
+                "needsRepair": needs_repair,
+                "running": running || (corrupted && running_proc),
+                "healthy": healthy,
+                "doctorError": doctor_error,
+                "version": reported_ver,
                 "bundledVersion": VERSION,
-                "memoryMb": if running { self.supervisor_memory_mb() } else { 0.0 },
+                "memoryMb": if running_proc { self.supervisor_memory_mb() } else { 0.0 },
                 "rootPath": self.root_dir.to_string_lossy(),
                 "loginAutoStart": self.autostart_desktop().is_file(),
                 "idleSleep": cfg.as_ref().and_then(|c| c["idleSleep"].as_bool()).unwrap_or(true),
@@ -824,17 +1232,36 @@ mod linux_app {
             }
             "bridgeAll" => st.rt.bridge_all_detected(),
             "doctor" => {
-                let (ok, _) = st.rt.run_doctor_json();
-                ok_msg = Some(if ok {
-                    l("健康检查通过", "Health check passed").to_string()
+                let (ok, raw) = st.rt.run_doctor_json();
+                if ok {
+                    ok_msg = Some(l("健康检查通过", "Health check passed").to_string());
+                    Ok(())
+                } else if raw.contains("VERSION_MISMATCH") {
+                    Err(anyhow!(
+                        "{}",
+                        l(
+                            "运行中的服务协议版本不匹配，请点击“立即更新”或“重启”。",
+                            "Running runtime protocol mismatch. Click Update or Restart."
+                        )
+                    ))
+                } else if raw.contains("NOT_INSTALLED") {
+                    Err(anyhow!(
+                        "{}",
+                        l(
+                            "安装文件不完整，请点击“修复”重新安装。",
+                            "Installation is incomplete. Click Repair to reinstall."
+                        )
+                    ))
                 } else {
-                    l(
-                        "服务未连接（可点击启动）",
-                        "Runtime is idle or disconnected",
-                    )
-                    .to_string()
-                });
-                Ok(())
+                    ok_msg = Some(
+                        l(
+                            "服务未连接（可点击启动）",
+                            "Runtime is idle or disconnected",
+                        )
+                        .to_string(),
+                    );
+                    Ok(())
+                }
             }
             "checkUpdate" => match st.rt.check_latest_release() {
                 Ok((ver, url)) => {
@@ -843,7 +1270,12 @@ mod linux_app {
                     let cur = st
                         .rt
                         .read_config()
-                        .and_then(|c| c["version"].as_str().map(|s| s.to_string()))
+                        .and_then(|c| {
+                            c["version"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_string())
+                        })
                         .unwrap_or_else(|| VERSION.to_string());
                     ok_msg = Some(if !ver.is_empty() && ver != cur {
                         l(
@@ -1094,14 +1526,206 @@ mod linux_app {
         assert_eq!(snap["langPref"], "zh");
         assert_eq!(snap["idleSleep"], true);
 
-        // Uninstall keeping grants preserves secret
+        // Uninstall keeping grants preserves secret and is NOT flagged corrupted
         let secret = rt.read_config().unwrap()["secret"].clone();
         rt.uninstall(true).unwrap();
         assert!(!rt.is_installed());
+        assert!(!rt.is_corrupted());
         assert_eq!(rt.read_config().unwrap()["secret"], secret);
 
         // Full uninstall removes root
         rt.uninstall(false).unwrap();
         assert!(!rt.root_dir.exists());
+    }
+
+    #[test]
+    fn detects_corrupted_missing_cli_legacy_version_and_release_redirect() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_bin = tmp.path().join("src-bin");
+        fs::create_dir_all(&src_bin).unwrap();
+        for name in ["websharp", "supervisor", "websharp-host"] {
+            let p = src_bin.join(name);
+            fs::write(&p, b"#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let rt = LinuxRuntime {
+            home_dir: tmp.path().join("home"),
+            root_dir: tmp.path().join("home/.local/share/websharp"),
+            source_bin_dir: src_bin,
+            source_ext_dir: None,
+            sandbox: true,
+        };
+        rt.install_all(false, true).unwrap();
+
+        // Simulate legacy v0.1.0 install.json without a "version" field
+        let mut cfg = rt.read_config().unwrap();
+        cfg.as_object_mut().unwrap().remove("version");
+        rt.save_json(&rt.config("install"), &cfg, 0o600).unwrap();
+        let legacy_snap = rt.snapshot("", "");
+        assert_eq!(legacy_snap["installed"], true);
+        assert_eq!(legacy_snap["version"], "0.1.0");
+        assert_ne!(legacy_snap["version"], legacy_snap["bundledVersion"]);
+
+        // Simulate missing bin/websharp (e.g., Defender quarantine or partial uninstall)
+        fs::remove_file(rt.bin("websharp")).unwrap();
+        let broken_snap = rt.snapshot("", "");
+        assert_eq!(broken_snap["installed"], false);
+        assert_eq!(broken_snap["corrupted"], true);
+        assert!(broken_snap["missingFiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == "bin/websharp"));
+        assert!(rt.start_supervisor().is_err());
+
+        // Repair restores cleanly
+        rt.install_all(false, true).unwrap();
+        assert!(rt.is_installed());
+        assert!(!rt.is_corrupted());
+
+        // Rate-limit-free 302 Location tag parser
+        assert_eq!(
+            LinuxRuntime::parse_release_tag_url(
+                "https://github.com/vexpaer/WebSharp/releases/tag/v0.1.4"
+            ),
+            Some((
+                "0.1.4".into(),
+                "https://github.com/vexpaer/WebSharp/releases/tag/v0.1.4".into()
+            ))
+        );
+        assert_eq!(
+            LinuxRuntime::parse_release_tag_url("/vexpaer/WebSharp/releases/tag/v0.1.5?foo=1"),
+            Some((
+                "0.1.5".into(),
+                "https://github.com/vexpaer/WebSharp/releases/tag/v0.1.5?foo=1".into()
+            ))
+        );
+        assert_eq!(
+            LinuxRuntime::parse_release_tag_url("https://github.com/vexpaer/WebSharp/releases"),
+            None
+        );
+    }
+
+    #[test]
+    fn inspects_chromium_and_firefox_extension_versions_reload_and_wrong_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home_dir = tmp.path().join("home");
+        let root_dir = home_dir.join(".local/share/websharp");
+        fs::create_dir_all(root_dir.join("extensions/chromium")).unwrap();
+        fs::write(
+            root_dir.join("extensions/chromium/manifest.json"),
+            r#"{"name":"Web#","version":"0.1.4"}"#,
+        )
+        .unwrap();
+
+        let rt = LinuxRuntime {
+            home_dir: home_dir.clone(),
+            root_dir,
+            source_bin_dir: tmp.path().join("src"),
+            source_ext_dir: None,
+            sandbox: true,
+        };
+
+        // Edge: unpacked 0.1.2 loaded while disk has 0.1.4 -> reload_needed
+        let edge_def = home_dir.join(".config/microsoft-edge/Default");
+        fs::create_dir_all(&edge_def).unwrap();
+        fs::write(
+            edge_def.join("Preferences"),
+            json!({
+                "extensions": {
+                    "settings": {
+                        "akndfhhbhdnmlmpdpnkppefgkjifliji": {
+                            "state": 1,
+                            "location": 4,
+                            "manifest": { "name": "Web#", "version": "0.1.2" }
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.inspect_browser_extension("Edge", "0.1.4"),
+            ("reload_needed", "0.1.2".into(), "0.1.4".into())
+        );
+
+        // Edge reloaded to 0.1.4 -> ok
+        fs::write(
+            edge_def.join("Preferences"),
+            json!({
+                "extensions": {
+                    "settings": {
+                        "akndfhhbhdnmlmpdpnkppefgkjifliji": {
+                            "state": 1,
+                            "location": 4,
+                            "manifest": { "name": "Web#", "version": "0.1.4" }
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.inspect_browser_extension("Edge", "0.1.4"),
+            ("ok", "0.1.4".into(), "0.1.4".into())
+        );
+
+        // Chrome: loaded extension.zip with random wrong ID -> wrong_id
+        let chrome_def = home_dir.join(".config/google-chrome/Default");
+        fs::create_dir_all(&chrome_def).unwrap();
+        fs::write(
+            chrome_def.join("Preferences"),
+            json!({
+                "extensions": {
+                    "settings": {
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                            "state": 1,
+                            "location": 4,
+                            "manifest": { "name": "Web#", "version": "0.1.4" }
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.inspect_browser_extension("Chrome", "0.1.4"),
+            ("wrong_id", "0.1.4".into(), "0.1.4".into())
+        );
+
+        // Firefox: outdated 0.1.3 -> outdated; updated 0.1.4 -> ok
+        let ff_prof = home_dir.join(".mozilla/firefox/abc.default-release");
+        fs::create_dir_all(&ff_prof).unwrap();
+        fs::write(
+            ff_prof.join("extensions.json"),
+            json!({
+                "addons": [
+                    { "id": FIREFOX_GECKO, "version": "0.1.3", "active": true, "userDisabled": false }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.inspect_browser_extension("Firefox", "0.1.4"),
+            ("outdated", "0.1.3".into(), "".into())
+        );
+        fs::write(
+            ff_prof.join("extensions.json"),
+            json!({
+                "addons": [
+                    { "id": FIREFOX_GECKO, "version": "0.1.4", "active": true, "userDisabled": false }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.inspect_browser_extension("Firefox", "0.1.4"),
+            ("ok", "0.1.4".into(), "".into())
+        );
     }
 }

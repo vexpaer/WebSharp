@@ -472,6 +472,8 @@
       color: var(--muted);
     }
     .pill.ok { background: var(--success-bg); color: var(--success); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.err { background: var(--err-bg); color: var(--err); }
     .browser-right {
       display: flex;
       align-items: center;
@@ -731,9 +733,14 @@
       dark: window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches,
       tab: "runtime",
       installed: false,
+      corrupted: false,
+      missingFiles: [],
+      needsRepair: false,
       running: false,
-      version: "0.1.3",
-      bundledVersion: "0.1.3",
+      healthy: false,
+      doctorError: "",
+      version: "0.1.4",
+      bundledVersion: "0.1.4",
       latestVersion: "",
       releaseUrl: "",
       memoryMb: 0,
@@ -748,10 +755,10 @@
         langPref: "auto"
       },
       browsers: [
-        { id: "Firefox", name: "Firefox", detected: false, bridged: false },
-        { id: "Edge", name: "Edge", detected: false, bridged: false },
-        { id: "Chrome", name: "Chrome", detected: false, bridged: false },
-        { id: "Opera", name: "Opera", detected: false, bridged: false }
+        { id: "Firefox", name: "Firefox", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
+        { id: "Edge", name: "Edge", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
+        { id: "Chrome", name: "Chrome", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
+        { id: "Opera", name: "Opera", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" }
       ]
     };
 
@@ -945,9 +952,10 @@
     }
 
     function statusKind() {
+      if (S.corrupted) return "error";
       if (!S.installed) return "uninstalled";
-      if (S.latestVersion && S.latestVersion !== S.version) return "update";
-      if (S.bundledVersion && S.version && S.bundledVersion !== S.version) return "update";
+      if (S.running && !S.healthy) return "error";
+      if (S.needsRepair || targetUpdateVersion()) return "update";
       return S.running ? "running" : "idle";
     }
 
@@ -989,6 +997,11 @@
         fill = "var(--off-petal)";
         fg = "var(--muted)";
         glyph = `<path d="M12 6.8v10.4M6.8 12h10.4" stroke="${fg}" stroke-width="2.7" stroke-linecap="round"/>`;
+      } else if (kind === "error") {
+        pathD = SHAPE_COOKIE_9;
+        fill = "var(--err-bg)";
+        fg = "var(--err)";
+        glyph = `<path d="M12 7.2v6.2" stroke="${fg}" stroke-width="2.8" stroke-linecap="round"/><circle cx="12" cy="16.8" r="1.5" fill="${fg}"/>`;
       } else if (kind === "idle") {
         pathD = SHAPE_CLOVER_4;
         fill = "var(--warn-petal)";
@@ -1088,7 +1101,15 @@
       if (typeof snap.dark === "boolean") { S.dark = snap.dark; applyTheme(); }
       if (typeof snap.sysLang === "string") S.sysLang = snap.sysLang;
       if (typeof snap.installed === "boolean") S.installed = snap.installed;
+      if (typeof snap.corrupted === "boolean") S.corrupted = snap.corrupted;
+      else S.corrupted = false;
+      S.missingFiles = Array.isArray(snap.missingFiles) ? snap.missingFiles : [];
+      if (typeof snap.needsRepair === "boolean") S.needsRepair = snap.needsRepair;
+      else S.needsRepair = false;
       if (typeof snap.running === "boolean") S.running = snap.running;
+      if (typeof snap.healthy === "boolean") S.healthy = snap.healthy;
+      else S.healthy = S.installed && S.running;
+      S.doctorError = typeof snap.doctorError === "string" ? snap.doctorError : "";
       if (typeof snap.version === "string") S.version = snap.version;
       if (typeof snap.bundledVersion === "string") S.bundledVersion = snap.bundledVersion;
       if (typeof snap.latestVersion === "string" && snap.latestVersion) S.latestVersion = snap.latestVersion;
@@ -1154,19 +1175,25 @@
       }
     }
 
+    function hasBrowserExtIssue() {
+      return S.installed && S.browsers.some((b) =>
+        b.bridged && (b.extStatus === "reload_needed" || b.extStatus === "outdated" || b.extStatus === "wrong_id" || b.extStatus === "disabled")
+      );
+    }
+
     function renderNav() {
-      const hasUpd = !!targetUpdateVersion() && S.installed;
+      const hasRuntimeDot = S.corrupted || (S.installed && (!!targetUpdateVersion() || S.needsRepair || (S.running && !S.healthy)));
       const items = [
         {
           id: "runtime",
           label: "Runtime",
-          dot: hasUpd,
+          dot: hasRuntimeDot,
           icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
         },
         {
           id: "browsers",
           label: t("浏览器", "Browsers"),
-          dot: false,
+          dot: hasBrowserExtIssue(),
           icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>`
         },
         {
@@ -1193,53 +1220,94 @@
 
     function renderRuntime() {
       const kind = statusKind();
-      const isOff = kind === "uninstalled";
-      const isIdle = kind === "idle";
+      const isCorrupted = S.corrupted;
+      const isOff = !S.installed && !isCorrupted;
+      const isIdle = S.installed && !S.running;
+      const isUnhealthy = S.installed && S.running && !S.healthy;
+      const isMismatch = isUnhealthy && S.doctorError === "VERSION_MISMATCH";
       const updVer = targetUpdateVersion();
 
-      const title = isOff
-        ? t("未安装", "Not Installed")
-        : isIdle
-          ? t("休眠中", "Asleep")
-          : t("运行中", "Running");
+      const title = isCorrupted
+        ? t("文件不完整", "Incomplete")
+        : isOff
+          ? t("未安装", "Not Installed")
+          : isMismatch
+            ? t("版本不匹配", "Mismatch")
+            : isUnhealthy
+              ? t("连接异常", "Unhealthy")
+              : isIdle
+                ? t("休眠中", "Asleep")
+                : t("运行中", "Running");
 
-      const statusHelp = isOff
-        ? t("点击安装会自动部署本机 Runtime 并为已安装的浏览器（含 Firefox）启用连接，无需手动导入 .xpi。", "Installs the local runtime and bridges all detected browsers (including Firefox) automatically without requiring an .xpi file.")
-        : isIdle
-          ? t("当前 0 进程 0 内存占用；下次打开 Web# 网页时浏览器会自动唤醒。", "0 processes & 0 MB RAM at rest; wakes automatically when a Web# page connects.")
-          : t("轻量 Rust 后台服务正在运行，关闭本窗口后不会常驻托盘。", "Lightweight Rust service is running. Closing this window leaves no tray app behind.");
+      const statusHelp = isCorrupted
+        ? t("检测到部分核心文件缺失（可能是旧版残留或安全软件误删），点击“立即修复”即可安全替换并恢复服务。", "Core runtime files are missing (often from a partial legacy install or antivirus quarantine). Click Repair to restore cleanly.")
+        : isOff
+          ? t("点击安装会自动部署本机 Runtime 并为已安装的浏览器（含 Firefox）启用连接，无需手动导入 .xpi。", "Installs the local runtime and bridges all detected browsers (including Firefox) automatically without requiring an .xpi file.")
+          : isMismatch
+            ? t("后台运行的旧版服务与当前协议不兼容，点击“立即更新”会自动停止旧服务并部署当前版本。", "An older running runtime uses an incompatible protocol. Click Update to stop it and install this version.")
+            : isUnhealthy
+              ? t("后台进程存在但本地健康检查未通过，点击“重启”或“立即修复”即可恢复。", "The background process is present but failed the local health check. Click Restart or Repair.")
+              : isIdle
+                ? t("当前 0 进程 0 内存占用；下次打开 Web# 网页时浏览器会自动唤醒。", "0 processes & 0 MB RAM at rest; wakes automatically when a Web# page connects.")
+                : t("轻量 Rust 后台服务正在运行，关闭本窗口后不会常驻托盘。", "Lightweight Rust service is running. Closing this window leaves no tray app behind.");
+
+      const subline = isCorrupted
+        ? (S.missingFiles.length ? t("缺少 ", "Missing ") + S.missingFiles.join(", ") : S.rootPath)
+        : isOff
+          ? S.rootPath
+          : "Web# Runtime v" + (S.version || S.bundledVersion);
 
       const wave = S.busy
         ? `<div class="wave-track"><div id="waveFill" class="wave-fill" style="width:${S.progress}%"></div></div>`
         : "";
 
-      const updatePill = (!isOff && updVer)
+      const showBanner = !isOff && !isCorrupted && (updVer || S.needsRepair);
+      const bannerVer = updVer || S.bundledVersion;
+      const bannerLabel = updVer
+        ? t("有可用更新", "Update available")
+        : t("本地文件与当前版本不一致", "Runtime files differ from this package");
+      const bannerBtn = (S.needsRepair && !updVer) ? t("立即修复", "Repair") : t("立即更新", "Update");
+      const updatePill = showBanner
         ? `<div class="update-pill">
             <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;">
-              <span class="ver-tag mono">v${esc(updVer)}</span>
-              <span>${t("有可用更新", "Update available")}</span>
+              <span class="ver-tag mono">v${esc(bannerVer)}</span>
+              <span>${bannerLabel}</span>
             </div>
-            <button type="button" id="actUpgrade" ${S.busy ? "disabled" : ""} class="m3-btn primary sm">${t("立即更新", "Update")}</button>
+            <button type="button" id="actUpgrade" ${S.busy ? "disabled" : ""} class="m3-btn primary sm">${bannerBtn}</button>
           </div>`
         : "";
 
-      const actions = isOff
+      const actions = isCorrupted
         ? `<div class="actions">
-            <button type="button" id="actInstall" ${S.busy ? "disabled" : ""} class="m3-btn primary lg">${t("安装 Runtime", "Install Runtime")}</button>
-          </div>`
-        : `<div class="actions">
-            ${
-              isIdle
-                ? `<button type="button" id="actStart" ${S.busy ? "disabled" : ""} class="m3-btn primary">${t("启动", "Start")}</button>`
-                : `<button type="button" id="actRestart" ${S.busy ? "disabled" : ""} class="m3-btn tonal">${t("重启", "Restart")}</button>
-                   <button type="button" id="actSleep" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("休眠", "Sleep")}</button>`
-            }
-            <button type="button" id="actCheck" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("检测更新", "Check Update")}</button>
+            <button type="button" id="actRepair" ${S.busy ? "disabled" : ""} class="m3-btn primary lg">${t("立即修复", "Repair")}</button>
             <button type="button" id="actUninstall" ${S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载", "Uninstall")}</button>
-          </div>`;
+          </div>`
+        : isOff
+          ? `<div class="actions">
+              <button type="button" id="actInstall" ${S.busy ? "disabled" : ""} class="m3-btn primary lg">${t("安装 Runtime", "Install Runtime")}</button>
+            </div>`
+          : `<div class="actions">
+              ${
+                isIdle
+                  ? `<button type="button" id="actStart" ${S.busy ? "disabled" : ""} class="m3-btn primary">${t("启动", "Start")}</button>`
+                  : `<button type="button" id="actRestart" ${S.busy ? "disabled" : ""} class="m3-btn tonal">${t("重启", "Restart")}</button>
+                     <button type="button" id="actSleep" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("休眠", "Sleep")}</button>`
+              }
+              <button type="button" id="actCheck" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("检测更新", "Check Update")}</button>
+              <button type="button" id="actUninstall" ${S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载", "Uninstall")}</button>
+            </div>`;
 
       const memText = S.running ? (S.memoryMb > 0 ? S.memoryMb.toFixed(1) + " MB" : "< 1 MB") : "0 MB";
-      const metrics = isOff
+      const healthColor = !S.running ? "var(--warn)" : (S.healthy ? "var(--success)" : "var(--err)");
+      const healthText = !S.running
+        ? t("待机", "Idle")
+        : S.healthy
+          ? t("正常", "OK")
+          : isMismatch
+            ? t("不匹配", "Mismatch")
+            : t("异常", "Error");
+
+      const metrics = (isOff || isCorrupted)
         ? ""
         : `<div class="metrics">
             <div class="metric">
@@ -1253,7 +1321,7 @@
             <div class="metric">
               <div class="metric-label">${t("健康", "Health")}</div>
               <div class="metric-val">
-                <span style="color:${S.running ? "var(--success)" : "var(--warn)"}">${S.running ? t("正常", "OK") : t("待机", "Idle")}</span>
+                <span style="color:${healthColor}">${healthText}</span>
                 <button type="button" id="actDoctor" ${S.busy ? "disabled" : ""} class="link-btn">${t("检测", "Test")}</button>
               </div>
             </div>
@@ -1267,7 +1335,7 @@
               <h1>${title}</h1>
               ${helpBtn(statusHelp, false)}
             </div>
-            <div class="sub-mono mono">${isOff ? esc(S.rootPath) : "Web# Runtime v" + esc(S.version || S.bundledVersion)}</div>
+            <div class="sub-mono mono">${esc(subline)}</div>
           </div>
         </div>
         ${wave}
@@ -1277,21 +1345,49 @@
       ${metrics}`;
     }
 
+    function renderBrowserStatus(b) {
+      if (!b.bridged) {
+        return `<span class="pill">${b.detected ? t("未开启", "Off") : t("未检测到", "Missing")}</span>`;
+      }
+      const st = b.extStatus || "unknown";
+      const v = b.extVersion ? "v" + b.extVersion : "";
+      const staged = b.stagedVersion ? "v" + b.stagedVersion : ("v" + (S.version || S.bundledVersion));
+      if (st === "ok") {
+        return `<span class="pill ok">${v ? esc(v) + " · " : ""}${t("就绪", "Ready")}</span>`;
+      }
+      if (st === "reload_needed") {
+        return `<span class="pill warn">${t("插件 ", "Ext ")}${esc(v)} · ${t("需刷新", "Reload")}</span>`
+          + helpBtn(t("磁盘扩展已更新至 " + staged + "，但浏览器仍加载旧版 " + v + "。请打开扩展页点击“重新加载”。", "Unpacked files are updated to " + staged + ", but the browser still runs " + v + ". Open extensions page and click Reload."), false);
+      }
+      if (st === "outdated") {
+        return `<span class="pill warn">${t("插件 ", "Ext ")}${esc(v)} · ${t("版本不一致", "Outdated")}</span>`
+          + helpBtn(t("浏览器插件版本（" + v + "）与当前 Runtime（" + staged + "）不一致，请更新插件并刷新。", "Browser extension (" + v + ") differs from Runtime (" + staged + "). Update and reload the extension."), false);
+      }
+      if (st === "wrong_id") {
+        return `<span class="pill err">${t("扩展 ID 不匹配", "Wrong ID")}</span>`
+          + helpBtn(t("检测到浏览器加载了无固定 ID 的扩展包（如直接解压 extension.zip），无法与本机通信。请移除后通过右侧“离线加载”按钮重新加载。", "Detected an extension loaded with a random ID (e.g. from extension.zip). Remove it and load via the Unpacked button."), false);
+      }
+      if (st === "disabled") {
+        return `<span class="pill warn">${t("插件已禁用", "Disabled")}</span>`;
+      }
+      if (st === "not_installed") {
+        return `<span class="pill">${t("未装插件", "No Extension")}</span>`;
+      }
+      return `<span class="pill ok">${t("就绪", "Ready")}</span>`;
+    }
+
     function renderBrowsers() {
       const off = !S.installed || S.busy;
       const rows = S.browsers.map((b) => {
         const isFf = b.id === "Firefox";
         const isSafari = b.id === "Safari";
-        const pill = b.bridged
-          ? `<span class="pill ok">${t("就绪", "Ready")}</span>`
-          : `<span class="pill">${b.detected ? t("未开启", "Off") : t("未检测到", "Missing")}</span>`;
         const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : (isSafari ? t("扩展设置", "Settings") : t("离线加载", "Unpacked"));
         const storeLbl = isFf ? t("商店", "AMO") : (isSafari ? "Safari" : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store")));
         return `<div class="browser-row">
           <div class="browser-left">
             <div class="browser-ico">${esc(b.name.slice(0, 2))}</div>
             <span class="browser-name">${esc(b.name)}</span>
-            ${pill}
+            ${renderBrowserStatus(b)}
           </div>
           <div class="browser-right">
             <button type="button" data-store="${esc(b.id)}" class="m3-btn soft sm">${storeLbl} &#8599;</button>
@@ -1304,7 +1400,7 @@
       return `<div class="section-head">
         <div style="display:flex;align-items:center;gap:8px;">
           <h2>${t("浏览器", "Browsers")}</h2>
-          ${helpBtn(t("开启右侧开关即允许该浏览器的 Web# 插件与本机通信。无论先装插件还是先装 Runtime，开启后立刻连通，Firefox 无需手动导入 .xpi。", "Toggle on to bridge that browser's Web# extension to this Runtime. Works in any install order; Firefox never requires an .xpi file."), false)}
+          ${helpBtn(t("开启右侧开关即允许该浏览器的 Web# 插件与本机通信，并自动检测浏览器中已加载的插件版本。", "Toggle on to bridge that browser's Web# extension to this Runtime and inspect its loaded extension version."), false)}
         </div>
         <button type="button" id="actBridgeAll" ${off ? "disabled" : ""} class="m3-btn tonal sm">${t("全部开启", "Enable All")}</button>
       </div>
@@ -1350,15 +1446,16 @@
       <div class="actions">
         <button type="button" id="actOpenDir" class="m3-btn soft">${t("打开数据目录 ↗", "Data Folder ↗")}</button>
         <button type="button" id="actCopyDiag" class="m3-btn soft">${t("复制诊断信息", "Copy Diagnostics")}</button>
-        <button type="button" id="actUninstall2" ${!S.installed || S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载 Web#", "Uninstall")}</button>
+        <button type="button" id="actUninstall2" ${(!S.installed && !S.corrupted) || S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载 Web#", "Uninstall")}</button>
       </div>`;
     }
 
     function bindEvents() {
       const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
       on("actInstall", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "安装完成，浏览器已自动就绪", "Installed — browsers are ready"));
+      on("actRepair", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "修复完成，Runtime v" + S.bundledVersion + " 已就绪", "Repaired — Runtime v" + S.bundledVersion + " ready"));
       on("actUpgrade", () => {
-        if (S.bundledVersion && S.version && S.bundledVersion !== S.version) {
+        if (S.needsRepair || (S.bundledVersion && S.version && S.bundledVersion !== S.version)) {
           runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "已更新至 v" + S.bundledVersion, "Updated to v" + S.bundledVersion);
         } else {
           callNative("openRelease", { url: S.releaseUrl });
@@ -1459,7 +1556,10 @@
     render();
     if (hasNative) {
       callNative("ready");
-      setInterval(() => { if (!S.busy && S.tab === "runtime" && S.installed) callNative("poll"); }, 4000);
+      setInterval(() => {
+        if (!S.busy && (S.tab === "runtime" || S.tab === "browsers") && (S.installed || S.corrupted))
+          callNative("poll");
+      }, 4000);
     }
   </script>
 </body>

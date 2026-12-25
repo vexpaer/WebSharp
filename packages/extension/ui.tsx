@@ -283,12 +283,21 @@ function App() {
       </header>
       {offline && (
         <section className="card">
-          <b>{t("Web# needs to reconnect", "暂时连不上这台电脑")}</b>
+          <b>
+            {offline === "VERSION_MISMATCH"
+              ? t("Version mismatch", "插件与本机 Runtime 版本不兼容")
+              : t("Web# needs to reconnect", "暂时连不上这台电脑")}
+          </b>
           <p>
-            {t(
-              "Install or reopen the Web# local runtime (Windows / macOS / Linux), then retry.",
-              "请先安装或重新打开本机 Web# 运行时（支持 Windows / macOS / Linux），随后重试。",
-            )}
+            {offline === "VERSION_MISMATCH"
+              ? t(
+                  "This extension and your local Web# runtime use different protocol versions. Update both to the latest release and reload the extension.",
+                  "当前插件与本机 Web# 运行时的协议版本不一致。请将本机 Runtime 与插件同步更新至最新版本，并在扩展页点击刷新。",
+                )
+              : t(
+                  "Install or reopen the Web# local runtime (Windows / macOS / Linux), then retry.",
+                  "请先安装或重新打开本机 Web# 运行时（支持 Windows / macOS / Linux），随后重试。",
+                )}
           </p>
           <div className="actions">
             <button
@@ -307,7 +316,8 @@ function App() {
           <details>
             <summary>{t("Diagnostics", "诊断信息")}</summary>
             <code>
-              {offline} · {chrome.runtime.id}
+              {offline} · v{chrome.runtime.getManifest().version} ·{" "}
+              {chrome.runtime.id}
             </code>
           </details>
         </section>

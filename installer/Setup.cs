@@ -294,16 +294,23 @@ internal class Setup : Form {
                 await Task.Run(() => runtime.BridgeAllDetected());
             } else if (action == "doctor") {
                 bool ok = false;
-                await Task.Run(() => runtime.RunDoctorJson(out ok));
-                okMessage = ok
-                    ? L("健康检查通过", "Health check passed")
-                    : L("服务未连接（可点击启动）", "Runtime is idle or disconnected");
+                string diag = await Task.Run(() => runtime.RunDoctorJson(out ok));
+                if (ok) {
+                    okMessage = L("健康检查通过", "Health check passed");
+                } else if (diag.Contains("VERSION_MISMATCH")) {
+                    errMessage = L("运行中的服务协议版本不匹配，请点击“立即更新”或“重启”。", "Running runtime protocol mismatch. Click Update or Restart.");
+                } else if (diag.Contains("NOT_INSTALLED")) {
+                    errMessage = L("安装文件不完整，请点击“修复”重新安装。", "Installation is incomplete. Click Repair to reinstall.");
+                } else {
+                    okMessage = L("服务未连接（可点击启动）", "Runtime is idle or disconnected");
+                }
             } else if (action == "checkUpdate") {
                 var rel = await Task.Run(() => runtime.CheckLatestRelease());
                 latestVersion = rel["latestVersion"] as string ?? "";
                 releaseUrl = rel["releaseUrl"] as string ?? Runtime.ReleasesLatestPage;
                 var snapNow = runtime.GetStatusSnapshot(darkTheme);
-                string cur = snapNow["version"] as string ?? Runtime.Version;
+                string cur = snapNow["version"] as string ?? "";
+                if (String.IsNullOrEmpty(cur)) cur = Runtime.Version;
                 if (!String.IsNullOrEmpty(latestVersion) && latestVersion != cur)
                     okMessage = L("发现新版本 v" + latestVersion, "New version v" + latestVersion + " available");
                 else
@@ -444,16 +451,22 @@ internal class Setup : Form {
         if (!fallbackBuilt) return;
         var snap = runtime.GetStatusSnapshot(false);
         bool installed = (bool)snap["installed"];
+        bool corrupted = snap.ContainsKey("corrupted") && (bool)snap["corrupted"];
         bool running = (bool)snap["running"];
-        fbStatus.Text = !installed
-            ? L("未安装 · 点击下方一键安装并配置全部浏览器", "Not installed · Click below to install and configure browsers")
-            : (running
-                ? L("运行中 · Web# Runtime v" + snap["version"], "Running · Web# Runtime v" + snap["version"])
-                : L("休眠中 · 0 MB 内存（打开 Web# 网页自动唤醒）", "Asleep · 0 MB RAM (wakes on demand)"));
-        fbPrimary.Text = !installed ? L("安装 Runtime", "Install Runtime") : (running ? L("重启", "Restart") : L("启动", "Start"));
+        bool healthy = snap.ContainsKey("healthy") && (bool)snap["healthy"];
+        fbStatus.Text = corrupted
+            ? L("安装文件不完整 · 点击下方修复并重新部署 Runtime", "Incomplete installation · Click below to repair Web# Runtime")
+            : !installed
+                ? L("未安装 · 点击下方一键安装并配置全部浏览器", "Not installed · Click below to install and configure browsers")
+                : (running
+                    ? (healthy
+                        ? L("运行中 · Web# Runtime v" + snap["version"], "Running · Web# Runtime v" + snap["version"])
+                        : L("服务异常 · 请点击重启或修复", "Unhealthy · Click Restart or Repair"))
+                    : L("休眠中 · 0 MB 内存（打开 Web# 网页自动唤醒）", "Asleep · 0 MB RAM (wakes on demand)"));
+        fbPrimary.Text = corrupted ? L("修复 Runtime", "Repair Runtime") : (!installed ? L("安装 Runtime", "Install Runtime") : (running ? L("重启", "Restart") : L("启动", "Start")));
         fbSecondary.Text = L("休眠", "Sleep");
         fbSecondary.Visible = installed && running;
-        fbUninstall.Visible = installed;
+        fbUninstall.Visible = installed || corrupted;
         var list = snap["browsers"] as Map[];
         if (list != null) {
             foreach (var cb in fbBrowsers) {

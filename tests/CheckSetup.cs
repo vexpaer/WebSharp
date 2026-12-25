@@ -111,9 +111,53 @@ class Check {
             }
             Require(rt.Doctor());
 
+            Console.WriteLine("CheckSetup: 302 redirect tag parser & browser extension version inspection");
+            string parsedVer, parsedUrl;
+            Require(Runtime.TryParseReleaseTagUrl("https://github.com/vexpaer/WebSharp/releases/tag/v0.1.4", out parsedVer, out parsedUrl) && parsedVer == "0.1.4");
+            Require(Runtime.TryParseReleaseTagUrl("/vexpaer/WebSharp/releases/tag/v0.1.5?x=1", out parsedVer, out parsedUrl) && parsedVer == "0.1.5");
+            Require(!Runtime.TryParseReleaseTagUrl("https://github.com/vexpaer/WebSharp/releases", out parsedVer, out parsedUrl));
+
+            var fakeProfiles = Path.Combine(root, "_fake_profiles");
+            var edgeDef = Path.Combine(fakeProfiles, "Edge", "Default");
+            var chromeDef = Path.Combine(fakeProfiles, "Chrome", "Default");
+            var ffProf = Path.Combine(fakeProfiles, "Firefox", "abc.default");
+            Directory.CreateDirectory(edgeDef);
+            Directory.CreateDirectory(chromeDef);
+            Directory.CreateDirectory(ffProf);
+            rt.BrowserProfileBaseOverride = fakeProfiles;
+            File.WriteAllText(Path.Combine(edgeDef, "Preferences"),
+                "{\"extensions\":{\"settings\":{\"akndfhhbhdnmlmpdpnkppefgkjifliji\":{\"state\":1,\"location\":4,\"manifest\":{\"name\":\"Web#\",\"version\":\"0.1.2\"}}}}}");
+            var edgeReload = rt.InspectBrowserExtension("Edge", Runtime.Version);
+            Require((string)edgeReload["extStatus"] == "reload_needed" && (string)edgeReload["extVersion"] == "0.1.2");
+            File.WriteAllText(Path.Combine(chromeDef, "Preferences"),
+                "{\"extensions\":{\"settings\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":{\"state\":1,\"location\":4,\"manifest\":{\"name\":\"Web#\",\"version\":\"" + Runtime.Version + "\"}}}}}");
+            var chromeWrong = rt.InspectBrowserExtension("Chrome", Runtime.Version);
+            Require((string)chromeWrong["extStatus"] == "wrong_id");
+            File.WriteAllText(Path.Combine(ffProf, "extensions.json"),
+                "{\"addons\":[{\"id\":\"" + Runtime.Gecko + "\",\"version\":\"0.1.2\",\"active\":true,\"userDisabled\":false}]}");
+            var ffOld = rt.InspectBrowserExtension("Firefox", Runtime.Version);
+            Require((string)ffOld["extStatus"] == "outdated" && (string)ffOld["extVersion"] == "0.1.2");
+            rt.BrowserProfileBaseOverride = null;
+            Directory.Delete(fakeProfiles, true);
+
+            Console.WriteLine("CheckSetup: corrupted missing websharp.exe detection & recovery while supervisor runs");
+            File.Delete(rt.Bin("websharp"));
+            Require(!rt.IsInstalled && rt.IsCorrupted);
+            var brokenSnap = rt.GetStatusSnapshot(false);
+            Require((bool)brokenSnap["corrupted"] && !(bool)brokenSnap["installed"]);
+            // StopSupervisor must recover cleanly even when websharp.exe is missing (no Win32 file-not-found).
+            rt.StopSupervisor(true);
+            Require(!rt.IsSupervisorRunning());
+            rt.Install(new[]{"Edge","Firefox"});
+            Require(rt.IsInstalled && !rt.IsCorrupted);
+            rt.Start();
+            Require(rt.Doctor());
+            var healthySnap = rt.GetStatusSnapshot(false);
+            Require((bool)healthySnap["healthy"] && (string)healthySnap["version"] == Runtime.Version);
+
             Console.WriteLine("CheckSetup: uninstall keeping grants, reinstall, full uninstall");
             rt.Uninstall(true);
-            Require(!rt.IsInstalled && File.Exists(path));
+            Require(!rt.IsInstalled && !rt.IsCorrupted && File.Exists(path));
             rt.Install(new[]{"Firefox"});
             Require(rt.IsInstalled);
             var cfg2=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));

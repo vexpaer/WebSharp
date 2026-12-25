@@ -3,7 +3,7 @@ import Foundation
 import Security
 import WebKit
 
-private let kVersion = "0.1.3"
+private let kVersion = "0.1.4"
 private let kHostName = "dev.websharp.runtime"
 private let kFirefoxGecko = "websharp@vexpaer.com"
 private let kReleasesApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest"
@@ -53,9 +53,27 @@ final class MacRuntimeManager {
         return rootDir.appendingPathComponent("config/\(name).json")
     }
 
+    func missingCoreFiles() -> [String] {
+        var missing: [String] = []
+        if !fm.fileExists(atPath: configUrl("install").path) { missing.append("config/install.json") }
+        if !fm.isExecutableFile(atPath: binUrl("supervisor").path) { missing.append("bin/supervisor") }
+        if !fm.isExecutableFile(atPath: binUrl("websharp").path) { missing.append("bin/websharp") }
+        if !fm.isExecutableFile(atPath: binUrl("websharp-host").path) { missing.append("bin/websharp-host") }
+        return missing
+    }
+
+    var hasAnyBinary: Bool {
+        return fm.fileExists(atPath: binUrl("supervisor").path)
+            || fm.fileExists(atPath: binUrl("websharp").path)
+            || fm.fileExists(atPath: binUrl("websharp-host").path)
+    }
+
     var isInstalled: Bool {
-        return fm.fileExists(atPath: configUrl("install").path)
-            && fm.isExecutableFile(atPath: binUrl("supervisor").path)
+        return missingCoreFiles().isEmpty
+    }
+
+    var isCorrupted: Bool {
+        return !isInstalled && (hasAnyBinary || runningSupervisorPid() != nil)
     }
 
     func readConfig() -> [String: Any]? {
@@ -165,12 +183,40 @@ final class MacRuntimeManager {
         return (code == 0, out.isEmpty ? "{\"error\":\"NOT_CONNECTED\"}" : out)
     }
 
-    func stopSupervisor() throws {
-        guard runningSupervisorPid() != nil else { return }
+    func stopSupervisor(allowForceIfBroken: Bool = true) throws {
+        guard let pid = runningSupervisorPid() else { return }
         let cli = binUrl("websharp").path
-        guard fm.isExecutableFile(atPath: cli) else { return }
-        let (code, _) = runProcess(cli, ["shutdown", "--json"], timeoutSec: 5.0)
+        if !fm.isExecutableFile(atPath: cli) {
+            if allowForceIfBroken {
+                _ = runProcess("/bin/kill", ["-TERM", "\(pid)"], timeoutSec: 2.0)
+                for _ in 0..<20 {
+                    if runningSupervisorPid() == nil { return }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                _ = runProcess("/bin/kill", ["-KILL", "\(pid)"], timeoutSec: 2.0)
+                return
+            }
+            throw NSError(domain: "WebSharp", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: L("缺少 bin/websharp，请点击“修复”重新安装。", "Missing bin/websharp. Click Repair to reinstall.")
+            ])
+        }
+        let (code, out) = runProcess(cli, ["shutdown", "--json"], timeoutSec: 5.0)
         if code != 0 {
+            var errCode = ""
+            if let data = out.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let err = obj["error"] as? String {
+                errCode = err
+            }
+            if errCode != "BUSY" && allowForceIfBroken && (errCode == "VERSION_MISMATCH" || errCode == "NOT_CONNECTED" || errCode.isEmpty) {
+                _ = runProcess("/bin/kill", ["-TERM", "\(pid)"], timeoutSec: 2.0)
+                for _ in 0..<20 {
+                    if runningSupervisorPid() == nil { return }
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                _ = runProcess("/bin/kill", ["-KILL", "\(pid)"], timeoutSec: 2.0)
+                return
+            }
             throw NSError(domain: "WebSharp", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: L(
                     "当前服务仍在使用。请先断开网页连接并等待本机任务完成。",
@@ -185,13 +231,17 @@ final class MacRuntimeManager {
     }
 
     func startSupervisor() throws {
-        if runDoctorJson().0 { return }
-        let sup = binUrl("supervisor")
-        guard fm.isExecutableFile(atPath: sup.path) else {
+        let missing = missingCoreFiles()
+        if !missing.isEmpty {
             throw NSError(domain: "WebSharp", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: L("未找到 Runtime 可执行文件，请重新安装。", "Runtime binary missing; please reinstall.")
+                NSLocalizedDescriptionKey: L("安装文件不完整（缺少 \(missing.joined(separator: ", "))），请点击“修复”重新安装。", "Incomplete installation (missing \(missing.joined(separator: ", "))). Click Repair to reinstall.")
             ])
         }
+        if runDoctorJson().0 { return }
+        if runningSupervisorPid() != nil {
+            try stopSupervisor(allowForceIfBroken: true)
+        }
+        let sup = binUrl("supervisor")
         let p = Process()
         p.executableURL = sup
         p.currentDirectoryURL = rootDir.appendingPathComponent("bin", isDirectory: true)
@@ -430,7 +480,70 @@ final class MacRuntimeManager {
         }
     }
 
+    final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    static func parseReleaseTagUrl(_ rawUrl: String) -> (String, String)? {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let abs: String
+        if let u = URL(string: trimmed), u.scheme != nil {
+            abs = u.absoluteString
+        } else if let base = URL(string: kReleasesPage), let u = URL(string: trimmed, relativeTo: base)?.absoluteURL {
+            abs = u.absoluteString
+        } else {
+            abs = trimmed
+        }
+        guard let range = abs.range(of: "/releases/tag/", options: .caseInsensitive) else { return nil }
+        var rest = String(abs[range.upperBound...])
+        if let cut = rest.firstIndex(where: { $0 == "?" || $0 == "#" || $0 == "/" }) {
+            rest = String(rest[..<cut])
+        }
+        rest = (rest.removingPercentEncoding ?? rest).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rest.isEmpty else { return nil }
+        let ver = (rest.hasPrefix("v") || rest.hasPrefix("V")) ? String(rest.dropFirst()) : rest
+        return ver.isEmpty ? nil : (ver, abs)
+    }
+
+    func fetchRedirectRelease(method: String) -> (String, String)? {
+        guard let url = URL(string: kReleasesPage) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 8.0)
+        req.httpMethod = method
+        req.setValue("WebSharp-Manager/\(kVersion)", forHTTPHeaderField: "User-Agent")
+        let delegate = NoRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let sem = DispatchSemaphore(value: 0)
+        var parsed: (String, String)?
+        session.dataTask(with: req) { _, resp, _ in
+            defer { sem.signal() }
+            if let http = resp as? HTTPURLResponse {
+                if let loc = http.value(forHTTPHeaderField: "Location"), let res = Self.parseReleaseTagUrl(loc) {
+                    parsed = res
+                    return
+                }
+                if let finalUrl = http.url?.absoluteString, let res = Self.parseReleaseTagUrl(finalUrl) {
+                    parsed = res
+                }
+            }
+        }.resume()
+        _ = sem.wait(timeout: .now() + 9.0)
+        return parsed
+    }
+
     func checkLatestRelease() throws -> (String, String) {
+        if let res = fetchRedirectRelease(method: "HEAD") { return res }
+        if let res = fetchRedirectRelease(method: "GET") { return res }
+
         guard let url = URL(string: kReleasesApi) else { return ("", kReleasesPage) }
         var req = URLRequest(url: url, timeoutInterval: 8.0)
         req.setValue("WebSharp-Manager/\(kVersion)", forHTTPHeaderField: "User-Agent")
@@ -456,6 +569,128 @@ final class MacRuntimeManager {
         return (outVer, outUrl)
     }
 
+    func readStagedExtensionVersion(_ browser: String) -> String {
+        if browser == "Firefox" || browser == "Safari" { return "" }
+        let url = rootDir.appendingPathComponent("extensions/chromium/manifest.json")
+        guard let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ver = obj["version"] as? String else { return "" }
+        return ver
+    }
+
+    func inspectBrowserExtension(_ browser: String, targetVersion: String) -> (String, String, String) {
+        let staged = readStagedExtensionVersion(browser)
+        if browser == "Safari" { return ("unknown", "", "") }
+        let appSup = homeDir.appendingPathComponent("Library/Application Support", isDirectory: true)
+        if browser == "Firefox" {
+            let profilesDir = appSup.appendingPathComponent("Firefox/Profiles", isDirectory: true)
+            guard let dirs = try? fm.contentsOfDirectory(at: profilesDir, includingPropertiesForKeys: nil) else {
+                return ("unknown", "", staged)
+            }
+            var parsedAny = false
+            var foundAny = false
+            var foundActive = false
+            var foundVer = ""
+            for d in dirs {
+                let f = d.appendingPathComponent("extensions.json")
+                guard let data = try? Data(contentsOf: f),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let addons = obj["addons"] as? [[String: Any]] else { continue }
+                parsedAny = true
+                for a in addons {
+                    guard (a["id"] as? String)?.lowercased() == kFirefoxGecko.lowercased() else { continue }
+                    let ver = (a["version"] as? String) ?? ""
+                    let active = ((a["active"] as? Bool) ?? true) && !((a["userDisabled"] as? Bool) ?? false)
+                    if !foundAny || (active && !foundActive) || (active && ver == targetVersion) {
+                        foundAny = true
+                        foundActive = active
+                        foundVer = ver
+                    }
+                }
+            }
+            if !parsedAny { return ("unknown", "", staged) }
+            if !foundAny { return ("not_installed", "", staged) }
+            if !foundActive { return ("disabled", foundVer, staged) }
+            return (foundVer == targetVersion ? "ok" : "outdated", foundVer, staged)
+        }
+
+        guard let expectedId = kBrowserIds[browser] else { return ("unknown", "", staged) }
+        let userData: URL
+        switch browser {
+        case "Chrome": userData = appSup.appendingPathComponent("Google/Chrome", isDirectory: true)
+        case "Edge": userData = appSup.appendingPathComponent("Microsoft Edge", isDirectory: true)
+        case "Opera": userData = appSup.appendingPathComponent("com.operasoftware.Opera", isDirectory: true)
+        default: return ("unknown", "", staged)
+        }
+        guard fm.fileExists(atPath: userData.path) else { return ("unknown", "", staged) }
+
+        var profileDirs: [URL] = []
+        if browser == "Opera" { profileDirs.append(userData) }
+        if let subs = try? fm.contentsOfDirectory(at: userData, includingPropertiesForKeys: nil) {
+            for sub in subs {
+                let n = sub.lastPathComponent
+                if n == "Default" || n.hasPrefix("Profile ") { profileDirs.append(sub) }
+            }
+        }
+        var parsedAny = false
+        var hasExpected = false
+        var expVer = ""
+        var expEnabled = false
+        var expUnpacked = false
+        var hasWrongId = false
+        var wrongVer = ""
+
+        for dir in profileDirs {
+            for fn in ["Secure Preferences", "Preferences"] {
+                let pf = dir.appendingPathComponent(fn)
+                guard let data = try? Data(contentsOf: pf),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                parsedAny = true
+                guard let exts = obj["extensions"] as? [String: Any],
+                      let settings = exts["settings"] as? [String: Any] else { continue }
+                for (id, raw) in settings {
+                    guard let entry = raw as? [String: Any],
+                          let manifest = entry["manifest"] as? [String: Any] else { continue }
+                    let ver = (manifest["version"] as? String) ?? ""
+                    let state = (entry["state"] as? Int) ?? 1
+                    let loc = (entry["location"] as? Int) ?? 0
+                    let enabled = state == 1
+                    let unpacked = loc == 4
+                    if id.lowercased() == expectedId.lowercased() {
+                        if !hasExpected || (enabled && !expEnabled) || (enabled && ver == targetVersion) {
+                            hasExpected = true
+                            expVer = ver
+                            expEnabled = enabled
+                            expUnpacked = unpacked
+                        }
+                    } else {
+                        let name = (manifest["name"] as? String) ?? ""
+                        let desc = (manifest["description"] as? String) ?? ""
+                        if name.caseInsensitiveCompare("Web#") == .orderedSame
+                            || name.caseInsensitiveCompare("WebSharp") == .orderedSame
+                            || desc.range(of: "Web# runtime", options: .caseInsensitive) != nil {
+                            if !hasWrongId || enabled {
+                                hasWrongId = true
+                                wrongVer = ver
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !parsedAny { return ("unknown", "", staged) }
+        if hasExpected {
+            if !expEnabled { return ("disabled", expVer, staged) }
+            if !targetVersion.isEmpty && expVer == targetVersion { return ("ok", expVer, staged) }
+            if expUnpacked && !staged.isEmpty && staged == targetVersion && expVer != targetVersion {
+                return ("reload_needed", expVer, staged)
+            }
+            return ("outdated", expVer, staged)
+        }
+        if hasWrongId { return ("wrong_id", wrongVer, staged) }
+        return ("not_installed", "", staged)
+    }
+
     func storeUrl(for browser: String) -> String {
         switch browser {
         case "Firefox": return "https://addons.mozilla.org/firefox/search/?q=WebSharp"
@@ -467,15 +702,51 @@ final class MacRuntimeManager {
 
     func snapshot(dark: Bool, latestVersion: String, releaseUrl: String) -> [String: Any] {
         let cfg = readConfig()
-        let installed = isInstalled
-        let running = installed && runningSupervisorPid() != nil
+        let missing = missingCoreFiles()
+        let installed = missing.isEmpty
+        let runningProc = runningSupervisorPid() != nil
+        let corrupted = !installed && (hasAnyBinary || runningProc)
+        let running = installed && runningProc
+
+        var healthy = false
+        var doctorError = ""
+        var liveVersion = ""
+        if installed && running {
+            let (ok, raw) = runDoctorJson()
+            healthy = ok
+            if let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                doctorError = (obj["error"] as? String) ?? ""
+                if let hello = obj["hello"] as? [String: Any] {
+                    if let res = hello["result"] as? [String: Any], let v = res["version"] as? String {
+                        liveVersion = v
+                    } else if let v = hello["version"] as? String {
+                        liveVersion = v
+                    }
+                }
+            }
+            if !healthy && doctorError.isEmpty { doctorError = "NOT_CONNECTED" }
+        } else if corrupted {
+            doctorError = "NOT_INSTALLED"
+        }
+
+        let cfgVer = (cfg?["version"] as? String) ?? ""
+        var reportedVersion = installed ? (!liveVersion.isEmpty ? liveVersion : cfgVer) : (corrupted ? cfgVer : kVersion)
+        if installed && reportedVersion.isEmpty { reportedVersion = "0.1.0" }
+        let needsRepair = corrupted || (installed && running && !healthy)
+        let targetExtVer = !reportedVersion.isEmpty ? reportedVersion : kVersion
+
         let bridgedSet = Set((cfg?["browsers"] as? [String]) ?? [])
         let browsers: [[String: Any]] = kDisplayOrder.map { b in
+            let (extStatus, extVersion, stagedVersion) = inspectBrowserExtension(b, targetVersion: targetExtVer)
             return [
                 "id": b,
                 "name": b,
                 "detected": isBrowserInstalled(b),
-                "bridged": installed && bridgedSet.contains(b)
+                "bridged": installed && bridgedSet.contains(b),
+                "extStatus": extStatus,
+                "extVersion": extVersion,
+                "stagedVersion": stagedVersion
             ]
         }
         var snap: [String: Any] = [
@@ -483,10 +754,15 @@ final class MacRuntimeManager {
             "dark": dark,
             "sysLang": isZhLocale() ? "zh" : "en",
             "installed": installed,
-            "running": running,
-            "version": installed ? ((cfg?["version"] as? String) ?? kVersion) : kVersion,
+            "corrupted": corrupted,
+            "missingFiles": corrupted ? missing : [],
+            "needsRepair": needsRepair,
+            "running": running || (corrupted && runningProc),
+            "healthy": healthy,
+            "doctorError": doctorError,
+            "version": reportedVersion,
             "bundledVersion": kVersion,
-            "memoryMb": running ? supervisorMemoryMb() : 0.0,
+            "memoryMb": runningProc ? supervisorMemoryMb() : 0.0,
             "rootPath": rootDir.path,
             "loginAutoStart": fm.fileExists(atPath: plistUrl.path),
             "idleSleep": (cfg?["idleSleep"] as? Bool) ?? true,
@@ -739,10 +1015,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
         case "doctor":
             workQueue.async {
-                let (ok, _) = self.manager.runDoctorJson()
-                let msg = ok ? L("健康检查通过", "Health check passed") : L("服务未连接（可点击启动）", "Runtime is idle or disconnected")
+                let (ok, raw) = self.manager.runDoctorJson()
                 let snap = self.manager.snapshot(dark: dark, latestVersion: self.latestVersion, releaseUrl: self.releaseUrl)
-                self.sendReply(id: id, ok: true, message: msg, state: snap)
+                if ok {
+                    self.sendReply(id: id, ok: true, message: L("健康检查通过", "Health check passed"), state: snap)
+                } else if raw.contains("VERSION_MISMATCH") {
+                    self.sendReply(id: id, ok: false, error: L("运行中的服务协议版本不匹配，请点击“立即更新”或“重启”。", "Running runtime protocol mismatch. Click Update or Restart."), state: snap)
+                } else if raw.contains("NOT_INSTALLED") {
+                    self.sendReply(id: id, ok: false, error: L("安装文件不完整，请点击“修复”重新安装。", "Installation is incomplete. Click Repair to reinstall."), state: snap)
+                } else {
+                    self.sendReply(id: id, ok: true, message: L("服务未连接（可点击启动）", "Runtime is idle or disconnected"), state: snap)
+                }
             }
         case "checkUpdate":
             workQueue.async {
@@ -751,7 +1034,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     self.latestVersion = ver
                     self.releaseUrl = url
                     let snap = self.manager.snapshot(dark: dark, latestVersion: ver, releaseUrl: url)
-                    let cur = (snap["version"] as? String) ?? kVersion
+                    let curRaw = (snap["version"] as? String) ?? ""
+                    let cur = curRaw.isEmpty ? kVersion : curRaw
                     let msg = (!ver.isEmpty && ver != cur)
                         ? L("发现新版本 v\(ver)", "New version v\(ver) available")
                         : L("已是最新版本 v\(cur)", "Up to date (v\(cur))")
