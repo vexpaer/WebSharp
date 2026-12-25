@@ -921,9 +921,9 @@ document.getElementById("send").onclick = async () => {
   await input.fill("https://" + first);
   await input.press("Enter");
   await ui.getByRole("heading", { name: first }).waitFor();
-  const noneRadio = ui.getByRole("radio", { name: /No access/ });
+  const noneRadio = ui.getByRole("radio", { name: /^No access/ });
   await noneRadio.click();
-  await ui.locator("[role=radio][aria-checked=true]", { hasText: /No access/ }).waitFor();
+  await ui.locator("[role=radio][aria-checked=true]", { hasText: /^No access/ }).waitFor();
   await site.bringToFront();
   await openSite(first);
   assert.equal(
@@ -931,8 +931,8 @@ document.getElementById("send").onclick = async () => {
     "DENIED",
   );
   await ui.bringToFront();
-  await ui.getByRole("radio", { name: /Sandboxed/ }).click();
-  await ui.locator("[role=radio][aria-checked=true]", { hasText: /Sandboxed/ }).waitFor();
+  await ui.getByRole("radio", { name: /^Sandboxed/ }).click();
+  await ui.locator("[role=radio][aria-checked=true]", { hasText: /^Sandboxed/ }).waitFor();
   await site.bringToFront();
   await openSite(first);
   await askGlobal("CANCELLED", "dismiss", globalTitle, first);

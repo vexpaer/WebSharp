@@ -286,9 +286,12 @@ mod tests {
         let sbpl = macos::build_seatbelt_profile(&spec, std::path::Path::new("/usr/bin/env"));
         assert!(sbpl.contains("(deny default)"));
         assert!(sbpl.contains("(allow file-read* file-write* (subpath \"/Users/dev/Library/Application Support/WebSharp/apps/a/data\"))"));
+        let escaped_artifacts = artifacts_dir
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
         assert!(sbpl.contains(&format!(
-            "(allow file-read* (subpath \"{}\"))",
-            artifacts_dir.display()
+            "(allow file-read* (subpath \"{escaped_artifacts}\"))"
         )));
         assert!(
             sbpl.contains("(allow file-read* (subpath \"/Users/dev/Projects/My \\\"Demo\\\"\"))")
