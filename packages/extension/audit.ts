@@ -182,6 +182,8 @@ export type AuditRecorderOptions = {
   maxEntries?: number;
   flushDelayMs?: number;
   flushThreshold?: number;
+  retryBaseDelayMs?: number;
+  retryMaxDelayMs?: number;
   now?: () => number;
   uuid?: () => string;
 };
@@ -189,91 +191,195 @@ export type AuditRecorderOptions = {
 /**
  * Bounded in-memory ring buffer with debounced batch persistence and serialized
  * flush/clear/pause operations (O(1) queue depth, no race on clear).
+ *
+ * If initial hydration fails, persisted storage is NEVER overwritten with an
+ * unhydrated buffer or default paused=false; a backoff retry is scheduled.
  */
 export function createAuditRecorder(opts: AuditRecorderOptions) {
   const maxEntries = opts.maxEntries ?? 200;
   const flushDelayMs = opts.flushDelayMs ?? 300;
   const flushThreshold = opts.flushThreshold ?? 25;
+  const retryBaseDelayMs = opts.retryBaseDelayMs ?? 1000;
+  const retryMaxDelayMs = opts.retryMaxDelayMs ?? 30_000;
   const now = opts.now ?? (() => Date.now());
   const uuid = opts.uuid ?? (() => crypto.randomUUID());
 
   let hydrated = false;
-  let hydrating: Promise<void> | null = null;
+  let hydrating: Promise<boolean> | null = null;
   let buffer: AuditEntry[] = [];
   let paused = false;
-  let dirty = false;
+  let dirtyLog = false;
+  let dirtyPaused = false;
   let dirtyCount = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempts = 0;
   let flushing: Promise<void> | null = null;
+  let disposed = false;
   // Tracks explicit mutations performed before initial hydration completes so
-  // hydrate never overwrites a newer clear/pause/append.
+  // hydrate never overwrites a newer clear/pause, and failed hydration never
+  // clobbers unknown keys.
   let clearedBeforeHydrate = false;
+  let pendingClearWrite = false;
   let pausedOverride: boolean | undefined;
 
-  async function ensureHydrated(): Promise<void> {
-    if (hydrated) return;
+  function clearTimers() {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+  }
+
+  function scheduleRetry() {
+    if (disposed || retryTimer) return;
+    const delay = Math.min(
+      retryMaxDelayMs,
+      retryBaseDelayMs * 2 ** Math.min(retryAttempts, 6),
+    );
+    retryAttempts++;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void flush();
+    }, delay);
+  }
+
+  async function ensureHydrated(): Promise<boolean> {
+    if (hydrated) return true;
     if (!hydrating) {
       hydrating = opts.storage
         .get(["auditLog", "auditPaused"])
         .then((stored) => {
-          if (pausedOverride === undefined && typeof stored.auditPaused === "boolean") {
+          retryAttempts = 0;
+          if (
+            pausedOverride === undefined &&
+            typeof stored.auditPaused === "boolean"
+          ) {
             paused = stored.auditPaused;
+          } else if (pausedOverride !== undefined) {
+            paused = pausedOverride;
           }
-          if (!clearedBeforeHydrate && Array.isArray(stored.auditLog)) {
-            const existing = (stored.auditLog as AuditEntry[]).map((e) => ({
-              ...e,
-              outcome: normalizeAuditSource(e.outcome),
-            }));
-            // Prepend any entries already buffered while hydration was in flight.
-            buffer = [...buffer, ...existing].slice(0, maxEntries);
+          if (!clearedBeforeHydrate) {
+            const existing = Array.isArray(stored.auditLog)
+              ? (stored.auditLog as AuditEntry[]).map((e) => ({
+                  ...e,
+                  outcome: normalizeAuditSource(e.outcome),
+                }))
+              : [];
+            if (paused && pausedOverride === undefined) {
+              // Recording was already paused on disk before this cold start:
+              // drop any entries buffered prior to hydration and keep history intact.
+              buffer = existing.slice(0, maxEntries);
+              dirtyLog = false;
+              dirtyCount = 0;
+            } else {
+              // Prepend entries buffered while hydration was pending.
+              buffer = [...buffer, ...existing].slice(0, maxEntries);
+            }
+          } else if (paused && pausedOverride === undefined) {
+            buffer = [];
+            if (!pendingClearWrite) {
+              dirtyLog = false;
+              dirtyCount = 0;
+            }
           }
+          pendingClearWrite = false;
           hydrated = true;
+          return true;
         })
-        .catch(() => {
-          hydrated = true;
-        })
+        .catch(() => false)
         .finally(() => {
           hydrating = null;
         });
     }
-    await hydrating;
+    return hydrating;
   }
 
   function scheduleFlush() {
+    if (disposed || retryTimer) return;
     if (dirtyCount >= flushThreshold) {
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
       }
       void flush();
       return;
     }
-    if (!timer) {
-      timer = setTimeout(() => {
-        timer = undefined;
+    if (!flushTimer) {
+      flushTimer = setTimeout(() => {
+        flushTimer = undefined;
         void flush();
       }, flushDelayMs);
     }
   }
 
   async function flush(): Promise<void> {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
+    if (disposed) return;
+    clearTimers();
     if (flushing) {
       await flushing;
-      if (!dirty) return;
+      if (!dirtyLog && !dirtyPaused) return;
+      clearTimers();
     }
     flushing = (async () => {
-      await ensureHydrated();
-      while (dirty) {
-        dirty = false;
+      const ok = await ensureHydrated();
+      if (!ok) {
+        // Never overwrite persisted history or paused state when initial read fails.
+        // Only persist keys explicitly overridden by the user (clear / setPaused).
+        const explicit: Record<string, unknown> = {};
+        const wroteExplicitLog = pendingClearWrite;
+        const targetPaused = pausedOverride;
+        const wroteExplicitPaused = targetPaused !== undefined && dirtyPaused;
+        if (wroteExplicitLog) {
+          explicit.auditLog = [];
+        }
+        if (wroteExplicitPaused) {
+          explicit.auditPaused = targetPaused;
+        }
+        if (wroteExplicitLog || wroteExplicitPaused) {
+          try {
+            await opts.storage.set(explicit);
+            if (wroteExplicitLog) {
+              pendingClearWrite = false;
+              if (buffer.length === 0) {
+                dirtyLog = false;
+                dirtyCount = 0;
+              }
+            }
+            if (wroteExplicitPaused && pausedOverride === targetPaused) {
+              dirtyPaused = false;
+            }
+          } catch {
+            // Keep dirty flags set and fall through to retry.
+          }
+        }
+        if (dirtyLog || dirtyPaused || pendingClearWrite) {
+          scheduleRetry();
+        }
+        return;
+      }
+
+      while (dirtyLog || dirtyPaused) {
+        const writeLog = dirtyLog;
+        const writePaused = dirtyPaused;
+        dirtyLog = false;
+        dirtyPaused = false;
         dirtyCount = 0;
-        const snapshot = buffer.slice(0, maxEntries);
-        await opts.storage
-          .set({ auditLog: snapshot, auditPaused: paused })
-          .catch(() => {});
+        const payload: Record<string, unknown> = {};
+        if (writeLog) payload.auditLog = buffer.slice(0, maxEntries);
+        if (writePaused) payload.auditPaused = paused;
+        try {
+          await opts.storage.set(payload);
+          retryAttempts = 0;
+        } catch {
+          dirtyLog = dirtyLog || writeLog;
+          dirtyPaused = dirtyPaused || writePaused;
+          scheduleRetry();
+          break;
+        }
       }
     })();
     try {
@@ -302,15 +408,18 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
     };
     buffer.unshift(entry);
     if (buffer.length > maxEntries) buffer.length = maxEntries;
-    dirty = true;
+    dirtyLog = true;
     dirtyCount++;
     scheduleFlush();
   }
 
   async function clear(): Promise<void> {
-    clearedBeforeHydrate = true;
+    if (!hydrated) {
+      clearedBeforeHydrate = true;
+      pendingClearWrite = true;
+    }
     buffer = [];
-    dirty = true;
+    dirtyLog = true;
     dirtyCount = 0;
     await flush();
   }
@@ -318,13 +427,22 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
   async function setPaused(next: boolean): Promise<void> {
     paused = next;
     pausedOverride = next;
-    dirty = true;
+    dirtyPaused = true;
     await flush();
   }
 
-  function snapshot(): { entries: AuditEntry[]; paused: boolean } {
-    return { entries: buffer.slice(), paused };
+  function snapshot(): {
+    entries: AuditEntry[];
+    paused: boolean;
+    hydrated: boolean;
+  } {
+    return { entries: buffer.slice(), paused, hydrated };
   }
 
-  return { record, flush, clear, setPaused, snapshot };
+  function dispose() {
+    disposed = true;
+    clearTimers();
+  }
+
+  return { record, flush, clear, setPaused, snapshot, dispose };
 }

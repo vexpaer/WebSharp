@@ -172,6 +172,295 @@ test("audit ring buffer batches rapid writes, caps length, respects pause, and s
   await rec.flush();
   assert.equal(stored.auditLog.length, 0);
   assert.equal(setCalls, setsBeforePause + 1);
+  rec.dispose();
+});
+
+test("audit hydration failure never overwrites history or paused state and recovers via retry", async () => {
+  const hist1 = {
+    id: "hist-1",
+    time: 100,
+    site: "existing.test",
+    category: "files",
+    op: "fs.stat",
+    detail: "workspace/keep.txt",
+    outcome: "remembered",
+  };
+  let failGet = true;
+  let getCalls = 0;
+  let setCalls = 0;
+  let stored = {
+    auditLog: [hist1],
+    auditPaused: true,
+  };
+  const storage = {
+    async get(keys) {
+      getCalls++;
+      if (failGet) throw new Error("storage temporarily unavailable");
+      const out = {};
+      for (const k of keys) if (k in stored) out[k] = structuredClone(stored[k]);
+      return out;
+    },
+    async set(items) {
+      setCalls++;
+      stored = { ...stored, ...structuredClone(items) };
+    },
+  };
+
+  let seq = 0;
+  const rec = createAuditRecorder({
+    storage,
+    flushDelayMs: 15,
+    retryBaseDelayMs: 20,
+    retryMaxDelayMs: 40,
+    now: () => 2000 + seq,
+    uuid: () => `new-${++seq}`,
+  });
+
+  rec.record({
+    site: "https://a.test",
+    category: "files",
+    op: "fs.stat",
+    params: { ref: { root: "app", path: "a.txt" } },
+    outcome: "implicit",
+  });
+  rec.record({
+    site: "https://b.test",
+    category: "network",
+    op: "network.open",
+    params: { url: "https://b.test/x" },
+    outcome: "once",
+  });
+  await rec.flush();
+
+  // Persisted history and paused=true MUST remain untouched on failed hydrate.
+  assert.equal(getCalls, 1);
+  assert.equal(setCalls, 0);
+  assert.equal(stored.auditPaused, true);
+  assert.deepEqual(
+    stored.auditLog.map((e) => e.id),
+    ["hist-1"],
+  );
+  assert.equal(rec.snapshot().hydrated, false);
+
+  // Storage recovers: scheduled backoff retry hydrates automatically.
+  failGet = false;
+  for (let i = 0; i < 30 && !rec.snapshot().hydrated; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(rec.snapshot().hydrated, true, "auto-retried hydration");
+  assert.ok(getCalls >= 2, `expected retry get call, got ${getCalls}`);
+  assert.equal(rec.snapshot().paused, true);
+  assert.equal(stored.auditPaused, true);
+  assert.deepEqual(
+    stored.auditLog.map((e) => e.id),
+    ["hist-1"],
+    "pre-hydrate entries dropped when disk was paused",
+  );
+  assert.equal(setCalls, 0, "no redundant write when paused on disk");
+  rec.dispose();
+});
+
+test("audit hydration retry merges buffered records with disk history when unpaused", async () => {
+  const hist1 = {
+    id: "hist-1",
+    time: 100,
+    site: "existing.test",
+    category: "files",
+    op: "fs.stat",
+    detail: "workspace/keep.txt",
+    outcome: "remembered",
+  };
+  let failGet = true;
+  let getCalls = 0;
+  let setCalls = 0;
+  let stored = {
+    auditLog: [hist1],
+    auditPaused: false,
+  };
+  const storage = {
+    async get(keys) {
+      getCalls++;
+      if (failGet) throw new Error("transient read failure");
+      const out = {};
+      for (const k of keys) if (k in stored) out[k] = structuredClone(stored[k]);
+      return out;
+    },
+    async set(items) {
+      setCalls++;
+      stored = { ...stored, ...structuredClone(items) };
+    },
+  };
+
+  let seq = 0;
+  const rec = createAuditRecorder({
+    storage,
+    flushDelayMs: 15,
+    retryBaseDelayMs: 20,
+    retryMaxDelayMs: 40,
+    now: () => 3000 + seq,
+    uuid: () => `buf-${++seq}`,
+  });
+
+  rec.record({
+    site: "https://one.test",
+    category: "files",
+    op: "fs.stat",
+    params: { ref: { root: "app", path: "1.txt" } },
+    outcome: "once",
+  });
+  rec.record({
+    site: "https://two.test",
+    category: "files",
+    op: "fs.stat",
+    params: { ref: { root: "app", path: "2.txt" } },
+    outcome: "full",
+  });
+  await rec.flush();
+  assert.equal(setCalls, 0);
+  assert.deepEqual(
+    stored.auditLog.map((e) => e.id),
+    ["hist-1"],
+  );
+
+  failGet = false;
+  for (let i = 0; i < 30 && setCalls === 0; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(rec.snapshot().hydrated, true);
+  assert.ok(getCalls >= 2);
+  assert.equal(setCalls, 1);
+  assert.deepEqual(
+    stored.auditLog.map((e) => e.id),
+    ["buf-2", "buf-1", "hist-1"],
+  );
+  rec.dispose();
+});
+
+test("cold-start pause guard drops pre-hydrate records and unhydrated explicit overrides only touch their own key", async () => {
+  const hist1 = {
+    id: "hist-1",
+    time: 100,
+    site: "existing.test",
+    category: "files",
+    op: "fs.stat",
+    detail: "workspace/keep.txt",
+    outcome: "remembered",
+  };
+
+  // Part 1: cold-start paused on disk (storage.get succeeds on first try)
+  let setCalls1 = 0;
+  let stored1 = { auditLog: [hist1], auditPaused: true };
+  const rec1 = createAuditRecorder({
+    storage: {
+      async get(keys) {
+        const out = {};
+        for (const k of keys) {
+          if (k in stored1) out[k] = structuredClone(stored1[k]);
+        }
+        return out;
+      },
+      async set(items) {
+        setCalls1++;
+        stored1 = { ...stored1, ...structuredClone(items) };
+      },
+    },
+    flushDelayMs: 15,
+  });
+  rec1.record({
+    site: "https://leak.test",
+    category: "system",
+    op: "system.snapshot",
+    params: {},
+    outcome: "policy",
+  });
+  await rec1.flush();
+  assert.equal(setCalls1, 0, "must not persist leaked pre-hydrate entry");
+  assert.equal(rec1.snapshot().paused, true);
+  assert.deepEqual(
+    stored1.auditLog.map((e) => e.id),
+    ["hist-1"],
+  );
+  rec1.dispose();
+
+  // Part 2: explicit setPaused / clear during read failure only write their own key
+  let failGet2 = true;
+  const setPayloads = [];
+  let stored2 = { auditLog: [hist1], auditPaused: true };
+  const rec2 = createAuditRecorder({
+    storage: {
+      async get(keys) {
+        if (failGet2) throw new Error("read fail");
+        const out = {};
+        for (const k of keys) {
+          if (k in stored2) out[k] = structuredClone(stored2[k]);
+        }
+        return out;
+      },
+      async set(items) {
+        setPayloads.push(structuredClone(items));
+        stored2 = { ...stored2, ...structuredClone(items) };
+      },
+    },
+    flushDelayMs: 15,
+    retryBaseDelayMs: 20,
+    retryMaxDelayMs: 40,
+  });
+
+  await rec2.clear();
+  assert.equal(setPayloads.length, 1);
+  assert.deepEqual(Object.keys(setPayloads[0]), ["auditLog"]);
+  assert.deepEqual(stored2.auditLog, []);
+  assert.equal(stored2.auditPaused, true, "auditPaused untouched by clear");
+
+  // Record after clear while still unhydrated must NOT write while paused state is unknown.
+  rec2.record({
+    site: "https://unhydrated.test",
+    category: "files",
+    op: "fs.stat",
+    params: { ref: { root: "app", path: "x.txt" } },
+    outcome: "implicit",
+  });
+  await rec2.flush();
+  assert.equal(setPayloads.length, 1, "must not write unhydrated record");
+
+  // Once read recovers, disk auditPaused=true drops the unhydrated record.
+  failGet2 = false;
+  for (let i = 0; i < 30 && !rec2.snapshot().hydrated; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(rec2.snapshot().hydrated, true);
+  assert.equal(rec2.snapshot().paused, true);
+  assert.deepEqual(stored2.auditLog, []);
+  assert.equal(setPayloads.length, 1);
+  rec2.dispose();
+
+  // Part 3: explicit setPaused during read failure touches only auditPaused
+  const setPayloads3 = [];
+  let stored3 = { auditLog: [hist1], auditPaused: false };
+  const rec3 = createAuditRecorder({
+    storage: {
+      async get() {
+        throw new Error("read fail");
+      },
+      async set(items) {
+        setPayloads3.push(structuredClone(items));
+        stored3 = { ...stored3, ...structuredClone(items) };
+      },
+    },
+    flushDelayMs: 15,
+    retryBaseDelayMs: 20,
+    retryMaxDelayMs: 40,
+  });
+  await rec3.setPaused(true);
+  assert.equal(setPayloads3.length, 1);
+  assert.deepEqual(Object.keys(setPayloads3[0]), ["auditPaused"]);
+  assert.equal(stored3.auditPaused, true);
+  assert.deepEqual(
+    stored3.auditLog.map((e) => e.id),
+    ["hist-1"],
+    "auditLog untouched by setPaused during read failure",
+  );
+  rec3.dispose();
 });
 
 test("multi-tab localAccess resolution isolates each tab in Popup while accurately aggregating site state", () => {

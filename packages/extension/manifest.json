@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Web#",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Connect a trusted local HTML file or HTTPS site to your local Web# runtime.",
   "permissions": [
     "nativeMessaging",

@@ -1,7 +1,7 @@
 [package]
 name="websharp"
 edition="2021"
-version="0.1.7"
+version="0.1.8"
 license="MIT"
 repository="https://github.com/vexpaer/WebSharp"
 [dependencies]
