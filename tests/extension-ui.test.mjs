@@ -741,3 +741,30 @@ test("temporary global in Popup never persists on reselection", () => {
     { localAccess: "global" });
   assert.equal(resolveLocalAccessView(status, origin, "b").sessionGlobal, false);
 });
+
+test("overlapping audit controls acknowledge the correct storage snapshot", async () => {
+  for (const initial of [true, false]) {
+    const { recorder, disk, emit } = auditFixture(initial);
+    const tasks = [];
+    let paused = initial;
+    let expected = [];
+    for (let i = 0; i < 120; i++) {
+      if (i % 31 === 0) {
+        expected = [];
+        tasks.push(recorder.clear());
+      } else if (i % 3 === 0) {
+        paused = !paused;
+        tasks.push(recorder.setPaused(paused));
+      } else {
+        emit(String(i));
+        if (!paused) expected.unshift(String(i));
+      }
+      await Promise.resolve();
+    }
+    await Promise.all(tasks);
+    await recorder.flush();
+    recorder.dispose();
+    assert.equal(disk.auditPaused, paused);
+    assert.deepEqual(disk.auditLog.map(e => e.site), expected);
+  }
+});

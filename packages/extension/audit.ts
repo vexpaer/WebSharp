@@ -324,6 +324,18 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
     }
   }
 
+  // A newer click can dirty a key between a successful write and the
+  // previous caller resuming. Acknowledge the specific snapshot written.
+  let clearRevision = 0, savedClear = 0;
+  let pauseRevision = 0, savedPause = 0;
+  async function persist(payload: Record<string, unknown>) {
+    const logAt = clearRevision;
+    const pauseAt = pauseRevision;
+    await opts.storage.set(payload);
+    if ("auditLog" in payload) savedClear = logAt;
+    if ("auditPaused" in payload) savedPause = pauseAt;
+  }
+
   async function flush(): Promise<void> {
     if (disposed) return;
     clearTimers();
@@ -352,15 +364,15 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
         }
         if (wroteExplicitLog || wroteExplicitPaused) {
           try {
-            await opts.storage.set(explicit);
-            if (wroteExplicitLog) {
+            await persist(explicit);
+            if (wroteExplicitLog && savedClear === clearRevision) {
               pendingClearWrite = false;
               if (buffer.length === 0) {
                 dirtyLog = false;
                 dirtyCount = 0;
               }
             }
-            if (wroteExplicitPaused && pausedOverride === targetPaused) {
+            if (wroteExplicitPaused && savedPause === pauseRevision) {
               dirtyPaused = false;
             }
           } catch {
@@ -381,7 +393,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
         if (writeLog) payload.auditLog = buffer.slice(0, maxEntries);
         if (writePaused) payload.auditPaused = paused;
         try {
-          await opts.storage.set(payload);
+          await persist(payload);
           retryAttempts = 0;
         } catch {
           dirtyLog = dirtyLog || writeLog;
@@ -425,6 +437,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
   }
 
   async function clear(): Promise<void> {
+    const revision = ++clearRevision;
     if (!hydrated) {
       clearedBeforeHydrate = true;
       pendingClearWrite = true;
@@ -434,15 +447,16 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
     dirtyLog = true;
     dirtyCount = 0;
     await flush();
-    if (pendingClearWrite || dirtyLog) throw Error("AUDIT_CLEAR_PENDING");
+    if (savedClear < revision) throw Error("AUDIT_CLEAR_PENDING");
   }
 
   async function setPaused(next: boolean): Promise<void> {
+    const revision = ++pauseRevision;
     paused = next;
     pausedOverride = next;
     dirtyPaused = true;
     await flush();
-    if (dirtyPaused) throw Error("AUDIT_PAUSE_PENDING");
+    if (savedPause < revision) throw Error("AUDIT_PAUSE_PENDING");
   }
 
   function snapshot(): {
