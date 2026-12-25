@@ -58,6 +58,7 @@ struct State {
     running: std::collections::HashSet<String>,
     monitor: Option<thread::Thread>,
     last_active: Instant,
+    last_grant_source: Map<permissions::GrantSource>,
 }
 fn idle_sleep_timeout(cfg: &V) -> Option<Duration> {
     if cfg["idleSleep"] != true {
@@ -134,6 +135,7 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
                 site::Site::resolve(&q)?
             };
             let mut state = st.lock().unwrap();
+            state.last_grant_source.remove(conn);
             if q["op"] == "local.shutdown" && q["auth"] == *secret {
                 ensure!(
                     state.sessions.is_empty() && state.running.is_empty(),
@@ -242,11 +244,15 @@ fn run(p: &mut websharp::ControlStream, st: &Shared, secret: &V, conn: &str) -> 
             }
             state.dispatch(conn, &profile, &q, site)
         })();
+        let grant_source = st.lock().unwrap().last_grant_source.remove(conn);
         let mut reply = json!({"v":protocol_version(),"type":"response","id":req});
         match result {
             Ok(x) => {
                 reply["ok"] = true.into();
-                reply["result"] = x
+                reply["result"] = x;
+                if let Some(src) = grant_source {
+                    reply["grantSource"] = src.as_str().into();
+                }
             }
             Err(e) => {
                 let raw = e.to_string();
@@ -324,6 +330,7 @@ fn initialize(db: Connection) -> Result<(State, std::net::TcpListener)> {
         running: Default::default(),
         monitor: None,
         last_active: Instant::now(),
+        last_grant_source: Map::new(),
     };
     {
         let mut q = state.db.prepare("SELECT app,data FROM grants")?;

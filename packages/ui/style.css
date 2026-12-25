@@ -3350,7 +3350,7 @@ main.consent button svg {
   white-space: nowrap;
 }
 
-/* Sandbox / Global Popup Tile */
+/* Sandbox / Global / No Access 3-Tier Popup Tile */
 .ws-pop-mode-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3358,9 +3358,15 @@ main.consent button svg {
   flex: 1;
   min-height: 0;
 }
+.ws-pop-mode-pair.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .ws-pop-mode-pair.is-stack {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr 1fr;
+}
+.ws-pop-mode-pair.is-three.is-stack {
+  grid-template-rows: repeat(3, 1fr);
 }
 .ws-pop-mode-btn {
   padding: 6px;
@@ -3401,6 +3407,17 @@ main.consent button svg {
   height: 6px;
   border-radius: 9999px;
   background: transparent;
+}
+.ws-pop-mode-btn[aria-checked="true"].is-none {
+  background: var(--surface-card);
+  color: var(--err);
+  box-shadow: var(--shadow-sm);
+}
+.ws-pop-mode-btn[aria-checked="true"].is-none .ws-pop-radio {
+  border-color: var(--err);
+}
+.ws-pop-mode-btn[aria-checked="true"].is-none .ws-pop-radio::after {
+  background: var(--err);
 }
 .ws-pop-mode-btn[aria-checked="true"].is-sandbox {
   background: var(--surface-card);

@@ -21,9 +21,14 @@ import {
 import { displaySite } from "./site";
 import { categories, categoryName, groups, type Translate } from "./categories";
 import {
+  LocalAccessControl,
+  localAccessLabel,
+  resolveLocalAccessView,
+} from "./components/local-access";
+import { sandboxTileInteractionMode } from "./local-access-model";
+import {
   running,
   siteLabel,
-  limitedAccess,
   SlashModePill,
   type Status,
 } from "./permissions";
@@ -40,7 +45,6 @@ import {
   type UiStyle,
 } from "./theme";
 import { ArcGauge, BrandMark, GlassWallpaper, M3StatusBadge } from "./visuals";
-import type { LocalAccess } from "../web-sdk/types";
 
 type ModuleMeta = {
   en: string;
@@ -68,14 +72,16 @@ const MODULES: Record<PopupModuleType, ModuleMeta> = {
     defH: 5,
   },
   sandbox: {
-    en: "Sandbox / Global",
-    zh: "沙箱 / 全局",
-    supportsSimple: false,
+    en: "Local Access",
+    zh: "运行环境",
+    supportsSimple: true,
     singleBtn: false,
     minW: 1,
     minH: 1,
     defW: 3,
     defH: 2,
+    simpleW: 2,
+    simpleH: 2,
   },
   permissions: {
     en: "Permissions",
@@ -272,6 +278,9 @@ type Rect = { left: number; top: number; width: number; height: number };
 
 function usesSimpleLayout(item: PopupGridItem, r: Rect, isExpanded: boolean) {
   if (isExpanded) return false;
+  if (item.type === "sandbox") {
+    return sandboxTileInteractionMode(item, r, false) === "expand-button";
+  }
   const meta = MODULES[item.type];
   if (!meta.supportsSimple) return false;
   if (item.display === "simple") return true;
@@ -281,15 +290,10 @@ function usesSimpleLayout(item: PopupGridItem, r: Rect, isExpanded: boolean) {
   return r.width < 145 || r.height < 80;
 }
 
-function isTinySandbox(r: Rect) {
-  return (r.width < 104 && r.height < 88) || (r.width < 126 && r.height < 72);
-}
-
 function isWholeEdgeTile(item: PopupGridItem, r: Rect) {
   const meta = MODULES[item.type];
   if (meta.singleBtn) return true;
   if (usesSimpleLayout(item, r, false)) return true;
-  if (item.type === "sandbox" && isTinySandbox(r)) return true;
   return false;
 }
 
@@ -316,6 +320,7 @@ export type PopupAppProps = {
   offline: string;
   origin: string;
   effectiveOrigin: string;
+  activeDoc?: string;
   tabDetected: boolean;
   busy: boolean;
   t: Translate;
@@ -333,6 +338,7 @@ export function PopupApp({
   offline,
   origin,
   effectiveOrigin,
+  activeDoc,
   tabDetected,
   busy,
   t,
@@ -454,12 +460,10 @@ export function PopupApp({
 
   const activeOrigin = effectiveOrigin || origin;
   const grant = status?.grants.find((g) => g.origin === activeOrigin);
-  const mode = grant?.mode ?? "basic";
-  const localAccess: LocalAccess =
-    (activeOrigin && status?.identities[activeOrigin]?.localAccess) ||
-    grant?.localAccess ||
-    "sandbox";
-  const limited = !!(status && activeOrigin && limitedAccess(status, activeOrigin));
+  const accessView = resolveLocalAccessView(status, activeOrigin, activeDoc);
+  const mode = accessView.mode;
+  const localAccess = accessView.effective;
+  const limited = accessView.limited;
   const runningJobs = status?.jobs.filter(running) ?? [];
   const siteJobs = activeOrigin
     ? runningJobs.filter((j) => j.origin === activeOrigin)
@@ -1071,79 +1075,86 @@ export function PopupApp({
     if (item.type === "sandbox") {
       const isGlob = localAccess === "global";
       const isNone = localAccess === "none";
-      const canEdit = !!status && !!activeOrigin && mode !== "blocked";
-      const setAccess = (next: LocalAccess) => {
-        if (!canEdit || busy || next === localAccess) return;
-        if (next === "global" && limited) return;
-        change("localAccess", { origin: activeOrigin, localAccess: next });
-      };
+      const interaction = sandboxTileInteractionMode(item, r, isExpanded);
 
-      if (isTinySandbox(r)) {
-        return (
-          <button
-            type="button"
-            className="ws-edge-btn is-col-center"
-            disabled={!canEdit || busy}
-            title={t("Switch Sandbox / Global", "切换沙箱 / 全局")}
-            onClick={() => setAccess(isGlob ? "sandbox" : "global")}
-          >
-            <span
-              className={`ws-live-dot ${isGlob ? "glob" : isNone ? "off" : ""}`}
-              style={{ width: 10, height: 10, boxShadow: "none" }}
-            />
-            <span
-              className="ws-simple-title"
-              style={{
-                fontSize: 12.5,
-                color: isGlob
-                  ? "var(--glob)"
-                  : isNone
-                    ? "var(--err)"
-                    : "var(--ok)",
-              }}
+      if (interaction === "expand-button") {
+        const labelShort = localAccessLabel(localAccess, t, true);
+        if (r.width < 116) {
+          return (
+            <button
+              type="button"
+              className="ws-edge-btn is-col-center"
+              title={t("Choose local access tier", "选择运行环境档位")}
+              onClick={() => !editMode && setExpandedId(item.id)}
             >
-              {isGlob
-                ? t("Global", "全局")
-                : isNone
-                  ? t("Blocked", "禁止")
-                  : t("Sandbox", "沙箱")}
-            </span>
-          </button>
-        );
+              <span
+                className={`ws-live-dot ${isGlob ? "glob" : isNone ? "off" : ""}`}
+                style={{ width: 10, height: 10, boxShadow: "none" }}
+              />
+              <span
+                className="ws-simple-title"
+                style={{
+                  fontSize: 12.5,
+                  color: isGlob
+                    ? "var(--glob)"
+                    : isNone
+                      ? "var(--err)"
+                      : "var(--ok)",
+                }}
+              >
+                {labelShort}
+              </span>
+            </button>
+          );
+        }
+        return renderSimpleBtn({
+          item,
+          title: t("Local access", "运行环境"),
+          shortTitle: labelShort,
+          metaText: localAccessLabel(localAccess, t),
+          badgeNum: null,
+          r,
+        });
       }
 
-      const stack = r.width < 126;
-      const inline = !stack && r.height < 88;
-      const hideRadio = r.width < 84 || (inline && r.width < 170);
+      const stack = !isExpanded && r.width < 220 && r.height >= 120;
+      const compact = !isExpanded && !stack && r.height < 96;
       return (
-        <div
-          className={`ws-pop-mode-pair ${stack ? "is-stack" : ""} ${inline ? "is-inline" : ""}`}
-          role="radiogroup"
-          aria-label={t("Local access", "本地访问权限")}
-        >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={localAccess === "sandbox"}
-            disabled={!canEdit || busy}
-            className="ws-pop-mode-btn is-sandbox"
-            onClick={() => setAccess("sandbox")}
-          >
-            <span className="ws-pop-mode-lbl">{t("Sandbox", "沙箱")}</span>
-            {!hideRadio && <span className="ws-pop-radio" />}
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={localAccess === "global"}
-            disabled={!canEdit || busy || limited}
-            className="ws-pop-mode-btn is-global"
-            onClick={() => setAccess("global")}
-          >
-            <span className="ws-pop-mode-lbl">{t("Global", "全局")}</span>
-            {!hideRadio && <span className="ws-pop-radio" />}
-          </button>
-        </div>
+        <>
+          {isExpanded && (
+            <div className="ws-tile-head">
+              <span className="ws-tile-label">
+                <Shield size={14} /> {t("Local access", "运行环境")}
+                {accessView.sessionGlobal && (
+                  <span className="ws-pill glob">
+                    {t("Session global", "本次会话全局")}
+                  </span>
+                )}
+              </span>
+              {collapseBtn}
+            </div>
+          )}
+          {!status || !activeOrigin ? (
+            <div className="ws-tile-empty">
+              {!status
+                ? t("Runtime disconnected", "运行时未连接")
+                : t("Open a website to manage access", "打开网页即可设置运行环境")}
+            </div>
+          ) : (
+            <LocalAccessControl
+              origin={activeOrigin}
+              status={status}
+              activeDoc={activeDoc}
+              siteDisplayName={displayOriginText}
+              t={t}
+              busy={busy}
+              change={change}
+              variant="tile"
+              stack={stack}
+              compact={compact}
+            />
+          )}
+        </>
       );
     }
 
@@ -1337,9 +1348,7 @@ export function PopupApp({
     }
 
     if (item.type === "workspace") {
-      const storageOn = !!(
-        activeOrigin && status?.identities[activeOrigin]?.storageGranted
-      );
+      const storageOn = accessView.storageGranted;
       const dirCount = siteFiles.length + (storageOn ? 1 : 0);
       if (useSimple) {
         return renderSimpleBtn({

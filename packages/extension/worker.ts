@@ -1,10 +1,16 @@
 import {
+  createAuditRecorder,
+  normalizeAuditSource,
+  type AuditSource,
+} from "./audit";
+import {
   current,
   openConsent,
   protectStorage,
   senderFrame,
   type Frame,
 } from "./browser";
+import type { PermissionGroup } from "./categories";
 import { operations, protocolVersion } from "./protocol";
 import { grantKey, siteKey } from "./site";
 type Args = Record<string, unknown>;
@@ -88,13 +94,21 @@ function native() {
   const port = chrome.runtime.connectNative("dev.websharp.runtime");
   const pending = new Map<
     string,
-    { resolve: (v: any) => void; reject: (e: Error) => void }
+    {
+      resolve: (v: { result: any; grantSource?: string }) => void;
+      reject: (e: Error) => void;
+    }
   >();
   let dead = false;
   port.onMessage.addListener((m) => {
     const p = pending.get(m.id);
     pending.delete(m.id);
-    if (m.ok) p?.resolve(m.result);
+    if (m.ok)
+      p?.resolve({
+        result: m.result,
+        grantSource:
+          typeof m.grantSource === "string" ? m.grantSource : undefined,
+      });
     else
       p?.reject(
         Object.assign(Error(m.error?.code ?? "INTERNAL"), {
@@ -125,7 +139,7 @@ function native() {
     op: string,
     params: unknown = {},
     meta: Args = {},
-  ): Promise<any> {
+  ): Promise<{ result: any; grantSource?: string }> {
     return new Promise((resolve, reject) => {
       if (dead) return reject(Error("HOST_MISSING"));
       const id = String(meta.id ?? uuid());
@@ -144,12 +158,16 @@ function native() {
   }
   const ready = credentials
     .then((c) => send("hello", {}, c))
-    .then((r) => {
+    .then(({ result: r }) => {
       if (r.protocol !== protocolVersion) throw Error("VERSION_MISMATCH");
     });
   void ready.catch(() => {});
   return {
     async call(op: string, params?: unknown, meta?: Args) {
+      await ready;
+      return (await send(op, params, meta)).result;
+    },
+    async callWithMeta(op: string, params?: unknown, meta?: Args) {
       await ready;
       return send(op, params, meta);
     },
@@ -572,18 +590,25 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       const extra = spec["x-permission"] !== "session";
       let result;
-      let prompted = false;
+      let lastGrantSource: string | undefined;
+      let lastDecision: string | undefined;
       const invoke = async (decision?: string, revision?: string) => {
         if (extra) {
           inFlight++;
           if (decision === "once" || decision === "always") touch();
         }
+        lastDecision = decision;
         try {
-          const value = await h.call(m.op, m.params, {
-            ...meta,
-            decision,
-            revision,
-          });
+          const { result: value, grantSource } = await h.callWithMeta(
+            m.op,
+            m.params,
+            {
+              ...meta,
+              decision,
+              revision,
+            },
+          );
+          lastGrantSource = grantSource;
           if (extra) touch();
           return value;
         } finally {
@@ -592,7 +617,6 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       };
       const ask = async (challenge: Challenge) => {
-        prompted = true;
         port.postMessage({ bridge: "websharp.pending", id: m.id });
         const choice = await promptUser(
           frame,
@@ -632,13 +656,20 @@ chrome.runtime.onConnect.addListener((port) => {
         result = await invoke(await ask(c), c.revision);
       }
       if (extra) {
-        appendAudit(
-          peer.grantOrigin ?? frame.origin,
-          spec["x-permission"],
-          m.op,
-          m.params,
-          prompted ? "rule" : "full",
-        );
+        const outcome: AuditSource = lastGrantSource
+          ? normalizeAuditSource(lastGrantSource)
+          : lastDecision === "once"
+            ? "once"
+            : lastDecision === "always"
+              ? "remembered"
+              : "implicit";
+        auditRecorder.record({
+          site: peer.grantOrigin ?? frame.origin,
+          category: spec["x-permission"] as PermissionGroup,
+          op: m.op,
+          params: m.params,
+          outcome,
+        });
       }
       if (m.op === "session.info") rememberIdentity(result);
       if (m.op === "session.close") {
@@ -660,13 +691,13 @@ chrome.runtime.onConnect.addListener((port) => {
         errSpec["x-permission"] !== "session" &&
         ["DENIED", "CANCELLED", "SANDBOX_RESTRICTED"].includes(code)
       ) {
-        appendAudit(
-          peer.grantOrigin ?? frame.origin,
-          errSpec["x-permission"],
-          m.op,
-          m.params,
-          "deny",
-        );
+        auditRecorder.record({
+          site: peer.grantOrigin ?? frame.origin,
+          category: errSpec["x-permission"] as PermissionGroup,
+          op: m.op,
+          params: m.params,
+          outcome: "denied",
+        });
       }
       reply({
         ok: false,
@@ -677,56 +708,22 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
-let auditChain: Promise<void> = Promise.resolve();
-function summarizeOpParams(op: string, params: unknown): string {
-  const p = (params && typeof params === "object" ? params : {}) as Record<
-    string,
-    any
-  >;
-  const target =
-    (typeof p.ref?.path === "string" && p.ref.path) ||
-    (typeof p.path === "string" && p.path) ||
-    (typeof p.url === "string" && p.url) ||
-    (typeof p.command === "string" && p.command) ||
-    (typeof p.executable === "string" && p.executable) ||
-    (typeof p.executable?.path === "string" && p.executable.path) ||
-    (typeof p.from?.path === "string" && p.from.path) ||
-    (typeof p.tool === "string" && p.tool) ||
-    "";
-  const clean = target ? target.slice(0, 140) : "";
-  return clean ? `${op} → ${clean}` : op;
-}
-function appendAudit(
-  site: string,
-  category: string,
-  op: string,
-  params: unknown,
-  outcome: "full" | "rule" | "deny",
-) {
-  const entry = {
-    id: uuid(),
-    time: Date.now(),
-    site,
-    category,
-    op,
-    detail: summarizeOpParams(op, params),
-    outcome,
-  };
-  auditChain = auditChain
-    .then(async () => {
-      const stored = await chrome.storage.local.get([
-        "auditLog",
-        "auditPaused",
-      ]);
-      if (stored.auditPaused) return;
-      const list = Array.isArray(stored.auditLog) ? stored.auditLog : [];
-      list.unshift(entry);
-      if (list.length > 200) list.length = 200;
-      await chrome.storage.local.set({ auditLog: list });
-    })
-    .catch(() => {});
-}
+const auditRecorder = createAuditRecorder({
+  storage: {
+    get: (keys) => chrome.storage.local.get(keys),
+    set: (items) => chrome.storage.local.set(items),
+  },
+  uuid,
+});
 async function ui(m: any) {
+  if (m.op === "audit.clear") {
+    await auditRecorder.clear();
+    return;
+  }
+  if (m.op === "audit.setPaused") {
+    await auditRecorder.setPaused(m.paused === true);
+    return;
+  }
   if (m.op === "endPage") {
     const peer = peers.get(m.doc);
     if (!peer) throw Error("SESSION_EXPIRED");
@@ -793,15 +790,21 @@ async function ui(m: any) {
   if (m.op === "tab.status") {
     const tabId = typeof m.tabId === "number" ? m.tabId : -1;
     const info = tabId >= 0 ? tabPresence.get(tabId) : undefined;
-    // An earlier tab can still run the old version of a replaced HTML file.
+    // Resolve exact verified document id and (for local files) grantOrigin.
     let grantOrigin: string | undefined;
-    if (info?.origin.startsWith("file:")) {
-      const frame = await current(tabId);
-      const peer = peers.get(frame.doc);
-      if (frame.origin === info.origin && peer?.origin === frame.origin)
-        grantOrigin = peer.grantOrigin;
+    let doc: string | undefined;
+    if (info) {
+      const frame = await current(tabId).catch(() => undefined);
+      if (frame) {
+        const peer = peers.get(frame.doc);
+        if (frame.origin === info.origin && peer?.origin === frame.origin) {
+          doc = frame.doc;
+          if (info.origin.startsWith("file:")) grantOrigin = peer.grantOrigin;
+        }
+      }
     }
     return {
+      doc,
       grantOrigin,
       detected: !!info,
       signal: info?.signal ?? "none",

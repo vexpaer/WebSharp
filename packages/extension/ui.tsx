@@ -59,6 +59,7 @@ function App() {
     signal: "none" | "meta" | "sdk" | "probed" | "connected";
     origin: string;
     grantOrigin?: string;
+    doc?: string;
   }>({ detected: false, signal: "none", origin: "" });
   const [error, setError] = useState("");
   const [offline, setOffline] = useState("");
@@ -346,6 +347,7 @@ function App() {
           offline={offline}
           origin={origin}
           effectiveOrigin={effectiveOrigin}
+          activeDoc={tabSignal.doc}
           tabDetected={tabDetected}
           busy={busy}
           t={t}

@@ -11,7 +11,7 @@
   "packageManager": "pnpm@11.5.0",
   "scripts": {
     "build": "node build.mjs && cargo build --workspace --locked",
-    "test": "node --experimental-strip-types --test tests/architecture.test.mjs tests/sdk.test.mjs tests/protocol.test.mjs",
+    "test": "node --experimental-strip-types --test tests/architecture.test.mjs tests/sdk.test.mjs tests/protocol.test.mjs tests/extension-ui.test.mjs",
     "build:web": "node build.mjs",
     "test:e2e": "node --run build:fixture && node tests/identity.mjs && node tests/integration.mjs && node tests/management.mjs && node tests/extension.mjs && node tests/browser.mjs && node tests/local-html.mjs",
     "package:windows": "pwsh -File installer/package.ps1",

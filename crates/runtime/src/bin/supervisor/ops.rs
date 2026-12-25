@@ -178,22 +178,90 @@ impl State {
                 .values()
                 .filter_map(|v| v["app"].as_str().and_then(|a| a.strip_prefix(&prefix)))
                 .collect();
-            let mut identities = serde_json::Map::new();
-            for ss in self.sessions.values() {
-                if let Some(grant_origin) = ss["app"].as_str().and_then(|a| a.strip_prefix(&prefix))
-                {
-                    if let Some(page_origin) = ss["origin"].as_str() {
-                        identities.insert(
-                            grant_origin.to_owned(),
-                            json!({
-                                "location": page_origin,
-                                "identity": ss["identity"],
-                                "localAccess": ss["localAccess"],
-                                "storageGranted": ss["storageGranted"],
-                            }),
+            let mut session_entries: Vec<(&str, &str, &str, &V)> = self
+                .sessions
+                .iter()
+                .filter_map(|(conn_id, ss)| {
+                    let grant_origin = ss["app"].as_str()?.strip_prefix(&prefix)?;
+                    let page_origin = ss["origin"].as_str()?;
+                    Some((conn_id.as_str(), grant_origin, page_origin, ss))
+                })
+                .collect();
+            session_entries.sort_by(|a, b| {
+                a.1.cmp(b.1)
+                    .then_with(|| a.3["doc"].as_str().cmp(&b.3["doc"].as_str()))
+                    .then_with(|| a.3["sessionId"].as_str().cmp(&b.3["sessionId"].as_str()))
+            });
+
+            let tier_rank = |level: websharp::platform::LocalAccess| match level {
+                websharp::platform::LocalAccess::None => 0u8,
+                websharp::platform::LocalAccess::Sandbox => 1u8,
+                websharp::platform::LocalAccess::Global => 2u8,
+            };
+            struct IdentityAgg<'a> {
+                location: &'a str,
+                identity: &'a V,
+                local_access: websharp::platform::LocalAccess,
+                storage_granted: bool,
+                session_count: usize,
+                session_global_count: usize,
+            }
+            let mut merged: std::collections::BTreeMap<&str, IdentityAgg<'_>> =
+                std::collections::BTreeMap::new();
+            let mut live_sessions = Vec::with_capacity(session_entries.len());
+            for (conn_id, grant_origin, page_origin, ss) in &session_entries {
+                let access = permissions::local_access_of(ss);
+                let storage_granted = self.is_storage_granted(conn_id);
+                live_sessions.push(json!({
+                    "sessionId": ss["sessionId"],
+                    "doc": ss["doc"],
+                    "origin": grant_origin,
+                    "location": page_origin,
+                    "identity": ss["identity"],
+                    "localAccess": access.as_str(),
+                    "storageGranted": storage_granted,
+                }));
+                match merged.get_mut(grant_origin) {
+                    Some(agg) => {
+                        agg.session_count += 1;
+                        if access.is_global() {
+                            agg.session_global_count += 1;
+                        }
+                        agg.storage_granted |= storage_granted;
+                        if tier_rank(access) > tier_rank(agg.local_access) {
+                            agg.local_access = access;
+                            agg.location = page_origin;
+                            agg.identity = &ss["identity"];
+                        }
+                    }
+                    None => {
+                        merged.insert(
+                            grant_origin,
+                            IdentityAgg {
+                                location: page_origin,
+                                identity: &ss["identity"],
+                                local_access: access,
+                                storage_granted,
+                                session_count: 1,
+                                session_global_count: usize::from(access.is_global()),
+                            },
                         );
                     }
                 }
+            }
+            let mut identities = serde_json::Map::new();
+            for (grant_origin, agg) in merged {
+                identities.insert(
+                    grant_origin.to_owned(),
+                    json!({
+                        "location": agg.location,
+                        "identity": agg.identity,
+                        "localAccess": agg.local_access.as_str(),
+                        "storageGranted": agg.storage_granted,
+                        "sessionCount": agg.session_count,
+                        "sessionGlobalCount": agg.session_global_count,
+                    }),
+                );
             }
             let mut selections = Vec::new();
             for (conn, items) in &self.selections {
@@ -218,7 +286,7 @@ impl State {
                 })
                 .collect();
             return Ok(
-                json!({"origins":origins,"identities":identities,"selections":selections,"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":self.sessions.values().filter(|v|v["app"].as_str().is_some_and(|a|a.starts_with(&prefix))).count()}),
+                json!({"origins":origins,"identities":identities,"liveSessions":live_sessions,"selections":selections,"grants":grants,"jobs":jobs,"snapshot":snapshot,"version":env!("CARGO_PKG_VERSION"),"sessions":session_entries.len()}),
             );
         }
         if op == "admin.stop" || op == "admin.logs" {

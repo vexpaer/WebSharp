@@ -15,8 +15,6 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -28,14 +26,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import {
-  categories,
-  categoryName,
-  groups,
-  localAccessMeta,
-  type PermissionGroup,
-  type Translate,
-} from "./categories";
+import type { Translate } from "./categories";
+import { AuditPanel, auditSourceMeta } from "./components/audit-panel";
+import { resolveLocalAccessView } from "./components/local-access";
 import {
   Permissions,
   localAccessLabel,
@@ -210,15 +203,9 @@ export function DashboardApp({
     text: string;
   } | null>(null);
 
-  // Audit state
+  // Audit state (filtering owned by AuditPanel)
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditPaused, setAuditPaused] = useState(false);
-  const [auditView, setAuditView] = useState<"sites" | "categories">("sites");
-  const [auditKey, setAuditKey] = useState("__all__");
-  const [auditOutcome, setAuditOutcome] = useState<
-    "all" | "full" | "rule" | "deny"
-  >("all");
-  const [auditSearch, setAuditSearch] = useState("");
 
   // Sandbox migration state
   const [migrateOpen, setMigrateOpen] = useState(false);
@@ -370,39 +357,6 @@ export function DashboardApp({
       Icon: Settings,
     },
   ];
-
-  // Audit derived lists
-  const auditSites = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const e of auditEntries) {
-      map.set(e.site, (map.get(e.site) ?? 0) + 1);
-    }
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [auditEntries]);
-
-  const auditCatCounts = useMemo(() => {
-    const map = new Map<PermissionGroup, number>();
-    for (const e of auditEntries) {
-      map.set(e.category, (map.get(e.category) ?? 0) + 1);
-    }
-    return map;
-  }, [auditEntries]);
-
-  const filteredAudit = useMemo(() => {
-    const q = auditSearch.trim().toLowerCase();
-    return auditEntries.filter((e) => {
-      if (auditKey !== "__all__") {
-        if (auditView === "sites" && e.site !== auditKey) return false;
-        if (auditView === "categories" && e.category !== auditKey) return false;
-      }
-      if (auditOutcome !== "all" && e.outcome !== auditOutcome) return false;
-      if (q) {
-        const hay = `${e.site} ${e.op} ${e.detail} ${e.category}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [auditEntries, auditKey, auditView, auditOutcome, auditSearch]);
 
   const defaultPlatformWorkspace = useMemo(() => {
     const ua = navigator.userAgent;
@@ -821,27 +775,24 @@ export function DashboardApp({
                 </div>
                 <div className="ws-list-stack">
                   {auditEntries.length ? (
-                    auditEntries.slice(0, 5).map((ev) => (
-                      <div className="ws-row-item" key={ev.id}>
-                        <div className="ws-row-main">
-                          <span className="ws-mono ws-muted-sm">
-                            {formatTime(ev.time)}
-                          </span>
-                          <span className="ws-row-title" dir="ltr">
-                            {ev.site} · {ev.detail}
+                    auditEntries.slice(0, 5).map((ev) => {
+                      const badge = auditSourceMeta(ev.outcome, t);
+                      return (
+                        <div className="ws-row-item" key={ev.id}>
+                          <div className="ws-row-main">
+                            <span className="ws-mono ws-muted-sm">
+                              {formatTime(ev.time)}
+                            </span>
+                            <span className="ws-row-title" dir="ltr">
+                              {ev.site} · {ev.detail}
+                            </span>
+                          </div>
+                          <span className={`ws-pill ${badge.tone}`}>
+                            {badge.label}
                           </span>
                         </div>
-                        <span
-                          className={`ws-pill ${ev.outcome === "deny" ? "err" : ev.outcome === "full" ? "pri" : "ok"}`}
-                        >
-                          {ev.outcome === "deny"
-                            ? t("Blocked", "已拦截")
-                            : ev.outcome === "full"
-                              ? t("Full Access", "始终允许")
-                              : t("Rule", "规则")}
-                        </span>
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
                     <div className="ws-empty-box">
                       {t("No activity recorded yet", "暂无操作记录")}
@@ -933,13 +884,8 @@ export function DashboardApp({
               <div className="ws-list-stack">
                 {status && allSites.length ? (
                   allSites.map((origin) => {
-                    const g = status.grants.find((x) => x.origin === origin);
-                    const access =
-                      status.identities[origin]?.localAccess ??
-                      g?.localAccess ??
-                      "sandbox";
-                    const hasStorage =
-                      !!status.identities[origin]?.storageGranted;
+                    const view = resolveLocalAccessView(status, origin);
+                    const access = view.effective;
                     return (
                       <div className="ws-row-item" key={origin}>
                         <div className="ws-row-main">
@@ -949,9 +895,14 @@ export function DashboardApp({
                           </span>
                         </div>
                         <div className="ws-row-inline">
-                          {hasStorage && (
+                          {view.storageGranted && (
                             <span className="ws-pill ok">
                               {t("Workspace allocated", "已分配沙箱目录")}
+                            </span>
+                          )}
+                          {view.sessionCount > 1 && (
+                            <span className="ws-pill ws-mono">
+                              {view.sessionCount} {t("tabs", "标签页")}
                             </span>
                           )}
                           <span
@@ -1257,221 +1208,26 @@ export function DashboardApp({
 
         {/* PAGE 5: ACTIVITY LOG (Split By Website / By Permission) */}
         {tab === "Audit" && (
-          <div className="ws-page-wrap">
-            <div className="ws-page-head ws-wrap">
-              <h1 className="ws-page-title">{t("Activity log", "操作日志")}</h1>
-              <div className="ws-page-actions ws-wrap">
-                <div className="ws-seg" role="group">
-                  <button
-                    type="button"
-                    aria-pressed={auditView === "sites"}
-                    onClick={() => {
-                      setAuditView("sites");
-                      setAuditKey("__all__");
-                    }}
-                  >
-                    {t("By website", "按网站")}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={auditView === "categories"}
-                    onClick={() => {
-                      setAuditView("categories");
-                      setAuditKey("__all__");
-                    }}
-                  >
-                    {t("By permission", "按权限")}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="ws-btn soft sm"
-                  onClick={() => {
-                    const next = !auditPaused;
-                    setAuditPaused(next);
-                    void chrome.storage.local
-                      .set({ auditPaused: next })
-                      .catch(() => {});
-                  }}
-                >
-                  {auditPaused ? <Play size={13} /> : <Pause size={13} />}
-                  {auditPaused
-                    ? t("Resume", "恢复记录")
-                    : t("Pause", "暂停记录")}
-                </button>
-                <button
-                  type="button"
-                  className="ws-btn soft sm"
-                  onClick={() => {
-                    const blob = new Blob(
-                      [JSON.stringify(filteredAudit, null, 2)],
-                      { type: "application/json" },
-                    );
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = "websharp-activity-log.json";
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                >
-                  <Download size={13} />
-                  {t("Export", "导出")}
-                </button>
-                <button
-                  type="button"
-                  className="ws-btn danger sm"
-                  onClick={() => {
-                    setAuditEntries([]);
-                    void chrome.storage.local
-                      .set({ auditLog: [] })
-                      .catch(() => {});
-                  }}
-                >
-                  <Trash2 size={13} />
-                  {t("Clear", "清空")}
-                </button>
-              </div>
-            </div>
-
-            <div className="ws-split-layout">
-              <aside className="ws-card ws-sublist-card">
-                <div className="ws-site-list">
-                  <button
-                    type="button"
-                    className="ws-site-item"
-                    aria-selected={auditKey === "__all__"}
-                    onClick={() => setAuditKey("__all__")}
-                  >
-                    <span className="ws-site-name">
-                      {auditView === "sites"
-                        ? t("All websites", "全部网站")
-                        : t("All permissions", "全部权限")}
-                    </span>
-                    <span className="ws-pill ws-mono">
-                      {auditEntries.length}
-                    </span>
-                  </button>
-
-                  {auditView === "sites"
-                    ? auditSites.map(([siteName, count]) => (
-                        <button
-                          key={siteName}
-                          type="button"
-                          className="ws-site-item"
-                          aria-selected={auditKey === siteName}
-                          onClick={() => setAuditKey(siteName)}
-                        >
-                          <span className="ws-row-inline ws-min0">
-                            <Globe size={14} />
-                            <span className="ws-site-name" dir="ltr">
-                              {siteName}
-                            </span>
-                          </span>
-                          <span className="ws-pill ws-mono">{count}</span>
-                        </button>
-                      ))
-                    : (["localAccess", ...groups] as PermissionGroup[]).map(
-                        (cat) => {
-                          const Icon =
-                            cat === "localAccess"
-                              ? localAccessMeta.Icon
-                              : categories[cat].Icon;
-                          const count = auditCatCounts.get(cat) ?? 0;
-                          return (
-                            <button
-                              key={cat}
-                              type="button"
-                              className="ws-site-item"
-                              aria-selected={auditKey === cat}
-                              onClick={() => setAuditKey(cat)}
-                            >
-                              <span className="ws-row-inline ws-min0">
-                                <Icon size={14} />
-                                <span className="ws-site-name">
-                                  {categoryName(cat, t)}
-                                </span>
-                              </span>
-                              <span className="ws-pill ws-mono">{count}</span>
-                            </button>
-                          );
-                        },
-                      )}
-                </div>
-              </aside>
-
-              <section className="ws-card">
-                <div className="ws-sec-head ws-wrap">
-                  <div className="ws-search-box" style={{ flex: 1, minWidth: 180 }}>
-                    <Search size={14} />
-                    <input
-                      className="ws-field"
-                      value={auditSearch}
-                      placeholder={t("Search logs…", "搜索日志…")}
-                      onChange={(e) => setAuditSearch(e.target.value)}
-                    />
-                  </div>
-                  <div className="ws-seg">
-                    {(
-                      [
-                        ["all", t("All", "全部")],
-                        ["full", t("Full Access", "始终允许")],
-                        ["rule", t("Rule", "规则")],
-                        ["deny", t("Blocked", "已拦截")],
-                      ] as const
-                    ).map(([k, lbl]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        aria-pressed={auditOutcome === k}
-                        onClick={() => setAuditOutcome(k)}
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="ws-list-stack">
-                  {filteredAudit.length ? (
-                    filteredAudit.map((ev) => (
-                      <div className="ws-row-item" key={ev.id}>
-                        <div className="ws-row-main">
-                          <span className="ws-mono ws-muted-sm">
-                            {formatTime(ev.time)}
-                          </span>
-                          <span className="ws-pill pri">
-                            {categoryName(ev.category, t)}
-                          </span>
-                          <div className="ws-min0">
-                            <div className="ws-row-title" dir="ltr">
-                              {ev.site}
-                            </div>
-                            <div className="ws-muted-sm ws-mono">
-                              {ev.op} · {ev.detail}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`ws-pill ${ev.outcome === "deny" ? "err" : ev.outcome === "full" ? "pri" : "ok"}`}
-                        >
-                          {ev.outcome === "deny"
-                            ? t("Blocked", "已拦截")
-                            : ev.outcome === "full"
-                              ? t("Full Access", "始终允许")
-                              : t("Rule", "规则")}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="ws-empty-box">
-                      {t("No matching activity logs", "暂无匹配的操作日志")}
-                    </div>
-                  )}
-                </div>
-              </section>
-            </div>
-          </div>
+          <AuditPanel
+            entries={auditEntries}
+            paused={auditPaused}
+            t={t}
+            onTogglePause={() => {
+              const next = !auditPaused;
+              setAuditPaused(next);
+              void ask("audit.setPaused", { paused: next }).catch(() => {
+                void chrome.storage.local
+                  .set({ auditPaused: next })
+                  .catch(() => {});
+              });
+            }}
+            onClear={() => {
+              setAuditEntries([]);
+              void ask("audit.clear").catch(() => {
+                void chrome.storage.local.set({ auditLog: [] }).catch(() => {});
+              });
+            }}
+          />
         )}
 
         {/* PAGE 6: APPEARANCE & EXTENSIONS */}

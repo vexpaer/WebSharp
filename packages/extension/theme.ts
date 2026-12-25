@@ -1,5 +1,3 @@
-import type { Category } from "./categories";
-
 export type UiStyle = "m3e" | "minimal" | "glass";
 export type ThemeMode = "normal" | "light" | "dark";
 export type SeedColor = "indigo" | "emerald" | "amber" | "rose";
@@ -63,15 +61,7 @@ export type CustomEndpoint = {
   enabled: boolean;
 };
 
-export type AuditEntry = {
-  id: string;
-  time: number;
-  site: string;
-  category: Category | "localAccess";
-  op: string;
-  detail: string;
-  outcome: "full" | "rule" | "deny";
-};
+export type { AuditEntry, AuditSource } from "./audit";
 
 export type UpdateCheckState = {
   checkedAt: number;

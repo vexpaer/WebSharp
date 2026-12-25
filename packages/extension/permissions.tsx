@@ -23,12 +23,20 @@ import {
   type PermissionGroup,
   type Translate,
 } from "./categories";
+import {
+  LocalAccessControl,
+  localAccessLabel,
+  resolveLocalAccessView,
+  type LiveSessionInfo,
+} from "./components/local-access";
 import type {
   AppIdentity,
   JobInfo,
   LocalAccess,
   SystemSnapshot,
 } from "../web-sdk/types";
+
+export { localAccessLabel, type LiveSessionInfo };
 
 export type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
 
@@ -63,8 +71,11 @@ export type Status = {
       identity?: AppIdentity;
       localAccess?: LocalAccess;
       storageGranted?: boolean;
+      sessionCount?: number;
+      sessionGlobalCount?: number;
     }
   >;
+  liveSessions?: LiveSessionInfo[];
   labels: Map<string, string>;
   grants: Grant[];
   selections: {
@@ -95,8 +106,6 @@ export const LOCAL_SCOPED_CATEGORIES: Category[] = [
   "terminal",
   "programs",
 ];
-
-const LOCAL_TIERS: LocalAccess[] = ["none", "sandbox", "global"];
 
 export function siteLabels({
   grants,
@@ -146,12 +155,6 @@ export function siteModeLabel(mode: Grant["mode"], t: Translate) {
   return t("By rule", "规则模式");
 }
 
-export function localAccessLabel(level: LocalAccess, t: Translate) {
-  if (level === "none") return t("No access", "禁止访问");
-  if (level === "global") return t("Global", "全局");
-  return t("Sandboxed", "沙箱");
-}
-
 export function LocalAccessBar({
   origin,
   status,
@@ -160,83 +163,16 @@ export function LocalAccessBar({
   change,
   inline,
 }: Controls & { origin: string; inline?: boolean }) {
-  const grant = status.grants.find((g) => g.origin === origin);
-  const mode = grant?.mode ?? "basic";
-  const persisted: LocalAccess = grant?.localAccess ?? "sandbox";
-  const live = status.identities[origin]?.localAccess;
-  const sessionGlobal = live === "global" && persisted !== "global";
-  const globalDenied = Object.values(grant?.rules ?? {}).some(
-    (r) => r.category === "localAccess" && r.decision === "deny",
-  );
-  const limited = limitedAccess(status, origin);
-  const activeJobs = status.jobs.filter((j) => j.origin === origin && running(j));
-
-  const chooseTier = (next: LocalAccess) => {
-    if (
-      (next === persisted &&
-        !(next === "sandbox" && (sessionGlobal || globalDenied))) ||
-      busy ||
-      mode === "blocked"
-    )
-      return;
-    if (next === "none") {
-      const stop =
-        activeJobs.length > 0 &&
-        confirm(
-          siteLabel(origin, status) +
-            "\n\n" +
-            t(
-              "Also force stop this site's running tasks?",
-              "同时强制停止此网站正在运行的任务吗？",
-            ),
-        );
-      change("localAccess", { origin, localAccess: "none", stop });
-      return;
-    }
-    // Instant toggle for sandbox and global (no extra modal per user preference)
-    change("localAccess", { origin, localAccess: next });
-  };
-
   return (
-    <div className={`ws-mode-bar ${inline ? "is-inline" : ""}`}>
-      {!inline && (
-        <div className="ws-row-inline">
-          <span className="ws-bar-title">
-            {t("Local access", "运行环境")}
-          </span>
-          {sessionGlobal && (
-            <span className="ws-pill glob">
-              {t("Session global", "本次会话全局")}
-            </span>
-          )}
-        </div>
-      )}
-      <div
-        className="ws-mode-pair"
-        role="radiogroup"
-        aria-label={t("Local access", "本地访问权限")}
-      >
-        {LOCAL_TIERS.map((tier) => {
-          const checked = persisted === tier;
-          const disabled =
-            busy || mode === "blocked" || (limited && tier === "global");
-          return (
-            <button
-              key={tier}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              disabled={disabled}
-              className={`ws-mode-opt is-${tier}`}
-              onClick={() => chooseTier(tier)}
-            >
-              <span className="ws-m-radio" aria-hidden="true" />
-              <span>{localAccessLabel(tier, t)}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
+    <LocalAccessControl
+      origin={origin}
+      status={status}
+      siteDisplayName={siteLabel(origin, status)}
+      t={t}
+      busy={busy}
+      change={change}
+      variant={inline ? "inline" : "bar"}
+    />
   );
 }
 
@@ -506,12 +442,11 @@ export function SitePermissions(props: Controls & { origin: string }) {
   });
 
   const grant = status.grants.find((g) => g.origin === origin);
-  const mode = grant?.mode ?? "basic";
-  const persistedAccess: LocalAccess = grant?.localAccess ?? "sandbox";
-  const effectiveAccess: LocalAccess =
-    status.identities[origin]?.localAccess ?? persistedAccess;
+  const accessView = resolveLocalAccessView(status, origin);
+  const mode = accessView.mode;
+  const effectiveAccess: LocalAccess = accessView.effective;
   const identity = identityFor(status, origin);
-  const limited = limitedAccess(status, origin);
+  const limited = accessView.limited;
   const isFile =
     origin.startsWith("sha256:") ||
     origin.startsWith("file:") ||
@@ -527,7 +462,7 @@ export function SitePermissions(props: Controls & { origin: string }) {
     ...r,
   }));
   const siteFiles = status.selections.filter((x) => x.origin === origin);
-  const storageGranted = !!status.identities[origin]?.storageGranted;
+  const storageGranted = accessView.storageGranted;
 
   const identityBadge =
     identity?.mode === "signed"
