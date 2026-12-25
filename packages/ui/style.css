@@ -3588,3 +3588,42 @@ main.consent button svg {
     animation: none !important;
   }
 }
+
+/* Shared per-category controls. Keep the full site selector in Settings. */
+.ws-category-pill {
+  height: 25px;
+  padding: 1px;
+}
+.ws-category-pill button {
+  font-size: 11px;
+  line-height: 1.15;
+}
+.ws-category-pill .sp-left { padding: 0 12px 0 8px; }
+.ws-category-pill .sp-mid { padding: 0 12px; }
+.ws-category-pill .sp-right { padding: 0 8px 0 12px; }
+.ws-category-pill button:not([aria-pressed="true"]):not(:hover) {
+  background: var(--surface-mid);
+  color: var(--muted);
+}
+.ws-category-pill .sp-mid[aria-pressed="true"] {
+  background: var(--fg);
+  color: var(--surface-card);
+}
+.ws-category-pill button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.ws-pop-pm-row { flex-wrap: wrap; gap: 4px; padding-block: 3px; }
+.ws-pop-pm-row .ws-category-pill { margin-left: auto; }
+.ws-perm-line { flex-wrap: wrap; align-items: center; }
+.ws-perm-line .ws-perm-details { flex: 1 1 180px; }
+.ws-perm-card .ws-perm-line .ws-perm-summary { padding-right: 8px; }
+.ws-perm-line .ws-perm-controls {
+  position: static;
+  margin-left: auto;
+  padding: 6px 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ws-perm-line:has(details[open]) { align-items: flex-start; }
+.ws-perm-line:has(details[open]) .ws-perm-controls { padding-top: 12px; }

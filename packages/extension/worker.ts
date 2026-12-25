@@ -741,24 +741,38 @@ async function ui(m: any) {
     if (!m.origin || grantKey(m.origin) !== m.origin) throw Error("DENIED");
     const frame = { origin: m.origin };
     if (m.op === "policy" || m.op === "release") {
-      if (m.op === "policy")
-        await admin(
+      let converted: string | undefined;
+      if (m.op === "policy") {
+        const saved = await admin(
           "grant.policy",
-          { category: m.category, policy: m.policy, stop: m.stop === true },
+          {
+            category: m.category, policy: m.policy, stop: m.stop === true,
+            ...(m.fromMode ? { fromMode: m.fromMode } : {}),
+          },
           frame,
         );
-      else await admin("grant.release", { id: m.id }, frame);
+        converted = saved?.origin;
+      } else await admin("grant.release", { id: m.id }, frame);
       for (const prompt of prompts.values()) {
         const peer = peers.get(prompt.frame.doc);
         if (prompt.frame.origin === m.origin || peer?.grantOrigin === m.origin)
           prompt.finish("cancel");
+      }
+      if (converted) {
+        for (const peer of peers.values()) {
+          if (peer.origin === m.origin || peer.grantOrigin === converted)
+            peer.reset(true);
+        }
       }
       return;
     }
     let resolvedGrantOrigin = m.origin;
     if (m.op === "mode") {
       if (!["full", "basic", "blocked"].includes(m.mode)) throw Error("DENIED");
-      const saved = await admin("grant.approve", { mode: m.mode }, frame);
+      const saved = await admin("grant.approve", {
+        mode: m.mode,
+        ...(m.resetCategories === true ? { resetCategories: true } : {}),
+      }, frame);
       if (typeof saved?.origin === "string") resolvedGrantOrigin = saved.origin;
     } else if (m.op === "localAccess") {
       if (!["none", "sandbox", "global"].includes(m.localAccess))

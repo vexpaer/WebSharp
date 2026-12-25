@@ -15,6 +15,13 @@ pub(super) fn scopes(grant: &V) -> BTreeSet<&str> {
             keys.insert(group);
         }
     }
+    if let Some(policies) = grant["policies"].as_object() {
+        for (group, policy) in policies {
+            if policy == "always" {
+                keys.insert(group.as_str());
+            }
+        }
+    }
     if let Some(rules) = grant["rules"].as_object() {
         keys.extend(
             rules

@@ -7,7 +7,6 @@ import {
   Search,
   Folder,
   Plus,
-  LockKeyhole,
   ArrowUpRight,
   HardDrive,
   RotateCcw,
@@ -38,7 +37,7 @@ import type {
 
 export { localAccessLabel, type LiveSessionInfo };
 
-export type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
+export type Policy = "always" | "ask" | "deny" | "selected" | "metrics" | "list";
 
 export type Grant = {
   origin: string;
@@ -184,7 +183,7 @@ export function SlashModePill({
   t,
   onChange,
 }: {
-  mode: Grant["mode"];
+  mode: Grant["mode"] | "mixed";
   limited: boolean;
   busy: boolean;
   t: Translate;
@@ -223,6 +222,47 @@ export function SlashModePill({
       >
         {t("Full Access", "全部始终允许")}
       </button>
+    </div>
+  );
+}
+
+export function categoryPolicy(grant: Grant | undefined, group: Category) {
+  if (grant?.mode === "blocked") return "deny";
+  if (grant?.mode === "full") return "always";
+  const policy = grant?.policies?.[group];
+  return policy === "always" || policy === "deny" ? policy : "ask";
+}
+
+export function CategoryPill({
+  grant, group, origin, busy, limited, t, change,
+}: Pick<Controls, "busy" | "t" | "change"> & {
+  grant?: Grant;
+  group: Category;
+  origin: string;
+  limited: boolean;
+}) {
+  const current = categoryPolicy(grant, group);
+  const choices = [
+    ["deny", "sp-left", t("Block", "禁用")],
+    ["ask", "sp-mid", t("By rule", "规则")],
+    ["always", "sp-right", t("Always allow", "始终允许")],
+  ] as const;
+  return (
+    <div className="ws-slash-pill ws-category-pill" role="group"
+      aria-label={categoryName(group, t)}>
+      {choices.map(([policy, cls, label]) => (
+        <button type="button" key={policy} className={cls}
+          data-policy={policy}
+          aria-pressed={current === policy}
+          disabled={busy || (limited && policy === "always")}
+          onClick={() => {
+            if (current === policy) return;
+            change("policy", {
+              origin, category: group, policy, fromMode: grant?.mode ?? "basic",
+            });
+          }}
+        >{label}</button>
+      ))}
     </div>
   );
 }
@@ -291,7 +331,8 @@ function PermissionRow({
   else if (!enabled) summary.push(t("Blocked", "无权限"));
   else if (monitorBlocked) summary.push(t("Restricted", "受文件限制"));
   else {
-    if (policy !== "ask" && "option" in meta)
+    if (policy === "always") summary.push(t("Always allow", "始终允许"));
+    else if (policy !== "ask" && "option" in meta)
       summary.push(t(meta.option[1], meta.option[2]));
     if (group === "files" && sessionStorage && !allowed)
       summary.push(t("Workspace active", "已分配目录"));
@@ -305,11 +346,7 @@ function PermissionRow({
     summary.push(t(`${jobs.length} running`, `${jobs.length} 运行中`));
 
   const canReset = enabled && !!rules.length;
-  const switchName =
-    t("Allow requests for ", "允许申请") +
-    categoryName(group, t) +
-    " · " +
-    siteLabel(origin, status);
+
 
   return (
     <div className={`ws-perm-card permission ${group}`}>
@@ -339,7 +376,7 @@ function PermissionRow({
           </summary>
 
           <div className="ws-perm-scope">
-            {managed && enabled && "option" in meta && (
+            {managed && enabled && policy !== "always" && "option" in meta && (
               <label className="ws-scope-select-row">
                 <span>{t("Access", "访问方式")}</span>
                 <select
@@ -408,25 +445,8 @@ function PermissionRow({
               {t("Reset", "重置")}
             </button>
           )}
-          {managed ? (
-            <button
-              className="ws-switch"
-              role="switch"
-              type="button"
-              aria-checked={enabled}
-              aria-label={switchName}
-              disabled={busy}
-              onClick={() => setPolicy(enabled ? "deny" : "ask")}
-            />
-          ) : (
-            <span
-              className={`ws-pill ${mode === "full" ? "pri" : "err"}`}
-              aria-label={siteModeLabel(mode, t)}
-            >
-              <LockKeyhole size={11} />
-              {siteModeLabel(mode, t)}
-            </span>
-          )}
+          <CategoryPill grant={grant} group={group} origin={origin}
+            busy={busy} limited={limitedAccess(status, origin)} t={t} change={change} />
         </div>
       </div>
     </div>
@@ -453,8 +473,8 @@ export function SitePermissions(props: Controls & { origin: string }) {
     siteLabel(origin, status).endsWith(".html");
 
   const setMode = (next: Grant["mode"]) => {
-    if (next === mode || busy) return;
-    change("mode", { origin, mode: next });
+    if (busy || (next === mode && next !== "basic")) return;
+    change("mode", { origin, mode: next, resetCategories: next === "basic" });
   };
 
   const savedRules = Object.entries(grant?.rules ?? {}).map(([k, r]) => ({
@@ -548,7 +568,7 @@ export function SitePermissions(props: Controls & { origin: string }) {
           </span>
           <div className="ws-row-inline ws-wrap">
             <SlashModePill
-              mode={mode}
+              mode={mode === "basic" && groups.some((g) => categoryPolicy(grant, g) !== "ask") ? "mixed" : mode}
               limited={limited}
               busy={busy}
               t={t}
@@ -838,7 +858,7 @@ export function Permissions(props: Controls & { initial: string }) {
                       }).length
                     : sites.filter((o) => {
                         const g = status.grants.find((x) => x.origin === o);
-                        return g?.mode === "full";
+                        return categoryPolicy(g, key) === "always";
                       }).length;
                 return (
                   <button

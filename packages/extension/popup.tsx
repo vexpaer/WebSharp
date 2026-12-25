@@ -29,7 +29,8 @@ import { sandboxTileInteractionMode } from "./local-access-model";
 import {
   running,
   siteLabel,
-  SlashModePill,
+  CategoryPill,
+  categoryPolicy,
   type Status,
 } from "./permissions";
 import {
@@ -461,7 +462,6 @@ export function PopupApp({
   const activeOrigin = effectiveOrigin || origin;
   const grant = status?.grants.find((g) => g.origin === activeOrigin);
   const accessView = resolveLocalAccessView(status, activeOrigin, activeDoc);
-  const mode = accessView.mode;
   const localAccess = accessView.effective;
   const limited = accessView.limited;
   const runningJobs = status?.jobs.filter(running) ?? [];
@@ -1161,23 +1161,12 @@ export function PopupApp({
     }
 
     if (item.type === "permissions") {
-      const enabledCount =
-        mode === "full"
-          ? 8
-          : mode === "blocked"
-            ? 0
-            : groups.filter((g) => (grant?.policies?.[g] ?? "ask") !== "deny")
-                .length;
-      const blockedCount = 8 - enabledCount;
-      const summaryText =
-        mode === "full"
-          ? t("8 Full Access", "8 始终允许")
-          : mode === "blocked"
-            ? t("All blocked", "已全部禁用")
-            : t(
-                `${enabledCount} rule · ${blockedCount} off`,
-                `${enabledCount} 规则 · ${blockedCount} 禁`,
-              );
+      const tiers = groups.map((g) => categoryPolicy(grant, g));
+      const count = (key: string) => tiers.filter((v) => v === key).length;
+      const summaryText = t(
+        `${count("deny")} off · ${count("ask")} rule · ${count("always")} always`,
+        `${count("deny")} 禁用 · ${count("ask")} 规则 · ${count("always")} 始终允许`,
+      );
 
       if (useSimple) {
         return renderSimpleBtn({
@@ -1197,17 +1186,6 @@ export function PopupApp({
               <Shield size={14} /> {t("Permissions", "权限管控")}
             </span>
             <div className="ws-row-inline">
-              {isExpanded && activeOrigin && status && (
-                <SlashModePill
-                  mode={mode}
-                  limited={limited}
-                  busy={busy}
-                  t={t}
-                  onChange={(next) =>
-                    change("mode", { origin: activeOrigin, mode: next })
-                  }
-                />
-              )}
               {collapseBtn || (
                 <span className="ws-mono" style={{ fontSize: 11, color: "var(--tile-sub)" }}>
                   8
@@ -1225,8 +1203,6 @@ export function PopupApp({
           ) : (
             <div className="ws-perm-scroll">
               {groups.map((group) => {
-                const policy = grant?.policies?.[group] ?? "ask";
-                const enabled = mode === "basic" && policy !== "deny";
                 const label = categoryName(group, t);
                 return (
                   <div className={`ws-pop-pm-row permission ${group}`} key={group}>
@@ -1236,32 +1212,8 @@ export function PopupApp({
                     >
                       <b>{label}</b>
                     </summary>
-                    {mode === "basic" ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={enabled}
-                        aria-label={label}
-                        disabled={busy}
-                        className="ws-switch is-sm"
-                        onClick={() =>
-                          change("policy", {
-                            origin: activeOrigin,
-                            category: group,
-                            policy: enabled ? "deny" : "ask",
-                          })
-                        }
-                      />
-                    ) : (
-                      <span
-                        className={`ws-pill ${mode === "full" ? "pri" : "err"}`}
-                        style={{ fontSize: 10.5, padding: "2px 8px" }}
-                      >
-                        {mode === "full"
-                          ? t("Full Access", "始终允许")
-                          : t("Blocked", "已禁用")}
-                      </span>
-                    )}
+                    <CategoryPill grant={grant} group={group} origin={activeOrigin}
+                      busy={busy} limited={limited} t={t} change={change} />
                   </div>
                 );
               })}

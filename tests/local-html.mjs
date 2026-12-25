@@ -568,7 +568,7 @@ document.getElementById("send").onclick = async () => {
     await ui.waitForFunction(
       () => {
         const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
-        return doc?.querySelectorAll("[role=switch]").length === 8;
+        return doc?.querySelectorAll(".permission [data-policy]").length === 24;
       },
       null,
       { polling: 50 },
@@ -577,6 +577,9 @@ document.getElementById("send").onclick = async () => {
       const doc = chrome.extension.getViews({ type: "popup" })[0].document;
       const root = doc.querySelector(".popup");
       return {
+        bulk: doc.querySelectorAll(".ws-slash-pill:not(.ws-category-pill)").length,
+        selected: doc.querySelectorAll(".permission [data-policy][aria-pressed=true]").length,
+        choices: [...doc.querySelectorAll(".permission.system [data-policy]")].map(el => el.textContent),
         rows: [...doc.querySelectorAll(".permission summary b")].map(
           (el) => el.textContent,
         ),
@@ -584,6 +587,9 @@ document.getElementById("send").onclick = async () => {
         height: root.scrollHeight - root.clientHeight,
       };
     });
+    assert.equal(panel.bulk, 0);
+    assert.equal(panel.selected, 8);
+    assert.deepEqual(panel.choices, lang === "zh" ? ["禁用", "规则", "始终允许"] : ["Block", "By rule", "Always allow"]);
     assert.equal(panel.width, 0, "expanded popup width");
     assert.equal(panel.height, 0, "expanded popup shell height");
     if (lang === "zh") {
@@ -608,14 +614,14 @@ document.getElementById("send").onclick = async () => {
   await ui.evaluate(() =>
     chrome.extension
       .getViews({ type: "popup" })[0]
-      .document.querySelector(".system [role=switch]")
+      .document.querySelector(".system [data-policy=deny]")
       .click(),
   );
   await ui.waitForFunction(
     () =>
       chrome.extension
         .getViews({ type: "popup" })[0]
-        ?.document.querySelector(".system [aria-checked=false]"),
+        ?.document.querySelector(".system [data-policy=deny][aria-pressed=true]"),
     null,
     { polling: 50 },
   );
@@ -634,9 +640,11 @@ document.getElementById("send").onclick = async () => {
   const row = ui
     .locator(".permission.system")
     .filter({ hasText: "example.test" });
-  await row.locator("[aria-checked=false]").waitFor();
-  await row.getByRole("switch").click();
-  await row.locator("[aria-checked=true]").waitFor();
+  await row.locator("[data-policy=deny][aria-pressed=true]").waitFor();
+  await row.locator("[data-policy=always]").click();
+  await row.locator("[data-policy=always][aria-pressed=true]").waitFor();
+  await row.locator("[data-policy=ask]").click();
+  await row.locator("[data-policy=ask][aria-pressed=true]").waitFor();
   await row.locator("summary").click();
   await row.getByRole("combobox").selectOption("metrics");
   await row.locator("summary").getByText("Allow device activity").waitFor();
@@ -651,14 +659,15 @@ document.getElementById("send").onclick = async () => {
   await policyReview;
   await ui.bringToFront();
   await row.getByRole("button", { name: "All site permissions" }).click();
-  assert.equal(await ui.getByRole("switch").count(), 8);
+  assert.equal(await ui.locator(".permission [data-policy]").count(), 24);
+  assert.equal(await ui.locator(".ws-slash-pill:not(.ws-category-pill) button").count(), 3);
   const input = ui.getByRole("textbox", { name: "Search or add a website" });
   await input.fill("https://new.test/path");
   await input.press("Enter");
   await ui.getByRole("heading", { name: "new.test" }).waitFor();
   assert(!(await grants()).some((g) => g.origin === "https://new.test"));
-  await ui.locator(".permission.terminal").getByRole("switch").click();
-  await ui.locator(".permission.terminal [aria-checked=false]").waitFor();
+  await ui.locator(".permission.terminal [data-policy=deny]").click();
+  await ui.locator(".permission.terminal [data-policy=deny][aria-pressed=true]").waitFor();
   assert.equal(
     (await grants()).find((g) => g.origin === "https://new.test").policies
       .terminal,
@@ -757,16 +766,16 @@ document.getElementById("send").onclick = async () => {
       else await d.dismiss();
       assert.match(message, /stop this site's background tasks/);
     });
-    await backgroundRow.getByRole("switch").click();
+    await backgroundRow.locator("[data-policy=deny]").click();
     await dialog;
     await backgroundRow
-      .locator(stop ? "[aria-checked=false]" : "[aria-checked=true]:enabled")
+      .locator(stop ? "[data-policy=deny][aria-pressed=true]" : "[data-policy=ask][aria-pressed=true]:enabled")
       .waitFor();
     assert.equal((await state()) === "running", !stop);
   }
   await ui.getByRole("button", { name: "By website", exact: true }).click();
   await https.bringToFront();
-  console.log("PASS background switch confirms before stopping active tasks");
+  console.log("PASS background policy confirms before stopping active tasks");
   const requests = [];
   let pendingResponse;
   const server = createServer((req, res) => {

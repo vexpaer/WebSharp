@@ -169,7 +169,8 @@ fn remembered_access(grant: &V, op: &str, p: &V) -> Result<Option<(String, Grant
     ensure!(rule["decision"] != "deny", "DENIED");
     let group = category(op)?;
     let policy = &grant["policies"][group];
-    if (policy == "metrics" && op == "system.snapshot")
+    if (policy == "always" && (!background(op, p) || grant["policies"]["background"] == "always"))
+        || (policy == "metrics" && op == "system.snapshot")
         || (policy == "list" && matches!(op, "job.list" | "service.list"))
     {
         return Ok(Some((group.to_owned(), GrantSource::Policy)));
@@ -367,7 +368,11 @@ impl State {
                     return Ok(grant);
                 } else {
                     ensure!(
-                        p.as_object().is_some_and(|fields| fields.len() == 1),
+                        p.as_object().is_some_and(|fields| {
+                            fields
+                                .keys()
+                                .all(|k| matches!(k.as_str(), "mode" | "resetCategories"))
+                        }),
                         "INVALID_ARGUMENT"
                     );
                     let mode = s(p, "mode")?;
@@ -376,6 +381,9 @@ impl State {
                         "INVALID_ARGUMENT"
                     );
                     ensure!(!limited || mode != "full", "DENIED");
+                    if mode == "basic" && flag(p, "resetCategories") {
+                        grant["policies"] = json!({});
+                    }
                     if mode == "blocked" {
                         grant = new_grant(&site.key, mode);
                         grant["localAccess"] = LocalAccess::None.as_str().into();
@@ -579,14 +587,47 @@ impl State {
             "INVALID_ARGUMENT"
         );
         ensure!(
-            matches!(policy, "ask" | "deny")
+            matches!(policy, "ask" | "deny" | "always")
                 || matches!(
                     (group, policy),
                     ("files", "selected") | ("system", "metrics") | ("tasks", "list")
                 ),
             "INVALID_ARGUMENT"
         );
-        let mut next = self.basic_grant(app, grant_origin)?;
+        // Split a site-wide mode only on an explicit edit from that mode.
+        // Never turn a stale category click into a site-wide grant.
+        let mut next = self
+            .grants
+            .get(app)
+            .cloned()
+            .unwrap_or_else(|| new_grant(grant_origin, "basic"));
+        let expected = p["fromMode"].as_str().unwrap_or("basic");
+        ensure!(next["mode"] == expected, "REVOKED");
+        let split = expected != "basic";
+        if split {
+            let tier = match expected {
+                "full" if !site::session_only(identity) => "always",
+                "blocked" => "deny",
+                _ => bail!("DENIED"),
+            };
+            next["mode"] = "basic".into();
+            next["policies"] = json!({});
+            for key in [
+                "files",
+                "monitor",
+                "terminal",
+                "programs",
+                "background",
+                "network",
+                "system",
+                "tasks",
+            ] {
+                next["policies"][key] = tier.into();
+            }
+            if let Some(rules) = next["rules"].as_object_mut() {
+                rules.retain(|_, rule| rule["category"] == "localAccess");
+            }
+        }
         site::stamp(&mut next, identity, page_origin);
         // Check under the supervisor lock. A dashboard snapshot can be stale or paginated.
         let stop_background = group == "background" && policy == "deny";
@@ -610,6 +651,9 @@ impl State {
             return Ok(V::Null);
         }
         self.update_grant(app, next, GrantChange::Dashboard { group })?;
+        if split {
+            self.disconnect_app(app);
+        }
         if policy == "deny" && matches!(group, "programs" | "terminal") {
             for job in self
                 .jobs
@@ -625,6 +669,9 @@ impl State {
             for job in self.jobs.values_mut().filter(|job| active_background(job)) {
                 job.stop(true)?;
             }
+        }
+        if split {
+            return Ok(json!({"origin":grant_origin}));
         }
         Ok(V::Null)
     }
@@ -1021,6 +1068,9 @@ impl State {
         };
         if let Some((key, source)) = saved {
             review::require(&self.sessions[conn], &key)?;
+            if background(op, p) && policies["background"] == "always" {
+                review::require(&self.sessions[conn], "background")?;
+            }
             return self.allow(conn, Vec::new(), source);
         }
         let decision = q["decision"].as_str().unwrap_or("");
@@ -1229,6 +1279,39 @@ mod tests {
             &json!({"sessionId":peer,"revision":revision,"params":{"choice":"keep"}}),
         )?;
         st.request("b", "test", &request)?;
+        change(&mut st, "system", "ask")?;
+        change(&mut st, "system", "always")?;
+        confirm(&mut st, "system.snapshot")?;
+        st.request("a", "test", &q("system.snapshot", &sid))?;
+        assert_eq!(st.last_grant_source["a"], GrantSource::Policy);
+        change(&mut st, "system", "ask")?;
+        assert_eq!(
+            st.request("a", "test", &q("system.snapshot", &sid))
+                .unwrap_err()
+                .to_string(),
+            "PERMISSION_REQUIRED"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn category_edit_splits_site_modes_without_changing_other_categories() -> Result<()> {
+        let (mut st, _) = initialize(Connection::open_in_memory()?)?;
+        let origin = "https://tiers.test";
+        for (mode, tier) in [("full", "always"), ("blocked", "deny")] {
+            let set = json!({"op":"grant.approve","origin":origin,"params":{"mode":mode}});
+            st.request("ui", "test", &set)?;
+            let edit = json!({"op":"grant.policy","origin":origin,"params":{
+                "category":"system","policy":"ask","fromMode":mode
+            }});
+            st.request("ui", "test", &edit)?;
+            let grant = &st.grants["test|https://tiers.test"];
+            assert_eq!(grant["mode"], "basic");
+            assert_eq!(grant["policies"]["system"], "ask");
+            assert_eq!(grant["policies"]["network"], tier);
+            assert_eq!(grant["policies"].as_object().unwrap().len(), 8);
+            assert!(st.request("ui", "test", &edit).is_err());
+        }
         Ok(())
     }
 
