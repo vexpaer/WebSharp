@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import {
+  ChevronDown,
   ChevronRight,
   Globe,
-  ShieldCheck,
+  FileText,
   Search,
   Folder,
   Plus,
   LockKeyhole,
   ArrowUpRight,
   HardDrive,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { displaySite, grantKey } from "./site";
 import {
@@ -27,8 +30,9 @@ import type {
   SystemSnapshot,
 } from "../web-sdk/types";
 
-type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
-type Grant = {
+export type Policy = "ask" | "deny" | "selected" | "metrics" | "list";
+
+export type Grant = {
   origin: string;
   mode: "basic" | "blocked" | "full";
   localAccess?: LocalAccess;
@@ -47,6 +51,7 @@ type Grant = {
   >;
   policies?: Partial<Record<Category, Policy>>;
 };
+
 export type Status = {
   snapshot: SystemSnapshot;
   version: string;
@@ -72,25 +77,27 @@ export type Status = {
   jobs: (JobInfo & { origin: string; executable: string; terminal: boolean })[];
   sessions: number;
 };
-type Controls = {
+
+export type Controls = {
   status: Status;
   t: Translate;
   busy: boolean;
   change: (op: string, data: object) => void;
   viewJobs: () => void;
 };
+
 export const running = (j: JobInfo) =>
   ["running", "stopping"].includes(j.state);
-const LOCAL_SCOPED_CATEGORIES: Category[] = [
+
+export const LOCAL_SCOPED_CATEGORIES: Category[] = [
   "files",
   "monitor",
   "terminal",
   "programs",
 ];
+
 const LOCAL_TIERS: LocalAccess[] = ["none", "sandbox", "global"];
 
-// Index each snapshot once. Two open tabs can refer to different versions
-// of the same file. Identical copies have just one grant key.
 export function siteLabels({
   grants,
   identities,
@@ -111,18 +118,21 @@ export function siteLabels({
   }
   return labels;
 }
-function siteLabel(origin: string, status: Status) {
+
+export function siteLabel(origin: string, status: Status) {
   return (
     status.labels.get(origin) ?? displaySite(origin).replace(/^https:\/\//, "")
   );
 }
-function identityFor(status: Status, origin: string) {
+
+export function identityFor(status: Status, origin: string) {
   return (
     status.identities[origin]?.identity ??
     status.grants.find((g) => g.origin === origin)?.identity
   );
 }
-function limitedAccess(status: Status, origin: string) {
+
+export function limitedAccess(status: Status, origin: string) {
   const id = identityFor(status, origin);
   return (
     id?.mode === "unverified" ||
@@ -130,31 +140,26 @@ function limitedAccess(status: Status, origin: string) {
   );
 }
 
-function siteMode(mode: Grant["mode"], t: Translate) {
-  if (mode === "full") return t("Full access", "完全访问");
-  if (mode === "blocked") return t("Blocked", "已阻止");
-  return t("By permission", "按权限管理");
+export function siteModeLabel(mode: Grant["mode"], t: Translate) {
+  if (mode === "full") return t("Full Access", "始终允许");
+  if (mode === "blocked") return t("Blocked", "已禁用");
+  return t("By rule", "规则模式");
 }
-function localAccessLabel(level: LocalAccess, t: Translate, short = false) {
-  const tier = localAccessMeta.tiers[level];
-  const [en, zh] = short ? tier.short : tier.label;
-  return t(en, zh);
-}
-const hint = (t: Translate) =>
-  t(
-    "On lets a site ask. Off blocks access and clears choices.",
-    "开启可按需申请，关闭将阻止访问并清除该类授权。",
-  );
 
-function LocalAccessControl({
+export function localAccessLabel(level: LocalAccess, t: Translate) {
+  if (level === "none") return t("No access", "禁止访问");
+  if (level === "global") return t("Global", "全局");
+  return t("Sandboxed", "沙箱");
+}
+
+export function LocalAccessBar({
   origin,
   status,
   t,
   busy,
   change,
-  compact,
   inline,
-}: Controls & { origin: string; compact?: boolean; inline?: boolean }) {
+}: Controls & { origin: string; inline?: boolean }) {
   const grant = status.grants.find((g) => g.origin === origin);
   const mode = grant?.mode ?? "basic";
   const persisted: LocalAccess = grant?.localAccess ?? "sandbox";
@@ -174,21 +179,6 @@ function LocalAccessControl({
       mode === "blocked"
     )
       return;
-    if (next === "global") {
-      if (
-        !confirm(
-          siteLabel(origin, status) +
-            "\n\n" +
-            t(
-              "Enable Global access (disable sandbox)? This site will be able to access arbitrary files on your device, and approved programs or terminals will run with your full system privileges. Open pages will reconnect.",
-              "确定切换为「全局访问」并关闭沙箱隔离吗？此网站将可访问电脑上的任意文件，且已批准运行的程序和终端将使用你的完整系统权限。已打开的页面将断开重连。",
-            ),
-        )
-      )
-        return;
-      change("localAccess", { origin, localAccess: "global" });
-      return;
-    }
     if (next === "none") {
       const stop =
         activeJobs.length > 0 &&
@@ -203,41 +193,26 @@ function LocalAccessControl({
       change("localAccess", { origin, localAccess: "none", stop });
       return;
     }
+    // Instant toggle for sandbox and global (no extra modal per user preference)
     change("localAccess", { origin, localAccess: next });
   };
 
   return (
-    <div
-      className={
-        "local-access-card" +
-        (compact ? " compact" : "") +
-        (inline ? " inline" : "") +
-        (persisted === "global" || sessionGlobal ? " is-global" : "") +
-        (persisted === "none" ? " is-none" : "")
-      }
-    >
+    <div className={`ws-mode-bar ${inline ? "is-inline" : ""}`}>
       {!inline && (
-        <div className="local-access-head">
-          <span className="permission-icon local-access-icon">
-            <localAccessMeta.Icon size={compact ? 16 : 19} strokeWidth={1.8} />
+        <div className="ws-row-inline">
+          <span className="ws-bar-title">
+            {t("Local access", "运行环境")}
           </span>
-          <div className="grow">
-            <b>{t(localAccessMeta.title[0], localAccessMeta.title[1])}</b>
-            {!compact && (
-              <small>
-                {t(localAccessMeta.help[0], localAccessMeta.help[1])}
-              </small>
-            )}
-          </div>
           {sessionGlobal && (
-            <span className="tier-pill warn">
+            <span className="ws-pill glob">
               {t("Session global", "本次会话全局")}
             </span>
           )}
         </div>
       )}
       <div
-        className="local-access-options"
+        className="ws-mode-pair"
         role="radiogroup"
         aria-label={t("Local access", "本地访问权限")}
       >
@@ -245,7 +220,6 @@ function LocalAccessControl({
           const checked = persisted === tier;
           const disabled =
             busy || mode === "blocked" || (limited && tier === "global");
-          const meta = localAccessMeta.tiers[tier];
           return (
             <button
               key={tier}
@@ -253,22 +227,11 @@ function LocalAccessControl({
               role="radio"
               aria-checked={checked}
               disabled={disabled}
-              className={
-                "local-access-option tier-" +
-                tier +
-                (checked ? " active" : "")
-              }
+              className={`ws-mode-opt is-${tier}`}
               onClick={() => chooseTier(tier)}
             >
-              <span className="radio-dot" aria-hidden="true" />
-              <span className="tier-copy">
-                <strong>
-                  {localAccessLabel(tier, t, compact || inline)}
-                </strong>
-                {!compact && !inline && (
-                  <small>{t(meta.help[0], meta.help[1])}</small>
-                )}
-              </span>
+              <span className="ws-m-radio" aria-hidden="true" />
+              <span>{localAccessLabel(tier, t)}</span>
             </button>
           );
         })}
@@ -277,17 +240,67 @@ function LocalAccessControl({
   );
 }
 
+/** Diagonal-slashed 3-part oval pill: Block all / By rule / Full Access */
+export function SlashModePill({
+  mode,
+  limited,
+  busy,
+  t,
+  onChange,
+}: {
+  mode: Grant["mode"];
+  limited: boolean;
+  busy: boolean;
+  t: Translate;
+  onChange: (next: Grant["mode"]) => void;
+}) {
+  return (
+    <div
+      className="ws-slash-pill"
+      role="group"
+      aria-label={t("Site access mode", "站点权限总控")}
+    >
+      <button
+        type="button"
+        className="sp-left"
+        aria-pressed={mode === "blocked"}
+        disabled={busy}
+        onClick={() => onChange("blocked")}
+      >
+        {t("Block all", "全部禁用")}
+      </button>
+      <button
+        type="button"
+        className="sp-mid"
+        aria-pressed={mode === "basic"}
+        disabled={busy}
+        onClick={() => onChange("basic")}
+      >
+        {t("By rule", "全部规则")}
+      </button>
+      <button
+        type="button"
+        className="sp-right"
+        aria-pressed={mode === "full"}
+        disabled={busy || limited}
+        onClick={() => onChange("full")}
+      >
+        {t("Full Access", "全部始终允许")}
+      </button>
+    </div>
+  );
+}
+
 type RowProps = Controls & {
   origin: string;
   group: Category;
-  compact?: boolean;
   byCategory?: boolean;
   visit?: () => void;
 };
+
 function PermissionRow({
   origin,
   group,
-  compact,
   byCategory,
   visit,
   status,
@@ -332,260 +345,151 @@ function PermissionRow({
   const monitorBlocked =
     group === "monitor" &&
     ["deny", "selected"].includes(grant?.policies?.files ?? "ask");
-  const setPolicy = (policy: Policy) =>
-    change("policy", { origin, category: group, policy });
+
+  const setPolicy = (next: Policy) =>
+    change("policy", { origin, category: group, policy: next });
+
   const summary: string[] = [];
-  if (!managed) summary.push(siteMode(mode, t));
-  else if (localBlocked)
-    summary.push(t("Blocked by Local access", "已由「禁止访问」拦截"));
-  else if (!enabled) summary.push(t("Blocked", "已阻止"));
-  else if (monitorBlocked)
-    summary.push(t("Restricted by file settings", "受文件访问设置限制"));
+  if (!managed) summary.push(siteModeLabel(mode, t));
+  else if (localBlocked) summary.push(t("No local access", "禁止本地访问"));
+  else if (!enabled) summary.push(t("Blocked", "无权限"));
+  else if (monitorBlocked) summary.push(t("Restricted", "受文件限制"));
   else {
     if (policy !== "ask" && "option" in meta)
       summary.push(t(meta.option[1], meta.option[2]));
-    if (group === "files" && localAccess === "global" && policy === "ask")
-      summary.push(t("Global scope", "全局访问范围"));
-    else if (group === "files" && sessionStorage && !allowed)
-      summary.push(t("Workspace active", "已分配工作目录"));
-    if (allowed)
-      summary.push(t(allowed + " allowed", "已允许 " + allowed + " 项"));
-    if (denied) summary.push(t(denied + " denied", "已拒绝 " + denied + " 项"));
+    if (group === "files" && sessionStorage && !allowed)
+      summary.push(t("Workspace active", "已分配目录"));
+    if (allowed) summary.push(t(`${allowed} allowed`, `${allowed} 条允许`));
+    if (denied) summary.push(t(`${denied} denied`, `${denied} 条拒绝`));
     if (files.length)
-      summary.push(
-        t(files.length + " selected", "已选 " + files.length + " 项"),
-      );
-    if (!summary.length)
-      summary.push(
-        group === "programs"
-          ? t("Ask each time", "每次询问")
-          : group === "background"
-            ? t("Ask at launch", "启动时询问")
-            : t("Ask when needed", "按需询问"),
-      );
+      summary.push(t(`${files.length} selected`, `${files.length} 项目录`));
+    if (!summary.length) summary.push(t("Rule", "规则"));
   }
   if (jobs.length)
-    summary.push(t(jobs.length + " running", jobs.length + " 个运行中"));
-  const reset = enabled && !!rules.length;
-  const resetButton = reset && (
-    <button
-      className="text-button"
-      disabled={busy}
-      aria-label={t("Reset ", "重置") + title}
-      onClick={() => setPolicy(policy === "selected" ? "selected" : "ask")}
-    >
-      {t("Reset", "重置")}
-    </button>
-  );
-  const name =
+    summary.push(t(`${jobs.length} running`, `${jobs.length} 运行中`));
+
+  const canReset = enabled && !!rules.length;
+  const switchName =
     t("Allow requests for ", "允许申请") +
     categoryName(group, t) +
     " · " +
     siteLabel(origin, status);
+
   return (
-    <div className={"permission " + group}>
-      <div className="permission-line">
-        <details>
-          <summary>
-            <span className="permission-icon">
-              <Icon size={19} strokeWidth={1.8} />
+    <div className={`ws-perm-card permission ${group}`}>
+      <div className="ws-perm-line">
+        <details className="ws-perm-details">
+          <summary className="ws-perm-summary">
+            <span className="ws-perm-ico">
+              <Icon size={16} strokeWidth={1.8} />
             </span>
-            <span className="grow">
+            <span className="ws-perm-text">
               <b dir="auto">{title}</b>
               <small
                 className={
                   !localBlocked && (jobs.length || files.length || sessionStorage)
-                    ? "accent"
+                    ? "ws-accent"
                     : ""
                 }
               >
                 {summary.join(" · ")}
               </small>
             </span>
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight
+              size={14}
+              className="ws-perm-chev"
+              aria-hidden="true"
+            />
           </summary>
-          <div className="scope">
-            <p>{t(meta.help[0], meta.help[1])}</p>
-            {localBlocked && (
-              <p>
-                {t(
-                  "Local access is set to No access. Switch to Sandboxed or Global access above (or pick a folder on the site) to use this capability.",
-                  "当前「本地访问权限」为禁止访问。切换为沙箱访问或全局访问（或在页面主动选择目录）后方可使用。",
-                )}
-              </p>
-            )}
-            {!managed ? (
-              <p>
-                {mode === "full"
-                  ? t(
-                      "Full access overrides category controls. Choose By permission to manage them.",
-                      "完全访问会跳过分类权限。切换为「按权限管理」后可单独调整。",
-                    )
-                  : t(
-                      "Switch the site to By permission to manage this category.",
-                      "将网站切换为「按权限管理」后可单独调整。",
-                    )}
-              </p>
-            ) : !enabled ? (
-              <p>
-                {t(
-                  "Turn on to ask again. Past approvals stay cleared.",
-                  "重新开启后按需询问，不会恢复之前的许可。",
-                )}
-              </p>
-            ) : (
-              <>
-                {"option" in meta && (
-                  <label>
-                    <span>{t("Access", "访问方式")}</span>
-                    <select
-                      aria-label={title + t(" access", "访问方式")}
-                      disabled={busy}
-                      value={policy}
-                      onChange={(e) => setPolicy(e.target.value as Policy)}
-                    >
-                      <option value="ask">
-                        {t("Ask when needed", "按需询问")}
-                      </option>
-                      <option
-                        value={meta.option[0]}
-                        disabled={
-                          group !== "files" && limitedAccess(status, origin)
-                        }
-                      >
-                        {t(meta.option[1], meta.option[2])}
-                      </option>
-                    </select>
-                  </label>
-                )}
-                {"option" in meta && policy === meta.option[0] && (
-                  <p>{t(meta.effect[0], meta.effect[1])}</p>
-                )}
-                {rules.map(
-                  ({ op, decision, destination, method }, i) =>
-                    (op === "fs.storage.request" || destination) && (
-                      <div className="scope-item" key={i}>
-                        {op === "fs.storage.request" && <HardDrive size={16} />}
-                        <span className="grow" dir="ltr">
-                          {op === "fs.storage.request"
-                            ? t(
-                                "Default sandbox workspace directory",
-                                "默认沙箱工作目录",
-                              )
-                            : method === "POST"
-                              ? t("Send to ", "发送至 ") + destination
-                              : method === "GET" || !method
-                                ? t("Read from ", "读取自 ") + destination
-                                : `${method} ${destination}`}
-                        </span>
-                        <b>
-                          {decision === "always"
-                            ? t("Always", "始终允许")
-                            : t("Denied", "已拒绝")}
-                        </b>
-                      </div>
-                    ),
-                )}
-                {reset && (
-                  <small>
-                    {group === "files"
-                      ? t(
-                          "Resetting or changing access clears saved choices and ends access to all selected items for this site.",
-                          "重置或更改访问方式会清除已记住的决定，并结束此网站对所有已选项目的访问。",
-                        )
-                      : t(
-                          "Reset forgets saved decisions in this category. Changing access also clears them.",
-                          "重置或更改访问方式会清除这一类已记住的决定。",
-                        )}
-                  </small>
-                )}
-              </>
-            )}
-            {compact && resetButton}
-            {files.map((x) => (
-              <div className="scope-item" key={x.id}>
-                <Folder size={16} />
-                <div className="grow">
-                  <b dir="ltr">{x.path}</b>
-                  <small>
-                    {x.access === "readwrite"
-                      ? t("Read and edit", "读取与编辑")
-                      : x.access === "create"
-                        ? t("Create only", "仅新建")
-                        : t("Read only", "只读")}{" "}
-                    ·{" "}
-                    {localAccess === "global"
-                      ? t("Workspace path", "指定路径")
-                      : t("Sandboxed · This page", "沙箱保护 · 仅本页")}
-                  </small>
-                </div>
-                <button
+
+          <div className="ws-perm-scope">
+            {managed && enabled && "option" in meta && (
+              <label className="ws-scope-select-row">
+                <span>{t("Access", "访问方式")}</span>
+                <select
+                  className="ws-field ws-field-sm"
+                  aria-label={title + t(" access", "访问方式")}
                   disabled={busy}
-                  onClick={() => change("release", { origin, id: x.id })}
+                  value={policy}
+                  onChange={(e) => setPolicy(e.target.value as Policy)}
                 >
-                  {t("Remove", "移除")}
-                </button>
-              </div>
-            ))}
-            {!!files.length && (
-              <small>
-                {t(
-                  "Removing an item ends this selection. Other granted scopes may overlap.",
-                  "移除会结束这次选择，其他已授权的范围可能包含相同文件。",
-                )}
-              </small>
-            )}
-            {files.length > 0 && files.every((x) => x.doc === files[0].doc) && (
-              <button
-                className="text-button"
-                disabled={busy}
-                onClick={() => change("endPage", { doc: files[0].doc })}
-              >
-                {t("End page access", "结束此页访问")}
-              </button>
+                  <option value="ask">
+                    {t("Ask when needed", "按需询问")}
+                  </option>
+                  <option
+                    value={meta.option[0]}
+                    disabled={
+                      group !== "files" && limitedAccess(status, origin)
+                    }
+                  >
+                    {t(meta.option[1], meta.option[2])}
+                  </option>
+                </select>
+              </label>
             )}
             {!!jobs.length && (
-              <div className="scope-item">
-                <span className="grow">
-                  {group === "background"
-                    ? t(
-                        "These tasks can continue after you close the page.",
-                        "这些任务可在关页后继续运行。",
-                      )
-                    : t(
-                        "Blocking access doesn't stop running programs.",
-                        "关闭权限后程序可能仍在运行。",
-                      )}
+              <div className="ws-scope-row">
+                <span>
+                  {t(
+                    `${jobs.length} active task(s)`,
+                    `${jobs.length} 个运行中任务`,
+                  )}
                 </span>
-                <button onClick={viewJobs}>
+                <button
+                  type="button"
+                  className="ws-btn soft xs"
+                  onClick={viewJobs}
+                >
                   {t("Manage tasks", "管理进程")}
                 </button>
               </div>
             )}
             {visit && (
-              <button className="text-button" onClick={visit}>
+              <button
+                type="button"
+                className="ws-btn ghost xs"
+                onClick={visit}
+              >
                 {t("All site permissions", "该网站的全部权限")}
-                <ArrowUpRight />
+                <ArrowUpRight size={13} />
               </button>
             )}
           </div>
         </details>
-        <div className="switches">
-          {!compact && resetButton}
+
+        <div className="ws-perm-controls">
+          {canReset && (
+            <button
+              type="button"
+              className="ws-btn ghost xs"
+              disabled={busy}
+              aria-label={t("Reset ", "重置") + title}
+              onClick={() =>
+                setPolicy(policy === "selected" ? "selected" : "ask")
+              }
+            >
+              <RotateCcw size={12} />
+              {t("Reset", "重置")}
+            </button>
+          )}
           {managed ? (
             <button
-              className="toggle"
+              className="ws-switch"
               role="switch"
               type="button"
               aria-checked={enabled}
-              aria-label={name}
+              aria-label={switchName}
               disabled={busy}
               onClick={() => setPolicy(enabled ? "deny" : "ask")}
-            >
-              <span />
-            </button>
+            />
           ) : (
-            <LockKeyhole size={16} aria-label={siteMode(mode, t)} />
+            <span
+              className={`ws-pill ${mode === "full" ? "pri" : "err"}`}
+              aria-label={siteModeLabel(mode, t)}
+            >
+              <LockKeyhole size={11} />
+              {siteModeLabel(mode, t)}
+            </span>
           )}
         </div>
       </div>
@@ -593,176 +497,310 @@ function PermissionRow({
   );
 }
 
-function SitePermissions(
-  props: Controls & { origin: string; compact?: boolean },
-) {
-  const { status, t, origin, busy, change, compact } = props;
+export function SitePermissions(props: Controls & { origin: string }) {
+  const { status, t, origin, busy, change } = props;
+  const [collapsed, setCollapsed] = useState({
+    perms: false,
+    rules: false,
+    mounts: false,
+  });
+
   const grant = status.grants.find((g) => g.origin === origin);
   const mode = grant?.mode ?? "basic";
-  const setMode = (next: string) => {
-    if (
-      next === "full" &&
-      !confirm(
-        siteLabel(origin, status) +
-          "\n\n" +
-          t(
-            "Allow full access for all pages on this site? They can use Web# without further prompts, even after restart. Local access boundary stays unchanged.",
-            "允许整个网站完全访问吗？所有同源页面都能免确认使用 Web#，重启后仍有效。本地访问权限边界保持不变。",
-          ),
-      )
-    )
-      return;
-    if (
-      next === "blocked" &&
-      !confirm(
-        t(
-          "Block this site and clear all its permissions? Persistent tasks may keep running.",
-          "阻止此网站并清除所有权限？持久任务可能继续运行。",
-        ),
-      )
-    )
-      return;
-    change("mode", { origin, mode: next });
-  };
   const persistedAccess: LocalAccess = grant?.localAccess ?? "sandbox";
   const effectiveAccess: LocalAccess =
     status.identities[origin]?.localAccess ?? persistedAccess;
   const identity = identityFor(status, origin);
   const limited = limitedAccess(status, origin);
-  const identityLabel =
+  const isFile =
+    origin.startsWith("sha256:") ||
+    origin.startsWith("file:") ||
+    siteLabel(origin, status).endsWith(".html");
+
+  const setMode = (next: Grant["mode"]) => {
+    if (next === mode || busy) return;
+    change("mode", { origin, mode: next });
+  };
+
+  const savedRules = Object.entries(grant?.rules ?? {}).map(([k, r]) => ({
+    key: k,
+    ...r,
+  }));
+  const siteFiles = status.selections.filter((x) => x.origin === origin);
+  const storageGranted = !!status.identities[origin]?.storageGranted;
+
+  const identityBadge =
     identity?.mode === "signed"
-      ? t("Signed local app", "已签名本地应用")
+      ? t("Signed app", "已签名应用")
       : identity?.mode === "unsigned"
         ? identity.sha256
           ? t(
-              "Unsigned · " + identity.sha256.slice(0, 8),
-              "未签名 · " + identity.sha256.slice(0, 8),
+              `Unsigned · ${identity.sha256.slice(0, 8)}`,
+              `未签名 · ${identity.sha256.slice(0, 8)}`,
             )
-          : t("Unsigned local file", "未签名本地文件")
+          : t("Unsigned file", "未签名文件")
         : "";
+
+  const toggleSec = (k: "perms" | "rules" | "mounts") =>
+    setCollapsed((c) => ({ ...c, [k]: !c[k] }));
+
   return (
-    <section className="site-permissions">
-      <div className="site-heading">
-        <span className="grow">
-          <h2 dir="ltr">{siteLabel(origin, status)}</h2>
-          <small>
-            {status.origins.includes(origin)
-              ? t("Connected", "已连接")
-              : t("Website", "网站")}
-            {identityLabel ? " · " + identityLabel : ""}
-            {mode !== "blocked"
-              ? " · " + localAccessLabel(effectiveAccess, t, true)
-              : ""}
-            {mode !== "basic" ? " · " + siteMode(mode, t) : ""}
-          </small>
-        </span>
-        {!compact && (
-          <select
-            aria-label={t("Access level", "权限模式")}
-            value={mode}
-            disabled={busy}
-            onChange={(e) => setMode(e.target.value)}
-          >
-            {(["basic", "blocked", "full"] as const).map((m) => (
-              <option key={m} value={m} disabled={limited && m === "full"}>
-                {siteMode(m, t)}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      {mode !== "blocked" && <LocalAccessControl {...props} />}
-      {limited && (
-        <p className="notice">
-          {t(
-            "This file cannot be fully verified. Only one-time approvals are available.",
-            "无法完整核实此文件及其脚本，仅支持单次授权。",
+    <div className="ws-site-detail-col">
+      {/* Main Site Card: Header + Local Access + Collapsible 8 Permissions */}
+      <section className="ws-card site-permissions">
+        <div className="ws-sec-head ws-wrap">
+          <div className="ws-row-inline ws-min0">
+            <span className="ws-site-ico is-lg">
+              {isFile ? <FileText size={18} /> : <Globe size={18} />}
+            </span>
+            <div className="ws-min0">
+              <h2 className="ws-site-h2" dir="ltr">
+                {siteLabel(origin, status)}
+              </h2>
+              <div className="ws-site-sub">
+                <span
+                  className={`ws-live-dot ${status.origins.includes(origin) ? (effectiveAccess === "global" ? "glob" : "") : "idle"}`}
+                />
+                <span>
+                  {status.origins.includes(origin)
+                    ? t("Connected", "已连接")
+                    : t("Saved site", "已保存")}
+                </span>
+                {identityBadge && <span>· {identityBadge}</span>}
+              </div>
+            </div>
+          </div>
+
+          {grant && (
+            <div className="ws-row-inline">
+              <button
+                type="button"
+                className="ws-btn soft sm"
+                disabled={busy}
+                onClick={() => change("revoke", { origin, stop: false })}
+              >
+                <RotateCcw size={13} />
+                {t("Reset", "重置")}
+              </button>
+              <button
+                type="button"
+                className="ws-btn danger sm"
+                disabled={busy}
+                onClick={() => change("revoke", { origin, stop: true })}
+              >
+                <Trash2 size={13} />
+                {t("Revoke", "撤权")}
+              </button>
+            </div>
           )}
-        </p>
-      )}
-      {identity?.mode === "unsigned" && identity.contentChanged && (
-        <div className="notice identity-warn">
-          <p>
+        </div>
+
+        {mode !== "blocked" && <LocalAccessBar {...props} />}
+
+        {identity?.mode === "unsigned" && identity.contentChanged && (
+          <div className="ws-banner warn">
             {t(
-              "The contents of this file changed. Review its new permission requests.",
-              "此文件的内容已变更，请重新确认权限。",
+              "File contents changed. Review permissions before allowing.",
+              "文件内容已变更，请重新核对权限。",
             )}
-          </p>
+          </div>
+        )}
+
+        {/* Section 1: 8 Permissions with Diagonal-Slashed Oval Pill + Right Collapse Button */}
+        <div className="ws-sec-head ws-wrap" style={{ marginTop: 2 }}>
+          <span className="ws-sec-title">
+            {t("Permissions", "8 项权限")}
+          </span>
+          <div className="ws-row-inline ws-wrap">
+            <SlashModePill
+              mode={mode}
+              limited={limited}
+              busy={busy}
+              t={t}
+              onChange={setMode}
+            />
+            <button
+              type="button"
+              className="ws-collapse-chev"
+              aria-expanded={!collapsed.perms}
+              aria-label={t("Collapse permissions", "收起权限")}
+              onClick={() => toggleSec("perms")}
+            >
+              <ChevronDown size={15} />
+            </button>
+          </div>
         </div>
-      )}
-      {mode !== "basic" ? (
-        <div className="notice">
-          <p>
-            {mode === "full"
-              ? t(
-                  "This site has full access within its Local access boundary, including running programs without confirmation.",
-                  "此网站在当前「本地访问权限」边界内拥有完全访问权限，可直接运行程序。",
-                )
-              : t(
-                  "This site cannot connect to your device.",
-                  "已阻止这个网站连接本机。",
-                )}
-          </p>
-          <button disabled={busy} onClick={() => setMode("basic")}>
-            {t("Manage by permission", "按权限管理")}
-          </button>
-        </div>
-      ) : (
-        <>
-          <small className="policy-hint">{hint(t)}</small>
-          <div className="permission-list">
+
+        {!collapsed.perms && (
+          <div className="ws-perm-grid permission-list">
             {groups.map((group) => (
               <PermissionRow key={group} group={group} {...props} />
             ))}
           </div>
-        </>
-      )}
-      {!compact && grant && (
-        <details className="more">
-          <summary>{t("Reset website permissions", "重置网站权限")}</summary>
-          <p>
-            {t(
-              "Clears all saved choices and disconnects open pages. You can also stop this site's managed tasks.",
-              "清除本站的所有权限决定并断开已连接页面。也可以同时停止本站的受管任务。",
-            )}
-          </p>
-          <div className="actions">
-            {[false, true].map((stop) => (
-              <button
-                key={String(stop)}
-                disabled={busy}
-                className={stop ? "danger" : ""}
-                onClick={() => {
-                  if (
-                    confirm(
-                      siteLabel(origin, status) +
-                        "\n" +
-                        (stop
-                          ? t(
-                              "Reset and force stop managed tasks?",
-                              "重置权限并强制停止受管任务？",
-                            )
-                          : t(
-                              "Reset all site permissions?",
-                              "重置此网站的所有权限？",
-                            )),
-                    )
-                  )
-                    change("revoke", { origin, stop });
-                }}
-              >
-                {stop
-                  ? t("Reset and stop tasks", "重置并停止任务")
-                  : t("Reset site", "重置此网站")}
-              </button>
-            ))}
+        )}
+      </section>
+
+      {/* Section 2: Saved Rules — Stacked Vertically Below (NOT Side-by-Side!) + Right Collapse Button */}
+      <section className="ws-card">
+        <div className="ws-sec-head">
+          <div className="ws-row-inline">
+            <span className="ws-sec-title">
+              {t("Saved rules", "已记规则")}
+            </span>
+            <span className="ws-pill ws-mono">{savedRules.length}</span>
           </div>
-        </details>
-      )}
-    </section>
+          <button
+            type="button"
+            className="ws-collapse-chev"
+            aria-expanded={!collapsed.rules}
+            aria-label={t("Collapse rules", "收起规则")}
+            onClick={() => toggleSec("rules")}
+          >
+            <ChevronDown size={15} />
+          </button>
+        </div>
+
+        {!collapsed.rules && (
+          <div className="ws-list-stack">
+            {savedRules.length ? (
+              savedRules.map((r) => (
+                <div className="ws-row-item" key={r.key}>
+                  <div className="ws-row-main">
+                    <span className="ws-pill pri">
+                      {categoryName(r.category, t)}
+                    </span>
+                    <span className="ws-row-title ws-mono" dir="ltr">
+                      {r.op === "fs.storage.request"
+                        ? t("Default sandbox workspace", "默认沙箱工作目录")
+                        : r.destination
+                          ? `${r.method ? r.method + " " : ""}${r.destination}`
+                          : r.op ?? r.key}
+                    </span>
+                  </div>
+                  <div className="ws-row-inline">
+                    <span
+                      className={`ws-pill ${r.decision === "always" ? "ok" : "err"}`}
+                    >
+                      {r.decision === "always"
+                        ? t("Full Access", "始终允许")
+                        : t("Denied", "已拒绝")}
+                    </span>
+                    {r.category !== "localAccess" && (
+                      <button
+                        type="button"
+                        className="ws-btn soft xs"
+                        disabled={busy}
+                        onClick={() =>
+                          change("policy", {
+                            origin,
+                            category: r.category,
+                            policy: "ask",
+                          })
+                        }
+                      >
+                        {t("Clear", "清除")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="ws-empty-box">
+                {t("No saved rules", "无已记规则")}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Section 3: Mounted Directories — Stacked Vertically Below Rules + Right Collapse Button */}
+      <section className="ws-card">
+        <div className="ws-sec-head">
+          <div className="ws-row-inline">
+            <span className="ws-sec-title">
+              {t("Directories", "挂载目录")}
+            </span>
+            <span className="ws-pill ws-mono">
+              {siteFiles.length + (storageGranted ? 1 : 0)}
+            </span>
+          </div>
+          <div className="ws-row-inline">
+            {siteFiles.length > 0 &&
+              siteFiles.every((x) => x.doc === siteFiles[0].doc) && (
+                <button
+                  type="button"
+                  className="ws-btn soft xs"
+                  disabled={busy}
+                  onClick={() => change("endPage", { doc: siteFiles[0].doc })}
+                >
+                  {t("End page access", "结束此页访问")}
+                </button>
+              )}
+            <button
+              type="button"
+              className="ws-collapse-chev"
+              aria-expanded={!collapsed.mounts}
+              aria-label={t("Collapse directories", "收起目录")}
+              onClick={() => toggleSec("mounts")}
+            >
+              <ChevronDown size={15} />
+            </button>
+          </div>
+        </div>
+
+        {!collapsed.mounts && (
+          <div className="ws-list-stack">
+            {storageGranted && (
+              <div className="ws-row-item">
+                <div className="ws-row-main">
+                  <HardDrive size={15} />
+                  <span className="ws-row-title">
+                    {t("Isolated sandbox workspace", "默认沙箱隔离工作目录")}
+                  </span>
+                </div>
+                <span className="ws-pill ok">{t("Active", "已分配")}</span>
+              </div>
+            )}
+            {siteFiles.map((x) => (
+              <div className="ws-row-item" key={x.id}>
+                <div className="ws-row-main">
+                  <Folder size={15} />
+                  <span className="ws-row-title ws-mono" dir="ltr">
+                    {x.path}
+                  </span>
+                </div>
+                <div className="ws-row-inline">
+                  <span
+                    className={`ws-pill ${x.access === "readwrite" ? "warn" : "ok"}`}
+                  >
+                    {x.access === "readwrite"
+                      ? t("Read & write", "读写")
+                      : x.access === "create"
+                        ? t("Create", "仅新建")
+                        : t("Read only", "只读")}
+                  </span>
+                  <button
+                    type="button"
+                    className="ws-btn soft xs"
+                    disabled={busy}
+                    onClick={() => change("release", { origin, id: x.id })}
+                  >
+                    {t("Remove", "移出")}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {!storageGranted && !siteFiles.length && (
+              <div className="ws-empty-box">
+                {t("No active directories", "暂无已挂载目录")}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
-export { SitePermissions };
 
 export function Permissions(props: Controls & { initial: string }) {
   const { t, status, initial } = props;
@@ -770,6 +808,7 @@ export function Permissions(props: Controls & { initial: string }) {
   const [group, pick] = useState<PermissionGroup>("localAccess");
   const [view, setView] = useState<"sites" | "categories">();
   const [search, find] = useState("");
+
   const sites = Array.from(
     new Set(
       [
@@ -780,11 +819,13 @@ export function Permissions(props: Controls & { initial: string }) {
       ].filter(Boolean),
     ),
   ).sort();
+
   const current = site || sites[0];
-  // A newly connected website must not take the place of the one being edited.
+
   useEffect(() => {
     if (!site && current) choose(current);
   }, [site, current]);
+
   const byCategory = view ? view === "categories" : !current;
   const matches = sites.filter((origin) =>
     siteLabel(origin, status)
@@ -798,199 +839,238 @@ export function Permissions(props: Controls & { initial: string }) {
     find("");
   };
   const sidebarGroups: PermissionGroup[] = ["localAccess", ...groups];
-  const selectedSites = sites.filter((origin) =>
-    status.origins.includes(origin),
-  ).length;
-  const activeMeta =
-    group === "localAccess" ? localAccessMeta : categories[group];
+
   return (
-    <div className="permissions">
-      <aside>
-        <div className="segments">
-          <button aria-pressed={!byCategory} onClick={() => setView("sites")}>
-            {t("By website", "按网站")}
-          </button>
-          <button
-            aria-pressed={byCategory}
-            onClick={() => setView("categories")}
-          >
-            {t("By permission", "按权限")}
-          </button>
-        </div>
-        {byCategory ? (
-          sidebarGroups.map((key) => {
-            const Icon =
-              key === "localAccess"
-                ? localAccessMeta.Icon
-                : categories[key].Icon;
-            return (
-              <button
-                key={key}
-                className={"nav-item " + key}
-                aria-pressed={group === key}
-                onClick={() => pick(key)}
-              >
-                <span className="permission-icon">
-                  <Icon size={17} />
-                </span>
-                <span className="grow">{categoryName(key, t)}</span>
-                <ChevronRight />
-              </button>
-            );
-          })
-        ) : (
-          <>
-            <form
-              className="site-search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (address) selectSite(address);
-              }}
+    <div className="ws-page-wrap">
+      <div className="ws-page-head">
+        <h1 className="ws-page-title">
+          {t("Sites & permissions", "网站与权限")}
+        </h1>
+        <div className="ws-page-actions">
+          <div className="ws-seg" role="group">
+            <button
+              type="button"
+              aria-pressed={!byCategory}
+              onClick={() => setView("sites")}
             >
-              <Search size={16} />
-              <input
-                aria-label={t("Search or add a website", "搜索或添加网站")}
-                value={search}
-                placeholder={t("Search or paste a URL", "搜索或粘贴网址")}
-                onChange={(e) => find(e.target.value)}
-              />
-              {address && (
-                <button
-                  type="submit"
-                  className="icon"
-                  aria-label={t("Manage address", "管理这个网址")}
-                >
-                  <Plus />
-                </button>
-              )}
-            </form>
-            {address && (
-              <button
-                className="nav-item add-site"
-                onClick={() => selectSite(address)}
-              >
-                <Plus />
-                <span className="grow" dir="ltr">
-                  {siteLabel(address, status)}
-                </span>
-              </button>
-            )}
-            {!matches.length && !address && (
-              <small>
-                {t(
-                  "Paste an HTTPS or local HTML URL to manage a website in advance.",
-                  "粘贴 HTTPS 或本地 HTML 网址，可提前管理网站权限。",
-                )}
-              </small>
-            )}
-            {matches.map((origin) => (
-              <button
-                className="nav-item"
-                key={origin}
-                aria-pressed={current === origin}
-                onClick={() => selectSite(origin)}
-              >
-                <Globe />
-                <span className="grow" dir="ltr">
-                  {siteLabel(origin, status)}
-                </span>
-                {status.origins.includes(origin) && (
-                  <span className="online" title={t("Connected", "已连接")} />
-                )}
-              </button>
-            ))}
-            {selectedSites > 0 && (
-              <small className="site-summary">
-                {t(
-                  selectedSites + " connected",
-                  selectedSites + " 个网站已连接",
-                )}
-              </small>
-            )}
-          </>
-        )}
-      </aside>
-      {byCategory ? (
-        <section className="category-view">
-          <div className={"site-heading " + group}>
-            <span className="permission-icon">
-              <activeMeta.Icon size={22} />
-            </span>
-            <h2>{categoryName(group, t)}</h2>
+              {t("By website", "按网站")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={byCategory}
+              onClick={() => setView("categories")}
+            >
+              {t("By permission", "按权限")}
+            </button>
           </div>
-          <p>{t(activeMeta.help[0], activeMeta.help[1])}</p>
-          {sites.length > 0 && group === "localAccess" && (
-            <div className="permission-list">
-              {sites.map((origin) => (
-                <div className="permission localAccess-row" key={origin}>
-                  <div className="local-access-site-head">
-                    <span className="permission-icon">
-                      <Globe size={18} />
-                    </span>
-                    <b className="grow" dir="ltr">
-                      {siteLabel(origin, status)}
-                    </b>
-                    <button
-                      className="text-button"
-                      onClick={() => selectSite(origin)}
-                    >
-                      {t("All site permissions", "该网站的全部权限")}
-                      <ArrowUpRight size={14} />
-                    </button>
-                  </div>
-                  <LocalAccessControl origin={origin} inline {...props} />
-                </div>
-              ))}
-            </div>
-          )}
-          {sites.length > 0 && group !== "localAccess" && (
-            <>
-              <small className="policy-hint">{hint(t)}</small>
-              <div className="permission-list">
-                {sites.map((origin) => (
-                  <PermissionRow
-                    key={group + origin}
-                    group={group}
-                    origin={origin}
-                    byCategory
-                    visit={() => selectSite(origin)}
-                    {...props}
-                  />
-                ))}
-              </div>
-            </>
-          )}
-          {!sites.length && (
-            <div className="nothing">
-              <ShieldCheck />
-              <b>{t("No websites yet", "暂无网站")}</b>
-              <p>
-                {t(
-                  "Connected sites and saved permissions will appear here.",
-                  "已连接的网站和已记住的权限会显示在这里。",
-                )}
-              </p>
-              <button onClick={() => setView("sites")}>
-                <Plus />
-                {t("Add a website", "添加网站")}
-              </button>
-            </div>
-          )}
-        </section>
-      ) : current ? (
-        <SitePermissions {...props} origin={current} key={current} />
-      ) : (
-        <div className="nothing">
-          <Globe />
-          <b>{t("Choose a website", "选择要管理的网站")}</b>
-          <p>
-            {t(
-              "Connect from a website or enter its address on the left. Adding a site grants no access.",
-              "从网页连接，或在搜索框粘贴网址。添加网站不会授予任何权限。",
-            )}
-          </p>
         </div>
-      )}
+      </div>
+
+      <div className="ws-split-layout permissions">
+        <aside className="ws-card ws-sublist-card">
+          {!byCategory && (
+            <div className="ws-search-box">
+              <Search size={14} aria-hidden="true" />
+              <input
+                className="ws-field"
+                value={search}
+                aria-label={t("Search or add a website", "搜索或添加网站")}
+                placeholder={t("Search or add a website", "搜索或添加网站")}
+                onChange={(e) => find(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && address) selectSite(address);
+                }}
+              />
+            </div>
+          )}
+
+          <div className="ws-site-list">
+            {byCategory ? (
+              sidebarGroups.map((key) => {
+                const Icon =
+                  key === "localAccess"
+                    ? localAccessMeta.Icon
+                    : categories[key].Icon;
+                const count =
+                  key === "localAccess"
+                    ? sites.filter((o) => {
+                        const g = status.grants.find((x) => x.origin === o);
+                        return (
+                          (status.identities[o]?.localAccess ??
+                            g?.localAccess ??
+                            "sandbox") === "global"
+                        );
+                      }).length
+                    : sites.filter((o) => {
+                        const g = status.grants.find((x) => x.origin === o);
+                        return g?.mode === "full";
+                      }).length;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`ws-site-item nav-item ${key}`}
+                    aria-pressed={group === key}
+                    aria-selected={group === key}
+                    onClick={() => pick(key)}
+                  >
+                    <span className="ws-row-inline ws-min0">
+                      <span className="ws-site-ico">
+                        <Icon size={15} strokeWidth={1.8} />
+                      </span>
+                      <span className="ws-site-name">
+                        {categoryName(key, t)}
+                      </span>
+                    </span>
+                    {count > 0 && (
+                      <span className="ws-pill ws-mono">
+                        {key === "localAccess"
+                          ? `${count} ${t("Global", "全局")}`
+                          : `${count} ${t("Full Access", "始终允许")}`}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            ) : (
+              <>
+                {address && !sites.includes(address) && (
+                  <button
+                    type="button"
+                    className="ws-site-item nav-item add-site"
+                    onClick={() => selectSite(address)}
+                  >
+                    <span className="ws-row-inline ws-min0">
+                      <span className="ws-site-ico">
+                        <Plus size={15} />
+                      </span>
+                      <span className="ws-site-name">
+                        {t("Add ", "添加 ")}
+                        {displaySite(address)}
+                      </span>
+                    </span>
+                  </button>
+                )}
+                {matches.map((origin) => {
+                  const g = status.grants.find((x) => x.origin === origin);
+                  const access =
+                    status.identities[origin]?.localAccess ??
+                    g?.localAccess ??
+                    "sandbox";
+                  const active = status.origins.includes(origin);
+                  const isFile =
+                    origin.startsWith("sha256:") || origin.startsWith("file:");
+                  return (
+                    <button
+                      key={origin}
+                      type="button"
+                      className="ws-site-item nav-item"
+                      aria-pressed={current === origin}
+                      aria-selected={current === origin}
+                      onClick={() => choose(origin)}
+                    >
+                      <span className="ws-row-inline ws-min0" style={{ flex: 1 }}>
+                        <span className="ws-site-ico">
+                          {isFile ? <FileText size={15} /> : <Globe size={15} />}
+                        </span>
+                        <span className="ws-min0" style={{ flex: 1 }}>
+                          <span className="ws-site-name" dir="ltr">
+                            {siteLabel(origin, status)}
+                          </span>
+                          <span className="ws-site-meta">
+                            <span
+                              className={`ws-live-dot ${active ? (access === "global" ? "glob" : "") : "idle"}`}
+                              style={{ width: 6, height: 6, boxShadow: "none" }}
+                            />
+                            <span>
+                              {g?.mode === "full"
+                                ? t("Full Access", "始终允许")
+                                : g?.mode === "blocked"
+                                  ? t("Blocked", "已禁用")
+                                  : t("By rule", "规则")}
+                            </span>
+                          </span>
+                        </span>
+                      </span>
+                      <span
+                        className={`ws-pill ${access === "global" ? "glob" : access === "none" ? "err" : "ok"}`}
+                        style={{ fontSize: 10.5, padding: "2px 7px" }}
+                      >
+                        {localAccessLabel(access, t)}
+                      </span>
+                    </button>
+                  );
+                })}
+                {!matches.length && !address && (
+                  <div className="ws-empty-box">
+                    {t("No matching websites", "未找到匹配的网站")}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </aside>
+
+        {byCategory ? (
+          <section className="ws-card category-view">
+            <div className="ws-sec-head">
+              <span className="ws-sec-title">{categoryName(group, t)}</span>
+              <span className="ws-pill ws-mono">
+                {sites.length} {t("sites", "站点")}
+              </span>
+            </div>
+            {sites.length ? (
+              group === "localAccess" ? (
+                <div className="ws-list-stack">
+                  {sites.map((origin) => (
+                    <div className="ws-cat-site-box" key={origin}>
+                      <div className="ws-sec-head">
+                        <span className="ws-row-title" dir="ltr">
+                          {siteLabel(origin, status)}
+                        </span>
+                        <button
+                          type="button"
+                          className="ws-btn ghost xs"
+                          onClick={() => selectSite(origin)}
+                        >
+                          {t("All site permissions", "该网站的全部权限")}
+                          <ArrowUpRight size={13} />
+                        </button>
+                      </div>
+                      <LocalAccessBar origin={origin} inline {...props} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ws-list-stack permission-list">
+                  {sites.map((origin) => (
+                    <PermissionRow
+                      key={origin}
+                      origin={origin}
+                      group={group}
+                      byCategory
+                      visit={() => selectSite(origin)}
+                      {...props}
+                    />
+                  ))}
+                </div>
+              )
+            ) : (
+              <div className="ws-empty-box">
+                {t("No websites yet", "暂无已授权网站")}
+              </div>
+            )}
+          </section>
+        ) : current ? (
+          <SitePermissions origin={current} {...props} />
+        ) : (
+          <section className="ws-card">
+            <div className="ws-empty-box">
+              {t("Select or add a website", "选择或添加一个网站")}
+            </div>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

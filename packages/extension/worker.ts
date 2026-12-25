@@ -572,6 +572,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       const extra = spec["x-permission"] !== "session";
       let result;
+      let prompted = false;
       const invoke = async (decision?: string, revision?: string) => {
         if (extra) {
           inFlight++;
@@ -591,6 +592,7 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       };
       const ask = async (challenge: Challenge) => {
+        prompted = true;
         port.postMessage({ bridge: "websharp.pending", id: m.id });
         const choice = await promptUser(
           frame,
@@ -629,6 +631,15 @@ chrome.runtime.onConnect.addListener((port) => {
         if (!c?.revision || c.review) throw e;
         result = await invoke(await ask(c), c.revision);
       }
+      if (extra) {
+        appendAudit(
+          peer.grantOrigin ?? frame.origin,
+          spec["x-permission"],
+          m.op,
+          m.params,
+          prompted ? "rule" : "full",
+        );
+      }
       if (m.op === "session.info") rememberIdentity(result);
       if (m.op === "session.close") {
         host.end();
@@ -643,6 +654,20 @@ chrome.runtime.onConnect.addListener((port) => {
         health = "error";
         paint();
       }
+      const errSpec = operations.get(m.op);
+      if (
+        errSpec &&
+        errSpec["x-permission"] !== "session" &&
+        ["DENIED", "CANCELLED", "SANDBOX_RESTRICTED"].includes(code)
+      ) {
+        appendAudit(
+          peer.grantOrigin ?? frame.origin,
+          errSpec["x-permission"],
+          m.op,
+          m.params,
+          "deny",
+        );
+      }
       reply({
         ok: false,
         error: detail ? { code, message: detail } : { code },
@@ -652,6 +677,55 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
+let auditChain: Promise<void> = Promise.resolve();
+function summarizeOpParams(op: string, params: unknown): string {
+  const p = (params && typeof params === "object" ? params : {}) as Record<
+    string,
+    any
+  >;
+  const target =
+    (typeof p.ref?.path === "string" && p.ref.path) ||
+    (typeof p.path === "string" && p.path) ||
+    (typeof p.url === "string" && p.url) ||
+    (typeof p.command === "string" && p.command) ||
+    (typeof p.executable === "string" && p.executable) ||
+    (typeof p.executable?.path === "string" && p.executable.path) ||
+    (typeof p.from?.path === "string" && p.from.path) ||
+    (typeof p.tool === "string" && p.tool) ||
+    "";
+  const clean = target ? target.slice(0, 140) : "";
+  return clean ? `${op} → ${clean}` : op;
+}
+function appendAudit(
+  site: string,
+  category: string,
+  op: string,
+  params: unknown,
+  outcome: "full" | "rule" | "deny",
+) {
+  const entry = {
+    id: uuid(),
+    time: Date.now(),
+    site,
+    category,
+    op,
+    detail: summarizeOpParams(op, params),
+    outcome,
+  };
+  auditChain = auditChain
+    .then(async () => {
+      const stored = await chrome.storage.local.get([
+        "auditLog",
+        "auditPaused",
+      ]);
+      if (stored.auditPaused) return;
+      const list = Array.isArray(stored.auditLog) ? stored.auditLog : [];
+      list.unshift(entry);
+      if (list.length > 200) list.length = 200;
+      await chrome.storage.local.set({ auditLog: list });
+    })
+    .catch(() => {});
+}
 async function ui(m: any) {
   if (m.op === "endPage") {
     const peer = peers.get(m.doc);

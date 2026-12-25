@@ -2,7 +2,7 @@
 
 Web# 让第三方网页在用户授权后使用本机文件、进程、终端和网络。网页通过 `@websharp/sdk` 发起请求。浏览器验证当前页面并展示授权面板，Rust 运行时执行权限检查和原生操作。
 
-**开发版 0.1.5** 使用控制协议 v4 和 PB2 数据通道。SDK、扩展和运行时需要一起更新，离线 HTML 需要重新打包。开发阶段允许删除旧接口，不迁移旧数据。详见 [架构边界](ARCHITECTURE.md)、[API](docs/API.md) 和[操作表](contracts/request.schema.json)。
+**开发版 0.1.6** 使用控制协议 v4 和 PB2 数据通道。SDK、扩展和运行时需要一起更新，离线 HTML 需要重新打包。开发阶段允许删除旧接口，不迁移旧数据。详见 [架构边界](ARCHITECTURE.md)、[API](docs/API.md) 和[操作表](contracts/request.schema.json)。
 
 Windows 使用 AppContainer，macOS 和 Linux 有各自的进程隔离实现。Android 与 iOS 仅提供移动核心及容器接入代码。以会话返回的能力为准。「本地访问权限」三档互斥（禁止访问 / 沙箱访问 / 全局访问 ⚠️）同时约束文件操作与程序运行，完全访问与全局访问请仅对你掌握并信任的代码使用。
 

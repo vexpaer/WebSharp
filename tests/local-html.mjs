@@ -535,13 +535,44 @@ document.getElementById("send").onclick = async () => {
         const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
         return (
           doc?.documentElement.lang === lang &&
-          doc.querySelectorAll("[role=switch]").length === 8
+          !!doc.querySelector('[data-tile-id="permissions"] .ws-edge-btn')
         );
       },
       lang,
       { polling: 50 },
     );
-    await checkPanelStyle();
+    const frame = await ui.evaluate(() => {
+      const view = chrome.extension.getViews({ type: "popup" })[0];
+      const root = view.document.querySelector(".popup");
+      const body = view.document.querySelector(".ws-pop-body");
+      const style = view.getComputedStyle(root);
+      return {
+        border: style.borderWidth,
+        radius: style.borderRadius,
+        width: root.scrollWidth - root.clientWidth,
+        height: root.scrollHeight - root.clientHeight,
+        bodyHeight: body ? body.scrollHeight - body.clientHeight : 0,
+      };
+    });
+    assert.equal(frame.border, "0px", "the browser already draws the popup frame");
+    assert.equal(frame.radius, "0px", "the surface must fill the native corners");
+    assert.equal(frame.width, 0, "popup width");
+    assert.equal(frame.height, 0, "popup shell should fit without overflow");
+    assert.equal(frame.bodyHeight, 0, "default modular popup tiles should fit");
+    await ui.evaluate(() => {
+      chrome.extension
+        .getViews({ type: "popup" })[0]
+        .document.querySelector('[data-tile-id="permissions"] .ws-edge-btn')
+        .click();
+    });
+    await ui.waitForFunction(
+      () => {
+        const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
+        return doc?.querySelectorAll("[role=switch]").length === 8;
+      },
+      null,
+      { polling: 50 },
+    );
     const panel = await ui.evaluate(() => {
       const doc = chrome.extension.getViews({ type: "popup" })[0].document;
       const root = doc.querySelector(".popup");
@@ -553,8 +584,8 @@ document.getElementById("send").onclick = async () => {
         height: root.scrollHeight - root.clientHeight,
       };
     });
-    assert.equal(panel.width, 0, "popup width");
-    assert.equal(panel.height, 0, "all eight switches and actions should fit");
+    assert.equal(panel.width, 0, "expanded popup width");
+    assert.equal(panel.height, 0, "expanded popup shell height");
     if (lang === "zh") {
       assert.deepEqual(panel.rows, [
         "文件与文件夹",
