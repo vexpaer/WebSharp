@@ -102,8 +102,8 @@ export function resolveLocalAccessView(
   const effective: LocalAccess =
     matchedTab?.localAccess ??
     (activeDoc ? persisted : (agg?.localAccess ?? persisted));
-  const sessionGlobal = matchedTab
-    ? matchedTab.localAccess === "global" && persisted !== "global"
+  const sessionGlobal = activeDoc
+    ? matchedTab?.localAccess === "global" && persisted !== "global"
     : sessionGlobalCount > 0 && persisted !== "global";
   const storageGranted = matchedTab
     ? matchedTab.storageGranted
@@ -154,6 +154,7 @@ export function planLocalAccessTransition(
     busy: boolean;
     activeJobsCount: number;
     confirmForceStop?: () => boolean;
+    scope?: "tab" | "site";
   },
 ): { localAccess: LocalAccess; stop?: boolean } | null {
   if (
@@ -165,6 +166,9 @@ export function planLocalAccessTransition(
   ) {
     return null;
   }
+  // A selected temporary tier must not silently become a permanent site grant.
+  if (opts.scope === "tab" && next === "global" && view.sessionGlobal)
+    return null;
   const samePersisted =
     next === view.persisted &&
     !(next === "sandbox" && (view.sessionGlobal || view.globalDenied));

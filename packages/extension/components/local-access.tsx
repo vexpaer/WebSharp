@@ -53,6 +53,7 @@ export function LocalAccessControl({
     const plan = planLocalAccessTransition(view, next, {
       busy,
       activeJobsCount,
+      scope: variant === "tile" ? "tab" : "site",
       confirmForceStop: () =>
         confirm(
           siteDisplayName +
@@ -75,7 +76,7 @@ export function LocalAccessControl({
         aria-label={t("Local access", "本地访问权限")}
       >
         {LOCAL_TIERS.map((tier) => {
-          const checked = view.persisted === tier;
+          const checked = view.effective === tier;
           const disabled = isLocalAccessTierDisabled(tier, {
             mode: view.mode,
             busy,
@@ -92,7 +93,9 @@ export function LocalAccessControl({
               onClick={() => chooseTier(tier)}
             >
               <span className="ws-pop-mode-lbl">
-                {localAccessLabel(tier, t, compact)}
+                {checked && view.sessionGlobal
+                  ? t("Global (tab)", "本页全局")
+                  : localAccessLabel(tier, t, compact)}
               </span>
               {!compact && <span className="ws-pop-radio" aria-hidden="true" />}
             </button>

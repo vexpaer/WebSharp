@@ -51,12 +51,16 @@ export function AuditPanel({
   entries,
   paused,
   t,
+  busy,
+  error,
   onTogglePause,
   onClear,
 }: {
   entries: AuditEntry[];
   paused: boolean;
   t: Translate;
+  busy: boolean;
+  error: string;
   onTogglePause: () => void;
   onClear: () => void;
 }) {
@@ -136,7 +140,7 @@ export function AuditPanel({
           <button
             type="button"
             className="ws-btn soft sm"
-            onClick={onTogglePause}
+            disabled={busy} onClick={onTogglePause}
           >
             {paused ? <Play size={13} /> : <Pause size={13} />}
             {paused ? t("Resume", "恢复记录") : t("Pause", "暂停记录")}
@@ -159,13 +163,14 @@ export function AuditPanel({
             <Download size={13} />
             {t("Export", "导出")}
           </button>
-          <button type="button" className="ws-btn danger sm" onClick={onClear}>
+          <button type="button" className="ws-btn danger sm" disabled={busy} onClick={onClear}>
             <Trash2 size={13} />
             {t("Clear", "清空")}
           </button>
         </div>
       </div>
 
+      {error && <div role="alert">{error}</div>}
       <div className="ws-split-layout">
         <aside className="ws-card ws-sublist-card">
           <div className="ws-site-list">

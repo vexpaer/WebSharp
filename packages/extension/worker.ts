@@ -715,6 +715,9 @@ const auditRecorder = createAuditRecorder({
   },
   uuid,
 });
+// Migrate even when recording is paused and no app has made a request.
+void auditRecorder.flush();
+
 async function ui(m: any) {
   if (m.op === "audit.clear") {
     await auditRecorder.clear();

@@ -1078,7 +1078,9 @@ export function PopupApp({
       const interaction = sandboxTileInteractionMode(item, r, isExpanded);
 
       if (interaction === "expand-button") {
-        const labelShort = localAccessLabel(localAccess, t, true);
+        const labelShort = accessView.sessionGlobal
+          ? t("Global (tab)", "本页全局")
+          : localAccessLabel(localAccess, t, true);
         if (r.width < 116) {
           return (
             <button
@@ -1109,9 +1111,9 @@ export function PopupApp({
         }
         return renderSimpleBtn({
           item,
-          title: t("Local access", "运行环境"),
+          title: accessView.sessionGlobal ? labelShort : t("Local access", "运行环境"),
           shortTitle: labelShort,
-          metaText: localAccessLabel(localAccess, t),
+          metaText: accessView.sessionGlobal ? labelShort : localAccessLabel(localAccess, t),
           badgeNum: null,
           r,
         });

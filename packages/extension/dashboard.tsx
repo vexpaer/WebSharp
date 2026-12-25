@@ -1,3 +1,4 @@
+import { readAuditEntries } from "./audit";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -203,6 +204,22 @@ export function DashboardApp({
     text: string;
   } | null>(null);
 
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditError, setAuditError] = useState("");
+  async function updateAudit(op: "audit.clear" | "audit.setPaused") {
+    if (auditBusy) return;
+    setAuditBusy(true);
+    setAuditError("");
+    try {
+      // Only storage.onChanged publishes confirmed mutations.
+      await ask(op, op === "audit.clear" ? {} : { paused: !auditPaused });
+    } catch {
+      setAuditError(t("Could not confirm the change. Check the log and retry.",
+        "未能确认更改已保存，请检查日志状态并重试。"));
+    } finally {
+      setAuditBusy(false);
+    }
+  }
   // Audit state (filtering owned by AuditPanel)
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditPaused, setAuditPaused] = useState(false);
@@ -234,7 +251,7 @@ export function DashboardApp({
       ])
       .then((res) => {
         if (Array.isArray(res.auditLog))
-          setAuditEntries(res.auditLog as AuditEntry[]);
+          setAuditEntries(readAuditEntries(res.auditLog));
         if (typeof res.auditPaused === "boolean")
           setAuditPaused(res.auditPaused);
         if (res.popupLayout && Array.isArray(res.popupLayout.items))
@@ -252,7 +269,7 @@ export function DashboardApp({
       changes: Record<string, chrome.storage.StorageChange>,
     ) => {
       if (Array.isArray(changes.auditLog?.newValue)) {
-        setAuditEntries(changes.auditLog.newValue as AuditEntry[]);
+        setAuditEntries(readAuditEntries(changes.auditLog.newValue));
       }
       if (typeof changes.auditPaused?.newValue === "boolean") {
         setAuditPaused(changes.auditPaused.newValue);
@@ -1212,21 +1229,10 @@ export function DashboardApp({
             entries={auditEntries}
             paused={auditPaused}
             t={t}
-            onTogglePause={() => {
-              const next = !auditPaused;
-              setAuditPaused(next);
-              void ask("audit.setPaused", { paused: next }).catch(() => {
-                void chrome.storage.local
-                  .set({ auditPaused: next })
-                  .catch(() => {});
-              });
-            }}
-            onClear={() => {
-              setAuditEntries([]);
-              void ask("audit.clear").catch(() => {
-                void chrome.storage.local.set({ auditLog: [] }).catch(() => {});
-              });
-            }}
+            busy={auditBusy}
+            error={auditError}
+            onTogglePause={() => void updateAudit("audit.setPaused")}
+            onClear={() => void updateAudit("audit.clear")}
           />
         )}
 

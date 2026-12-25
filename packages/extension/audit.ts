@@ -9,6 +9,7 @@ export type AuditSource =
   | "denied";
 
 export type AuditEntry = {
+  schema: 2;
   id: string;
   time: number;
   site: string;
@@ -65,9 +66,7 @@ function redactPathRef(ref: unknown): string {
 function redactUrl(raw: string): string {
   try {
     const u = new URL(raw);
-    const path = u.pathname && u.pathname !== "/" ? u.pathname : "";
-    const out = `${u.origin}${path}`;
-    return out.length > 120 ? out.slice(0, 117) + "…" : out;
+    return u.origin === "null" ? "[redacted-url]" : u.origin;
   } catch {
     return "[redacted-url]";
   }
@@ -172,6 +171,23 @@ export function redactAuditSite(site: string): string {
   }
 }
 
+// Older free-form details may contain signed URLs, local paths or commands.
+// Use the same projection before rendering/export and during disk migration.
+export function readAuditEntries(raw: unknown): AuditEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((e) => e && typeof e.op === "string" && typeof e.site === "string")
+    .map((e): AuditEntry => ({
+      schema: 2,
+      id: e.id,
+      time: e.time,
+      category: e.category,
+      op: e.op,
+      site: e.schema === 2 ? e.site : redactAuditSite(e.site),
+      detail: e.schema === 2 ? e.detail : e.op,
+      outcome: normalizeAuditSource(e.outcome),
+    }));
+}
+
 export type AuditStorage = {
   get: (keys: string[]) => Promise<Record<string, unknown>>;
   set: (items: Record<string, unknown>) => Promise<void>;
@@ -222,6 +238,20 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
   let clearedBeforeHydrate = false;
   let pendingClearWrite = false;
   let pausedOverride: boolean | undefined;
+  // Until the first read, events preceding the first explicit control change
+  // belong to the on-disk policy. Later events follow the user's new choice.
+  const undecided = new Set<AuditEntry>();
+
+  function resolvePending(wasPaused: boolean) {
+    if (wasPaused && undecided.size) {
+      buffer = buffer.filter((entry) => !undecided.has(entry));
+      if (!buffer.length && !pendingClearWrite) {
+        dirtyLog = false;
+        dirtyCount = 0;
+      }
+    }
+    undecided.clear();
+  }
 
   function clearTimers() {
     if (flushTimer) {
@@ -254,37 +284,15 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
         .get(["auditLog", "auditPaused"])
         .then((stored) => {
           retryAttempts = 0;
-          if (
-            pausedOverride === undefined &&
-            typeof stored.auditPaused === "boolean"
-          ) {
-            paused = stored.auditPaused;
-          } else if (pausedOverride !== undefined) {
-            paused = pausedOverride;
-          }
+          const wasPaused = stored.auditPaused === true;
+          resolvePending(wasPaused);
+          paused = pausedOverride ?? wasPaused;
           if (!clearedBeforeHydrate) {
-            const existing = Array.isArray(stored.auditLog)
-              ? (stored.auditLog as AuditEntry[]).map((e) => ({
-                  ...e,
-                  outcome: normalizeAuditSource(e.outcome),
-                }))
-              : [];
-            if (paused && pausedOverride === undefined) {
-              // Recording was already paused on disk before this cold start:
-              // drop any entries buffered prior to hydration and keep history intact.
-              buffer = existing.slice(0, maxEntries);
-              dirtyLog = false;
-              dirtyCount = 0;
-            } else {
-              // Prepend entries buffered while hydration was pending.
-              buffer = [...buffer, ...existing].slice(0, maxEntries);
-            }
-          } else if (paused && pausedOverride === undefined) {
-            buffer = [];
-            if (!pendingClearWrite) {
-              dirtyLog = false;
-              dirtyCount = 0;
-            }
+            const existing = readAuditEntries(stored.auditLog);
+            const migrationPending = Array.isArray(stored.auditLog) &&
+              stored.auditLog.some((e) => e?.schema !== 2);
+            dirtyLog ||= migrationPending;
+            buffer = [...buffer, ...existing].slice(0, maxEntries);
           }
           pendingClearWrite = false;
           hydrated = true;
@@ -319,7 +327,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
   async function flush(): Promise<void> {
     if (disposed) return;
     clearTimers();
-    if (flushing) {
+    while (flushing) {
       await flushing;
       if (!dirtyLog && !dirtyPaused) return;
       clearTimers();
@@ -337,6 +345,9 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
           explicit.auditLog = [];
         }
         if (wroteExplicitPaused) {
+          // Writing a new pause flag destroys the old one. If we cannot
+          // read it, discard only the events whose consent is unknown.
+          resolvePending(true);
           explicit.auditPaused = targetPaused;
         }
         if (wroteExplicitLog || wroteExplicitPaused) {
@@ -356,9 +367,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
             // Keep dirty flags set and fall through to retry.
           }
         }
-        if (dirtyLog || dirtyPaused || pendingClearWrite) {
-          scheduleRetry();
-        }
+        scheduleRetry();
         return;
       }
 
@@ -398,6 +407,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
   }) {
     if (paused) return;
     const entry: AuditEntry = {
+      schema: 2,
       id: uuid(),
       time: now(),
       site: redactAuditSite(input.site),
@@ -406,8 +416,9 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
       detail: redactAuditDetail(input.op, input.params),
       outcome: normalizeAuditSource(input.outcome),
     };
+    if (!hydrated && pausedOverride === undefined) undecided.add(entry);
     buffer.unshift(entry);
-    if (buffer.length > maxEntries) buffer.length = maxEntries;
+    if (buffer.length > maxEntries) undecided.delete(buffer.pop()!);
     dirtyLog = true;
     dirtyCount++;
     scheduleFlush();
@@ -418,10 +429,12 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
       clearedBeforeHydrate = true;
       pendingClearWrite = true;
     }
+    undecided.clear();
     buffer = [];
     dirtyLog = true;
     dirtyCount = 0;
     await flush();
+    if (pendingClearWrite || dirtyLog) throw Error("AUDIT_CLEAR_PENDING");
   }
 
   async function setPaused(next: boolean): Promise<void> {
@@ -429,6 +442,7 @@ export function createAuditRecorder(opts: AuditRecorderOptions) {
     pausedOverride = next;
     dirtyPaused = true;
     await flush();
+    if (dirtyPaused) throw Error("AUDIT_PAUSE_PENDING");
   }
 
   function snapshot(): {

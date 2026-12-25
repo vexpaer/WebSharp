@@ -3,7 +3,7 @@ import Foundation
 import Security
 import WebKit
 
-private let kVersion = "0.1.8"
+private let kVersion = "0.1.9"
 private let kHostName = "dev.websharp.runtime"
 private let kFirefoxGecko = "websharp@vexpaer.com"
 private let kReleasesApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest"

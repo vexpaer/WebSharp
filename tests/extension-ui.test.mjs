@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createAuditRecorder,
+  readAuditEntries,
   normalizeAuditSource,
   redactAuditDetail,
   redactAuditSite,
@@ -19,7 +20,7 @@ test("audit redaction strips URL tokens/credentials, shell commands/args, and fu
     url: "https://user:secret@example.org/download/report?token=TEST_ONLY&key=123#frag",
     bearer: "top-secret-bearer",
   });
-  assert.equal(net, "POST https://example.org/download/report");
+  assert.equal(net, "POST https://example.org");
   assert.doesNotMatch(net, /TEST_ONLY|secret|frag|key=123/);
 
   const sh = redactAuditDetail("process.shell", {
@@ -177,6 +178,7 @@ test("audit ring buffer batches rapid writes, caps length, respects pause, and s
 
 test("audit hydration failure never overwrites history or paused state and recovers via retry", async () => {
   const hist1 = {
+    schema: 2,
     id: "hist-1",
     time: 100,
     site: "existing.test",
@@ -262,6 +264,7 @@ test("audit hydration failure never overwrites history or paused state and recov
 
 test("audit hydration retry merges buffered records with disk history when unpaused", async () => {
   const hist1 = {
+    schema: 2,
     id: "hist-1",
     time: 100,
     site: "existing.test",
@@ -338,6 +341,7 @@ test("audit hydration retry merges buffered records with disk history when unpau
 
 test("cold-start pause guard drops pre-hydrate records and unhydrated explicit overrides only touch their own key", async () => {
   const hist1 = {
+    schema: 2,
     id: "hist-1",
     time: 100,
     site: "existing.test",
@@ -638,4 +642,102 @@ test("Popup sandbox tile never jumps none -> global on small size and shares 3-t
     }),
     null,
   );
+});
+
+function auditFixture(paused, history = []) {
+  const disk = { auditPaused: paused, auditLog: history };
+  const faults = { read: false, write: false };
+  const recorder = createAuditRecorder({
+    storage: {
+      async get() {
+        if (faults.read) throw Error("read unavailable");
+        return structuredClone(disk);
+      },
+      async set(data) {
+        if (faults.write) throw Error("write unavailable");
+        Object.assign(disk, structuredClone(data));
+      },
+    },
+  });
+  const emit = (host) => recorder.record({
+    site: host, category: "network", op: "network.open",
+    params: { url: "https://" + host + "/share/PRIVATE_ID?token=TEST" },
+    outcome: "once",
+  });
+  return { disk, faults, recorder, emit };
+}
+
+for (const outage of ["none", "recover", "persistent"]) {
+  test("resume excludes pre-consent events, storage " + outage, async (t) => {
+    const { disk, faults, recorder, emit } = auditFixture(true);
+    t.after(() => recorder.dispose());
+    emit("before.test");
+    if (outage !== "none") {
+      faults.read = true;
+      await recorder.flush();
+      faults.read = outage === "persistent";
+    }
+    const resumed = recorder.setPaused(false);
+    emit("after.test");
+    await resumed;
+    faults.read = false;
+    await recorder.flush();
+    assert.equal(disk.auditPaused, false);
+    assert.deepEqual(disk.auditLog.map(e => e.site), ["after.test"]);
+    assert.equal(disk.auditLog[0].detail, "GET https://after.test");
+  });
+}
+
+test("pause retains legitimate activity buffered before first read", async (t) => {
+  const { disk, recorder, emit } = auditFixture(false);
+  t.after(() => recorder.dispose());
+  emit("allowed.test");
+  await recorder.setPaused(true);
+  emit("paused.test");
+  await recorder.flush();
+  assert.deepEqual(disk.auditLog.map(e => e.site), ["allowed.test"]);
+});
+
+test("legacy details are removed before export and migrated while paused", async (t) => {
+  const history = [{ id: "1", time: 42, category: "network", op: "network.open",
+    site: "https://example.test/private?token=SECRET", outcome: "rule",
+    detail: "GET https://example.test/SECRET", extra: "SECRET" }];
+  const projected = readAuditEntries(history);
+  assert.doesNotMatch(JSON.stringify(projected), /SECRET|private/);
+  assert.deepEqual(readAuditEntries(projected), projected);
+  const { disk, recorder } = auditFixture(true, history);
+  t.after(() => recorder.dispose());
+  await recorder.flush();
+  assert.deepEqual(disk.auditLog, projected);
+  assert.equal(disk.auditPaused, true);
+});
+
+for (const action of ["clear", "pause"]) {
+  test(action + " reports write failure and retries without losing state", async (t) => {
+    const { disk, faults, recorder, emit } = auditFixture(false);
+    t.after(() => recorder.dispose());
+    emit("old.test");
+    await recorder.flush();
+    faults.write = true;
+    await assert.rejects(action === "clear" ? recorder.clear() : recorder.setPaused(true), /AUDIT_/);
+    assert.equal(disk.auditLog.length, 1);
+    assert.equal(disk.auditPaused, false);
+    faults.write = false;
+    await recorder.flush();
+    assert.equal(disk.auditLog.length, action === "clear" ? 0 : 1);
+    assert.equal(disk.auditPaused, action === "pause");
+  });
+}
+
+test("temporary global in Popup never persists on reselection", () => {
+  const origin = "https://a.test";
+  const status = { grants: [], jobs: [], identities: {},
+    liveSessions: [{ origin, doc: "a", localAccess: "global" }] };
+  const view = resolveLocalAccessView(status, origin, "a");
+  const options = { busy: false, activeJobsCount: 0, scope: "tab" };
+  assert.equal(planLocalAccessTransition(view, "global", options), null);
+  assert.deepEqual(planLocalAccessTransition(view, "sandbox", options), { localAccess: "sandbox" });
+  assert.deepEqual(planLocalAccessTransition(view, "global", { ...options, scope: "site" }),
+    { localAccess: "global" });
+  assert.equal(resolveLocalAccessView(status, origin, "b").sessionGlobal, false);
 });
