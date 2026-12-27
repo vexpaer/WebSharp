@@ -96,7 +96,7 @@ type Prompt = {
 const prompts = new Map<string, Prompt>();
 const peers = new Map<
   string,
-  { origin: string; grantOrigin?: string; reset: (refresh: boolean) => void }
+  { origin: string; grantOrigin?: string; limited: boolean; reset: (refresh: boolean) => void }
 >();
 let health = "error",
   jobsActive = false,
@@ -341,7 +341,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (!closed) port.postMessage({ bridge: "websharp.state", refresh });
   }
   let warnedInvalidSignature = false;
-  const peer = { origin, grantOrigin: undefined as string | undefined, reset };
+  const peer = { origin, grantOrigin: undefined as string | undefined, limited: false, reset };
   peers.set(doc, peer);
   port.onDisconnect.addListener(() => {
     closed = true;
@@ -350,11 +350,14 @@ chrome.runtime.onConnect.addListener((port) => {
   });
   function rememberIdentity(info: any) {
     // Only the runtime resolves a disk path to a verified grant.
+    const limited = info?.identity?.mode === "unverified" ||
+      info?.identity?.hasExternalScripts === true;
     if (
       typeof info?.grantOrigin === "string" &&
-      peer.grantOrigin !== info.grantOrigin
+      (peer.grantOrigin !== info.grantOrigin || peer.limited !== limited)
     ) {
       peer.grantOrigin = info.grantOrigin;
+      peer.limited = limited;
       statusChanged();
     }
   }
@@ -646,13 +649,26 @@ async function ui(m: any) {
     if (m.op === "policy" || m.op === "release") {
       let converted: string | undefined;
       if (m.op === "policy") {
+        // A fresh probe may have an identity but no grant or active session.
+        // Only pass a location obtained from this tab's live, isolated peer.
+        let probeLocation: string | undefined;
+        if (m.probeDoc !== undefined) {
+          if (typeof m.probeDoc !== "string" || !Number.isInteger(m.tabId))
+            throw Error("DENIED");
+          const currentFrame = await current(m.tabId);
+          const peer = peers.get(m.probeDoc);
+          if (!peer || currentFrame.doc !== m.probeDoc ||
+              currentFrame.origin !== peer.origin || !peer.origin.startsWith("file:") ||
+              peer.grantOrigin !== m.origin) throw Error("SESSION_EXPIRED");
+          probeLocation = currentFrame.origin;
+        }
         const saved = await admin(
           "grant.policy",
           {
             category: m.category, policy: m.policy, stop: m.stop === true,
             ...(m.fromMode ? { fromMode: m.fromMode } : {}),
           },
-          frame,
+          probeLocation ? { ...frame, probeLocation } : frame,
         );
         converted = saved?.origin;
       } else await admin("grant.release", { id: m.id }, frame);
@@ -726,6 +742,7 @@ async function ui(m: any) {
     return {
       doc,
       grantOrigin,
+      limited: doc ? peers.get(doc)?.limited : undefined,
       detected: !!info,
       signal: info?.signal ?? "none",
       origin: info?.origin ?? "",

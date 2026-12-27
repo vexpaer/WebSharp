@@ -262,6 +262,54 @@ document.getElementById("send").onclick = async () => {
   assert.deepEqual(idle.liveSessions, []);
   console.log("PASS ordinary HTML has no session or saved grant");
 
+  // Render the production popup in an extension tab so Playwright can use
+  // pointer events. Only pin the active-tab lookup to the original document.
+  // Document identity, messages, status notifications and saves stay live.
+  const probeFile = join(rt.root, "probed.html");
+  const probeSource = "<!doctype html><title>Probe only</title>";
+  writeFileSync(probeFile, probeSource);
+  await app.goto(pathToFileURL(probeFile).href);
+  await app.addScriptTag({ path: "packages/web-sdk/dist/index.iife.js" });
+  const probed = await app.evaluate(() => WebSharp.probe({ timeoutMs: 5000 }));
+  assert.equal(probed.hostConnected, true);
+  assert.match(probed.grantOrigin, /^sha256:/);
+  const target = await ui.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return { id: tab.id, url: tab.url };
+  });
+  assert.equal(target.url, app.url());
+  const popup = await ctx.newPage();
+  await popup.addInitScript((tab) => {
+    chrome.tabs.query = async () => [tab];
+  }, target);
+  await popup.goto(worker.url().replace("worker.js", "popup.html"));
+  const expandPermissions = () => popup.locator('[data-tile-id="permissions"] .ws-edge-btn').click();
+  await expandPermissions();
+  const policy = (value) => popup.locator(`.permission.system [data-policy="${value}"]`);
+  writeFileSync(probeFile, "<title>Another document</title>");
+  await policy("always").click();
+  await popup.locator(".ws-popup-error").waitFor();
+  assert.deepEqual((await admin.call("admin.status")).result.grants, []);
+  assert.equal(await policy("ask").getAttribute("aria-pressed"), "true");
+  writeFileSync(probeFile, probeSource);
+  for (const value of ["deny", "always", "ask", "always"]) {
+    await policy(value).click();
+    await popup.locator(`.permission.system [data-policy="${value}"][aria-pressed=true]:enabled`).waitFor();
+    assert.equal(await popup.locator(".ws-popup-error").count(), 0);
+    const saved = (await admin.call("admin.status")).result;
+    assert.equal(saved.liveSessions.length, 0);
+    assert.equal(saved.grants.length, 1);
+    assert.equal(saved.grants[0].origin, probed.grantOrigin);
+    assert.equal(saved.grants[0].policies.system, value);
+  }
+  await popup.reload();
+  await expandPermissions();
+  await popup.locator(".permission.system [data-policy=always][aria-pressed=true]").waitFor();
+  await popup.close();
+  await app.bringToFront();
+  assert.ok((await admin.call("grant.revoke", {}, { origin: probed.grantOrigin })).ok);
+  console.log("PASS local probe, reject replacement, pointer clicks and popup persistence");
+
   await app.goto(origin);
   const connected = () => app.getByText(/^(已连接|Connected)$/).waitFor();
   await connected();
@@ -621,20 +669,17 @@ document.getElementById("send").onclick = async () => {
       );
     }
   }
-  await ui.evaluate(() =>
-    chrome.extension
-      .getViews({ type: "popup" })[0]
-      .document.querySelector(".system [data-policy=deny]")
-      .click(),
-  );
-  await ui.waitForFunction(
-    () =>
-      chrome.extension
-        .getViews({ type: "popup" })[0]
-        ?.document.querySelector(".system [data-policy=deny][aria-pressed=true]"),
-    null,
-    { polling: 50 },
-  );
+  for (const value of ["deny", "always", "ask", "deny"]) {
+    await ui.evaluate((value) => {
+      const doc = chrome.extension.getViews({ type: "popup" })[0].document;
+      doc.querySelector(`.system [data-policy=${value}]`).click();
+    }, value);
+    await ui.waitForFunction((value) => {
+      const doc = chrome.extension.getViews({ type: "popup" })[0]?.document;
+      return doc?.querySelector(`.system [data-policy=${value}][aria-pressed=true]:enabled`);
+    }, value, { polling: 50 });
+    assert.equal((await grants()).find(g => g.origin === example).policies.system, value);
+  }
   await ui.evaluate(() =>
     chrome.extension.getViews({ type: "popup" })[0].close(),
   );

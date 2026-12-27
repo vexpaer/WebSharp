@@ -31,6 +31,12 @@ export function PopupOpacity({
           update({ popupOpacity: event.currentTarget.valueAsNumber })
         }
       />
+      <span className="ws-muted-sm">
+        {t(
+          "Only the panel background changes. The browser controls the outer frame and blocks the page behind it.",
+          "仅调整面板底色。浏览器控制外框，设为 0% 也无法透出下方网页。",
+        )}
+      </span>
     </label>
   );
 }

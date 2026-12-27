@@ -383,7 +383,6 @@ main.consent button svg {
   width: fit-content;
   min-height: 0;
   background: transparent;
-  border-radius: 22px;
   overflow: hidden;
 }
 
@@ -2735,16 +2734,35 @@ main.consent button svg {
   position: relative;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   border: 0;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--surface-card) calc(var(--popup-alpha, 1) * 100%), transparent);
-  box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: 12px;
+  isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
 }
-.ws-root[data-style="glass"] .ws-popup-shell {
-  background: transparent;
+/* Paint to the edges of the browser-owned window. Cutting the wallpaper
+   at the panel radius exposes opaque wedges of the native backing surface. */
+.ws-root:not([data-style="glass"]) .ws-popup-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--surface-card) calc(var(--popup-alpha, 1) * 100%), transparent);
+  pointer-events: none;
+}
+.ws-popup-error, .ws-limited-note {
+  position: relative;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 9px;
+  border-radius: 10px;
+  color: var(--fg);
+  background: var(--surface-mid);
+}
+.ws-popup-error {
+  margin: 0 12px 4px;
+  color: var(--err);
+  background: var(--err-bg);
 }
 
 .ws-pop-head {
@@ -3569,20 +3587,27 @@ main.consent button svg {
 }
 
 /* Shared per-category controls. Keep the full site selector in Settings. */
+/* Each category choice has a contiguous hit area. Reserve the strong
+   selection colors for the policy confirmed by the runtime. */
 .ws-category-pill {
-  height: 25px;
-  padding: 1px;
+  height: 30px;
+  padding: 2px;
 }
-.ws-category-pill button {
-  font-size: 11px;
+.ws-slash-pill.ws-category-pill button {
+  font-size: 11.5px;
   line-height: 1.15;
+  margin: 0;
+  padding: 0 9px;
+  border-radius: 999px;
+  clip-path: none;
 }
-.ws-category-pill .sp-left { padding: 0 12px 0 8px; }
-.ws-category-pill .sp-mid { padding: 0 12px; }
-.ws-category-pill .sp-right { padding: 0 8px 0 12px; }
-.ws-category-pill button:not([aria-pressed="true"]):not(:hover) {
-  background: var(--surface-mid);
+.ws-root .ws-slash-pill.ws-category-pill button[aria-pressed="false"][data-policy] {
+  background: transparent;
   color: var(--muted);
+}
+.ws-root .ws-slash-pill.ws-category-pill button[aria-pressed="false"]:hover:not(:disabled) {
+  background: var(--surface-high);
+  color: var(--fg);
 }
 .ws-category-pill .sp-mid[aria-pressed="true"] {
   background: var(--fg);
@@ -3592,7 +3617,7 @@ main.consent button svg {
   outline: 2px solid currentColor;
   outline-offset: -3px;
 }
-.ws-pop-pm-row { flex-wrap: wrap; gap: 4px; padding-block: 3px; }
+.ws-pop-pm-row { flex: 0 0 auto; flex-wrap: wrap; gap: 4px; padding-block: 3px; }
 .ws-pop-pm-row .ws-category-pill { margin-left: auto; }
 .ws-perm-line { flex-wrap: wrap; align-items: center; }
 .ws-perm-line .ws-perm-details { flex: 1 1 180px; }

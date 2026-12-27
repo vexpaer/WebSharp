@@ -319,6 +319,8 @@ function isRowRect(item: PopupGridItem, r: Rect) {
 }
 
 export type PopupAppProps = {
+  error: string;
+  probeLimited: boolean;
   opacity: number;
   updateAppearance: (patch: Partial<UiAppearance>) => void;
   status?: Status;
@@ -339,6 +341,8 @@ export type PopupAppProps = {
 };
 
 export function PopupApp({
+  error,
+  probeLimited,
   opacity,
   updateAppearance,
   status,
@@ -469,7 +473,7 @@ export function PopupApp({
   const grant = status?.grants.find((g) => g.origin === activeOrigin);
   const accessView = resolveLocalAccessView(status, activeOrigin, activeDoc);
   const localAccess = accessView.effective;
-  const limited = accessView.limited;
+  const limited = accessView.limited || probeLimited;
   const runningJobs = status?.jobs.filter(running) ?? [];
   const siteJobs = activeOrigin
     ? runningJobs.filter((j) => j.origin === activeOrigin)
@@ -1212,7 +1216,11 @@ export function PopupApp({
                 : t("Open a website to manage permissions", "打开网页即可管理权限")}
             </div>
           ) : (
-            <div className="ws-perm-scroll">
+            <div className="ws-perm-scroll" aria-busy={busy}>
+              {limited && <div className="ws-limited-note">{t(
+                "Always allow is unavailable for unverified files or files with external scripts.",
+                "文件身份未核实或引用了外部脚本，无法设置「始终允许」。",
+              )}</div>}
               {groups.map((group) => {
                 const label = categoryName(group, t);
                 return (
@@ -1670,6 +1678,7 @@ export function PopupApp({
           </button>
         </div>
       </header>
+      {error && <div className="ws-popup-error" role="alert">{error}</div>}
 
       <div
         className="ws-pop-body"

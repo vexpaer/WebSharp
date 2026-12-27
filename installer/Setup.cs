@@ -43,8 +43,6 @@ internal class Setup : Form {
     bool busy;
     bool polling;
     bool fallbackBuilt;
-    string latestVersion = "";
-    string releaseUrl = "";
 
     // Minimal native WinForms fallback controls (used only if WebView2 Runtime is absent or disabled in offscreen tests).
     Label fbStatus;
@@ -160,13 +158,10 @@ internal class Setup : Form {
     }
 
     Map BuildSnapshot() {
-        var snap = runtime.GetStatusSnapshot(darkTheme);
-        if (!String.IsNullOrEmpty(latestVersion)) snap["latestVersion"] = latestVersion;
-        if (!String.IsNullOrEmpty(releaseUrl)) snap["releaseUrl"] = releaseUrl;
-        return snap;
+        return runtime.GetStatusSnapshot(darkTheme);
     }
 
-    void SendReply(string id, bool ok, string message, string error, Map state) {
+    void SendReply(string id, bool ok, string message, string error, Map state, string latestVersion = null) {
         if (webView == null || !webView.IsReady) return;
         var reply = new Map {
             { "type", "reply" },
@@ -176,6 +171,7 @@ internal class Setup : Form {
         if (!String.IsNullOrEmpty(message)) reply["message"] = message;
         if (!String.IsNullOrEmpty(error)) reply["error"] = error;
         if (state != null) reply["state"] = state;
+        if (latestVersion != null) reply["latestVersion"] = latestVersion;
         webView.PostJson(json.Serialize(reply));
     }
 
@@ -227,10 +223,18 @@ internal class Setup : Form {
             SendReply(id, true, null, null, null);
             return;
         }
+        if (action == "checkUpdate") {
+            try {
+                // Release metadata is independent of the local runtime snapshot.
+                var release = await Task.Run(() => runtime.CheckLatestRelease());
+                SendReply(id, true, null, null, null, release["latestVersion"] as string);
+            } catch (Exception ex) {
+                SendReply(id, false, null, ex.Message, null);
+            }
+            return;
+        }
         if (action == "openRelease") {
-            string url = GetString(msg, "url");
-            if (String.IsNullOrEmpty(url)) url = Runtime.ReleasesLatestPage;
-            OpenUrl(url);
+            OpenUrl(Runtime.ReleasesLatestPage);
             SendReply(id, true, null, null, null);
             return;
         }
@@ -334,17 +338,6 @@ internal class Setup : Form {
                 } else {
                     okMessage = L("服务未连接（可点击启动）", "Runtime is idle or disconnected");
                 }
-            } else if (action == "checkUpdate") {
-                var rel = await Task.Run(() => runtime.CheckLatestRelease());
-                latestVersion = rel["latestVersion"] as string ?? "";
-                releaseUrl = rel["releaseUrl"] as string ?? Runtime.ReleasesLatestPage;
-                var snapNow = runtime.GetStatusSnapshot(darkTheme);
-                string cur = snapNow["version"] as string ?? "";
-                if (String.IsNullOrEmpty(cur)) cur = Runtime.Version;
-                if (!String.IsNullOrEmpty(latestVersion) && latestVersion != cur)
-                    okMessage = L("发现新版本 v" + latestVersion, "New version v" + latestVersion + " available");
-                else
-                    okMessage = L("已是最新版本 v" + cur, "Up to date (v" + cur + ")");
             }
         } catch (Exception ex) {
             errMessage = ex.Message;

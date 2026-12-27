@@ -49,7 +49,17 @@ impl Site {
             | "grant.revoke" => false,
             _ => return Ok(None),
         };
-        let origin = s(q, "origin")?;
+        let requested = s(q, "origin")?;
+        // A probe has no durable grant and no session. Resolve the browser's
+        // current file again and require the exact identity seen by the user.
+        let from_probe = q["op"] == "grant.policy" && q.get("probeLocation").is_some();
+        let origin = if from_probe {
+            let path = s(q, "probeLocation")?;
+            ensure!(local_key(requested) && path.starts_with("file:"), "DENIED");
+            path
+        } else {
+            requested
+        };
         let mut site = Self {
             key: origin.into(),
             location: origin.into(),
@@ -68,6 +78,7 @@ impl Site {
                 ensure!(origin == url.as_str() && os::local_document(&url), "DENIED");
                 let path = websharp::identity::file_url_to_path(&url)?;
                 let Ok(id) = websharp::identity::inspect_local_file(&path) else {
+                    ensure!(!from_probe, "REVOKED");
                     // This request cannot claim any signed or content-addressed identity.
                     site.identity = json!({"mode":"unverified"});
                     return Ok(Some(site));
@@ -81,6 +92,7 @@ impl Site {
             }
             _ => bail!("DENIED"),
         }
+        ensure!(!from_probe || site.key == requested, "REVOKED");
         Ok(Some(site))
     }
 

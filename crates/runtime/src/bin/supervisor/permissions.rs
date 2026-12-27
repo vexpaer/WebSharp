@@ -1349,6 +1349,41 @@ mod tests {
     }
 
     #[test]
+    fn popup_can_edit_a_probed_document_without_authorizing_a_replacement() -> Result<()> {
+        let (mut st, _) = initialize(Connection::open_in_memory()?)?;
+        let path = std::env::temp_dir().join(format!("websharp-probe-{}.html", id()));
+        let location = url::Url::from_file_path(&path).unwrap().to_string();
+        for first in ["deny", "always"] {
+            fs::write(&path, format!("<title>{first}</title>"))?;
+            let probe = st.request(
+                "ui",
+                "test",
+                &json!({"op":"session.probe","origin":location}),
+            )?;
+            let origin = &probe["grantOrigin"];
+            let app = format!("test|{}", origin.as_str().unwrap());
+            assert!(st.sessions.is_empty() && !st.grants.contains_key(&app));
+            let edit = |policy: &str| {
+                json!({
+                    "op":"grant.policy", "origin":origin, "probeLocation":location,
+                    "params":{"category":"system","policy":policy,"fromMode":"basic"}
+                })
+            };
+            fs::write(&path, "<title>replacement</title>")?;
+            assert!(st.request("ui", "test", &edit(first)).is_err());
+            assert!(!st.grants.contains_key(&app));
+            fs::write(&path, format!("<title>{first}</title>"))?;
+            for policy in [first, "ask", "deny", "always"] {
+                st.request("ui", "test", &edit(policy))?;
+                assert_eq!(st.grants[&app]["policies"]["system"], policy);
+                assert_eq!(st.grants[&app]["lastOrigin"], location);
+            }
+        }
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
     fn unsigned_copies_share_one_grant_and_different_content_starts_fresh() -> Result<()> {
         let (mut st, _) = initialize(Connection::open_in_memory()?)?;
         let dir = std::env::temp_dir().join(format!("websharp-unsigned-{}", id()));

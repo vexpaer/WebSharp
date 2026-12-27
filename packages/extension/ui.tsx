@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Consent } from "./consent";
 import { DashboardApp, DASHBOARD_TABS, type DashboardTab } from "./dashboard";
 import { siteLabels, running, type Status } from "./permissions";
+import type { Category } from "./categories";
 import { PopupApp } from "./popup";
 import { displaySite, grantKey, siteKey } from "./site";
 import {
@@ -59,6 +60,7 @@ function App() {
     signal: "none" | "meta" | "sdk" | "probed" | "connected";
     origin: string;
     grantOrigin?: string;
+    limited?: boolean;
     doc?: string;
   }>({ detected: false, signal: "none", origin: "" });
   const [error, setError] = useState("");
@@ -76,7 +78,8 @@ function App() {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckState>();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
-  const serial = useRef(0);
+  const reading = useRef<Promise<Status | undefined> | null>(null);
+  const queued = useRef<Promise<Status | undefined> | null>(null);
   const tabIdRef = useRef<number | undefined>(undefined);
   tabIdRef.current = tabId;
 
@@ -180,26 +183,6 @@ function App() {
     document.documentElement.lang = appearance.lang;
   }, [appearance.theme, appearance.lang]);
 
-  useEffect(() => {
-    if (!isPopup) return;
-    chrome.tabs
-      .query({ active: true, currentWindow: true })
-      .then(([a]) => {
-        if (a && !a.incognito && siteKey(a.url)) {
-          const nextOrigin = siteKey(a.url);
-          setOrigin(nextOrigin);
-          setTabId(a.id);
-          tabIdRef.current = a.id;
-          if (typeof a.id === "number") {
-            void ask("tab.status", { tabId: a.id })
-              .then((presence) => setTabSignal(presence))
-              .catch(() => {});
-          }
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   const run = useCallback(
     (action: () => Promise<unknown>) => {
       if (busy) return;
@@ -208,12 +191,13 @@ function App() {
       action()
         .catch((e: Error) =>
           setError(
-            e.message === "NOT_FOUND" || e.message === "SESSION_EXPIRED"
-              ? t("This item is no longer active.", "本次访问已经结束。")
-              : t(
-                  "Could not apply this change. Check the connection and try again.",
-                  "更改未生效，请检查连接后重试。",
-                ),
+            e.message === "NOT_FOUND" || e.message === "SESSION_EXPIRED" || e.message === "REVOKED"
+              ? t("The page or permission changed. Reopen this panel.", "页面或权限已变化，请重新打开面板。")
+              : e.message === "DENIED"
+                ? t("The runtime denied this change. Check page restrictions.", "运行时拒绝了更改，请检查此页面的授权限制。")
+                : e.message === "NOT_SAVED"
+                  ? t("The saved setting differs. Check the current permission.", "保存结果与选择不一致，请检查当前权限。")
+                  : t("Could not save. Check the runtime connection.", "保存失败，请检查运行时连接。"),
           ),
         )
         .finally(() => setBusy(false));
@@ -221,8 +205,7 @@ function App() {
     [busy, t],
   );
 
-  const refresh = useCallback(async () => {
-    const id = ++serial.current;
+  const readStatus = useCallback(async (): Promise<Status | undefined> => {
     try {
       const activeTabId = tabIdRef.current;
       const [next, presence] = await Promise.all([
@@ -235,18 +218,50 @@ function App() {
             }))
           : Promise.resolve(undefined),
       ]);
-      if (serial.current !== id) return;
       if (!Array.isArray(next.origins) || !next.identities)
         throw Error("VERSION_MISMATCH");
       setStatus({ ...next, labels: siteLabels(next) });
       if (presence) setTabSignal(presence);
       setOffline("");
+      return next;
     } catch (e) {
-      if (serial.current !== id) return;
       setStatus(undefined);
       setOffline((e as Error).message);
     }
   }, []);
+
+  // Collapse bursts of statusChanged without discarding every response on a
+  // busy page. An edit arriving during an older read always gets a new read.
+  const refresh = useCallback((): Promise<Status | undefined> => {
+    function startRead() {
+      const next = readStatus().finally(() => { reading.current = null; });
+      reading.current = next;
+      return next;
+    }
+    if (queued.current) return queued.current;
+    if (!reading.current) return startRead();
+    queued.current = reading.current.then(() => {
+      queued.current = null;
+      return startRead();
+    });
+    return queued.current;
+  }, [readStatus]);
+
+  useEffect(() => {
+    if (!isPopup) return;
+    chrome.tabs
+      .query({ active: true, currentWindow: true })
+      .then(([a]) => {
+        if (a && !a.incognito && siteKey(a.url)) {
+          const nextOrigin = siteKey(a.url);
+          setOrigin(nextOrigin);
+          setTabId(a.id);
+          tabIdRef.current = a.id;
+          if (typeof a.id === "number") void refresh();
+        }
+      })
+      .catch(() => {});
+  }, [refresh]);
 
   const live = tab === "Processes" || !!status?.jobs.some(running);
 
@@ -281,6 +296,10 @@ function App() {
         try {
           await ask(op, data);
         } catch (err) {
+          if (op === "policy" && (err as Error).message !== "CONFLICT") {
+            await refresh();
+            throw err;
+          }
           if (
             op !== "policy" ||
             !("category" in data) ||
@@ -303,7 +322,13 @@ function App() {
             return;
           await ask(op, { ...data, stop: true });
         }
-        await refresh();
+        const saved = await refresh();
+        if (isPopup && op === "policy" && "category" in data && "origin" in data && "policy" in data) {
+          if (!saved) throw Error("NOT_CONNECTED");
+          const result = saved.grants.find((g) => g.origin === data.origin);
+          if (result?.policies?.[data.category as Category] !== data.policy)
+            throw Error("NOT_SAVED");
+        }
       }),
     [run, t, refresh],
   );
@@ -338,6 +363,8 @@ function App() {
     >
       {isPopup ? (
         <PopupApp
+          error={error}
+          probeLimited={!!activeDoc && !!tabSignal.limited}
           opacity={appearance.popupOpacity}
           updateAppearance={updateAppearance}
           status={status}
@@ -351,7 +378,12 @@ function App() {
           lang={appearance.lang}
           styleMode={appearance.style}
           dark={dark}
-          change={change}
+          change={(op, data) => {
+            const probedOnly = op === "policy" && !!activeDoc && !session &&
+              origin.startsWith("file:") && effectiveOrigin !== origin &&
+              !status?.grants.some((g) => g.origin === effectiveOrigin);
+            change(op, probedOnly ? { ...data, probeDoc: activeDoc, tabId } : data);
+          }}
           refresh={refresh}
           ask={ask}
           openDashboard={openDashboard}

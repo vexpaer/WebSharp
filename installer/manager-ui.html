@@ -446,6 +446,19 @@
       justify-content: space-between;
       gap: 10px;
     }
+    .browser-row[data-state] { background: #eff0f2; }
+    .dark .browser-row[data-state] { background: #303136; }
+    .browser-row[data-state="connected"] { background: var(--success-bg); }
+    .browser-row[data-state="mismatch"] { background: #fff0ba; }
+    .dark .browser-row[data-state="mismatch"] { background: #493c16; }
+    .browser-row[data-state] .pill {
+      background: transparent;
+      padding-inline: 0;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .browser-row[data-state] .browser-left, .manager-version { flex-wrap: wrap; }
+    .manager-version small { display:block; margin-top:4px; color:var(--muted); font-size:12px; }
     .browser-left {
       display: flex;
       align-items: center;
@@ -747,10 +760,13 @@
       running: false,
       healthy: false,
       doctorError: "",
-      version: "0.1.10",
-      bundledVersion: "0.1.10",
+      version: "0.1.11",
+      bundledVersion: "0.1.11",
       latestVersion: "",
       releaseUrl: "",
+      checkingRelease: false,
+      releaseError: false,
+      releaseChecked: 0,
       memoryMb: 0,
       rootPath: "%LOCALAPPDATA%\\WebSharp",
       busy: false,
@@ -969,10 +985,57 @@
       return S.running ? "running" : "idle";
     }
 
+    function compareVersions(a, b) {
+      const valid = /^\d{1,8}(?:\.\d{1,8}){2,3}$/;
+      if (!valid.test(a) || !valid.test(b)) return null;
+      const left = a.split(".").map(Number);
+      const right = b.split(".").map(Number);
+      for (let i = 0; i < 4; i++) {
+        const d = (left[i] || 0) - (right[i] || 0);
+        if (d) return Math.sign(d);
+      }
+      return 0;
+    }
+
     function targetUpdateVersion() {
-      if (S.latestVersion && S.latestVersion !== S.version) return S.latestVersion;
-      if (S.bundledVersion && S.version && S.bundledVersion !== S.version) return S.bundledVersion;
-      return "";
+      const target = compareVersions(S.latestVersion, S.bundledVersion) === 1
+        ? S.latestVersion : S.bundledVersion;
+      return compareVersions(target, S.version) === 1 ? target : "";
+    }
+
+    function managerReleaseText() {
+      if (S.checkingRelease) return t("正在检查更新…", "Checking for updates…");
+      if (S.releaseError) return t("检查失败，请检查网络后重试", "Check failed. Check your connection and retry.");
+      const cmp = compareVersions(S.latestVersion, S.bundledVersion);
+      if (cmp === null) return t("尚未检查", "Not checked yet");
+      if (cmp === 0) return t("已是最新版", "Up to date");
+      return (cmp > 0 ? t("发现新版本", "Update available") : t("当前版本高于最新发布版", "Ahead of the latest release")) + " v" + S.latestVersion;
+    }
+
+    async function checkManager(manual = false) {
+      if (S.platform !== "windows" || S.checkingRelease ||
+          (!manual && S.releaseChecked && Date.now() - S.releaseChecked < 600000)) return;
+      S.checkingRelease = true;
+      render();
+      try {
+        const reply = await callNative("checkUpdate");
+        if (!reply.ok || compareVersions(reply.latestVersion, S.bundledVersion) === null)
+          throw Error("Invalid release");
+        S.latestVersion = reply.latestVersion;
+        S.releaseChecked = Date.now();
+        S.releaseError = false;
+      } catch {
+        S.releaseError = true;
+        S.latestVersion = "";
+        S.releaseChecked = 0;
+      } finally {
+        S.checkingRelease = false;
+        render();
+        if (manual && S.tab === "runtime")
+          showSnack(S.releaseError ? managerReleaseText() : targetUpdateVersion()
+            ? t("可更新运行时至 v", "Runtime update available v") + targetUpdateVersion()
+            : t("运行时已是最新版", "Runtime is up to date"), S.releaseError);
+      }
     }
 
     function renderM3Badge() {
@@ -1231,7 +1294,12 @@
         </button>`;
       }).join("");
       nav.querySelectorAll("button").forEach((b) => {
-        b.onclick = () => { S.tab = b.dataset.tab; render(); pollState(); };
+        b.onclick = () => {
+          S.tab = b.dataset.tab;
+          render();
+          if (S.tab === "settings") void checkManager();
+          else pollState();
+        };
       });
     }
 
@@ -1310,7 +1378,7 @@
                   : `<button type="button" id="actRestart" ${S.busy ? "disabled" : ""} class="m3-btn tonal">${t("重启", "Restart")}</button>
                      <button type="button" id="actSleep" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("休眠", "Sleep")}</button>`
               }
-              <button type="button" id="actCheck" ${S.busy ? "disabled" : ""} class="m3-btn soft">${t("检测更新", "Check Update")}</button>
+              <button type="button" id="actCheck" ${S.busy || S.checkingRelease ? "disabled" : ""} class="m3-btn soft">${t("检测更新", "Check Update")}</button>
               <button type="button" id="actUninstall" ${S.busy ? "disabled" : ""} class="m3-btn danger ml-auto">${t("卸载", "Uninstall")}</button>
             </div>`;
 
@@ -1362,6 +1430,44 @@
       ${metrics}`;
     }
 
+    function browserState(b) {
+      const installed = b.online || b.extVersion ||
+        ["ok", "installed", "disabled", "wrong_id", "outdated", "reload_needed"].includes(b.extStatus);
+      if (!installed) return "missing";
+      const target = S.installed && S.version;
+      if (target && (b.extStatus === "reload_needed" || b.extStatus === "outdated" ||
+          (b.extVersion && b.extVersion !== target))) return "mismatch";
+      return b.online && b.bridged && S.installed ? "connected" : "disconnected";
+    }
+
+    function windowsBrowserStatus(b, state) {
+      const v = b.extVersion ? "v" + b.extVersion : "";
+      const status = {
+        missing: t("未安装", "Not installed"),
+        disconnected: t("已安装，未连接", "Installed, disconnected"),
+        connected: t("已连接", "Connected"),
+        mismatch: t("版本不一致", "Version mismatch")
+      }[state];
+      let hint = "";
+      if (state === "mismatch") {
+        hint = t("插件 ", "Extension ") + (v || "—") + " · Runtime v" + S.version + " " +
+          (b.extStatus === "reload_needed" ? t("请重载插件。", "Reload the extension.")
+            : t("请将插件与运行时更新至同一版本。", "Update the extension and runtime to the same version."));
+      } else if (state === "disconnected") {
+        hint = b.extStatus === "wrong_id" ? t("扩展 ID 不匹配，请使用「离线加载」重新安装。", "Wrong extension ID. Reinstall via Unpacked.")
+          : b.extStatus === "disabled" ? t("请先在浏览器中启用插件。", "Enable the extension in your browser.")
+          : !S.installed ? t("请先安装运行时。", "Install the runtime first.")
+          : !b.bridged ? t("请打开右侧连接开关。", "Turn on the browser bridge.")
+          : t("请在浏览器中打开插件，再重新检测。", "Open the extension and rescan.");
+      } else if (state === "missing") {
+        hint = t("未找到安装记录。若已安装，请打开插件并重新检测。", "No installation record found. If installed, open the extension and rescan.");
+      }
+      const cls = state === "connected" ? "ok" : state === "mismatch" ? "warn" : "";
+      return `<span class="pill ${cls}">${status}</span>` +
+        (v ? `<span class="mono" style="font-size:11px">${esc(v)}</span>` : "") +
+        (hint ? helpBtn(hint, false) : "");
+    }
+
     function renderBrowserStatus(b) {
       if (!b.bridged) {
         return `<span class="pill">${b.detected ? t("未开启", "Off") : t("未检测到", "Missing")}</span>`;
@@ -1403,11 +1509,12 @@
         const isSafari = b.id === "Safari";
         const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : (isSafari ? t("扩展设置", "Settings") : t("离线加载", "Unpacked"));
         const storeLbl = isFf ? t("商店", "AMO") : (isSafari ? "Safari" : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store")));
-        return `<div class="browser-row">
+        const state = windows ? browserState(b) : "";
+        return `<div class="browser-row" ${windows ? `data-state="${state}"` : ""}>
           <div class="browser-left">
             <div class="browser-ico">${esc(b.name.slice(0, 2))}</div>
             <span class="browser-name">${esc(b.name)}</span>
-            ${renderBrowserStatus(b)}
+            ${windows ? windowsBrowserStatus(b, state) : renderBrowserStatus(b)}
           </div>
           <div class="browser-right">
             ${windows && b.bridged ? `<button type="button" data-reload="${esc(b.id)}" ${off ? "disabled" : ""} class="m3-btn tonal sm" title="${t("重载会断开当前网页会话，之后请刷新网页", "Reload disconnects sessions. Refresh your pages afterwards.")}">${b.online ? t("重新加载","Reload") : t("手动重载","Manual reload")}</button>` : ""}
@@ -1456,6 +1563,17 @@
 
       return `<h2>${t("设置", "Settings")}</h2>
       <div class="settings-card">
+        ${S.platform === "windows" ? `<div class="setting-row manager-version">
+          <div>
+            <div class="setting-title">WebSharp.exe v${esc(S.bundledVersion)}</div>
+            <small id="managerRelease" role="status">${esc(managerReleaseText())}</small>
+          </div>
+          <div class="browser-tools">
+            ${!S.checkingRelease && compareVersions(S.latestVersion, S.bundledVersion) === 1 ?
+              `<button type="button" class="m3-btn primary sm" id="actGetManager">${t("前往下载", "Download")} ↗</button>` : ""}
+            <button type="button" id="actCheckManager" class="m3-btn soft sm" ${S.checkingRelease ? "disabled" : ""}>${t("检查更新", "Check for updates")}</button>
+          </div>
+        </div>` : ""}
         <div class="setting-row">
           <div class="setting-title">
             <span>${t("开机自动启动", "Start at login")}</span>
@@ -1487,7 +1605,8 @@
       on("actInstall", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "安装完成，请在浏览器页确认插件状态", "Installed. Check the extension in Browsers."));
       on("actRepair", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "修复完成，Runtime v" + S.bundledVersion + " 已就绪", "Repaired — Runtime v" + S.bundledVersion + " ready"));
       on("actUpgrade", () => {
-        if (S.needsRepair || (S.bundledVersion && S.version && S.bundledVersion !== S.version)) {
+        if (targetUpdateVersion() === S.bundledVersion ||
+            (!targetUpdateVersion() && S.needsRepair && compareVersions(S.version, S.bundledVersion) !== 1)) {
           runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "已更新至 v" + S.bundledVersion, "Updated to v" + S.bundledVersion);
         } else {
           callNative("openRelease", { url: S.releaseUrl });
@@ -1496,7 +1615,9 @@
       on("actStart", () => runBusy("start", null, "Runtime 已启动", "Runtime started"));
       on("actRestart", () => runBusy("restart", null, "Runtime 已重启", "Runtime restarted"));
       on("actSleep", () => runBusy("sleep", null, "运行时已休眠", "Runtime asleep"));
-      on("actCheck", () => runBusy("checkUpdate", null, "", ""));
+      on("actCheck", () => S.platform === "windows" ? checkManager(true) : runBusy("checkUpdate", null, "", ""));
+      on("actCheckManager", () => checkManager(true));
+      on("actGetManager", () => callNative("openRelease"));
       on("actDoctor", () => runBusy("doctor", null, "", ""));
       on("actOpenDir", () => callNative("openDir"));
       on("actCopyDiag", async () => {
