@@ -34,13 +34,19 @@ Write-Host 'Validating installer in a temporary profile'
 $check = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'dist\CheckSetup.exe').Path)
 $check.UseShellExecute = $false
 $check.CreateNoWindow = $true
+$check.RedirectStandardOutput = $true
+$check.RedirectStandardError = $true
 $check.WorkingDirectory = $PWD.Path
 $child = [Diagnostics.Process]::Start($check)
 try {
+    $output = $child.StandardOutput.ReadToEndAsync()
+    $errors = $child.StandardError.ReadToEndAsync()
     if (!$child.WaitForExit(120000)) {
         $child.Kill($true)
-        throw 'Setup validation timed out after 120 seconds. See the last CheckSetup phase above.'
+        throw 'Setup validation timed out after 120 seconds.'
     }
+    if ($output.Wait(3000)) { Write-Host $output.Result }
+    if ($errors.Wait(3000) -and $errors.Result) { Write-Host $errors.Result }
     if ($child.ExitCode -ne 0) {throw "Setup validation failed ($($child.ExitCode))"}
 } finally { $child.Dispose() }
 Get-FileHash release\WebSharp.exe

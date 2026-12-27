@@ -8,7 +8,9 @@ using System.Diagnostics;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
 class Check {
-    static void Require(bool ok) { if(!ok) throw new Exception("Setup assertion failed"); }
+    static void Require(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {
+        if(!ok) throw new Exception("Setup assertion failed at CheckSetup.cs line " + line);
+    }
     static void Render(Form f,string name) {
         using(var bmp=new Bitmap(f.Width,f.Height)) {
             f.DrawToBitmap(bmp,new Rectangle(0,0,f.Width,f.Height));

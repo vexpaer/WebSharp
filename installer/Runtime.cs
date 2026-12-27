@@ -1181,7 +1181,7 @@ internal sealed class Runtime {
         return new Map { { "browsers", BrowserRows(cfg, IsInstalled, ReadString(cfg, "version", Version)) } };
     }
 
-    List<Map> BrowserRows(Map cfg, bool installed, string targetExtVersion) {
+    Map[] BrowserRows(Map cfg, bool installed, string targetExtVersion) {
         var live = installed ? LiveBrowsers(cfg) : new Dictionary<string, string>();
         var manual = ReadBrowsers(cfg, "manualBrowsers");
         var bridgedSet = ReadBrowsers(cfg);
@@ -1219,7 +1219,7 @@ internal sealed class Runtime {
                 { "stagedVersion", extInfo["stagedVersion"] }
             });
         }
-        return browsers;
+        return browsers.ToArray();
     }
 
     internal Map GetStatusSnapshot(bool dark) {
@@ -1282,7 +1282,7 @@ internal sealed class Runtime {
             { "loginAutoStart", ReadLoginAutoStart() },
             { "idleSleep", ReadBool(cfg, "idleSleep", true) },
             { "langPref", ReadString(cfg, "langPref", "auto") },
-            { "browsers", browsers.ToArray() }
+            { "browsers", browsers }
         };
     }
 }

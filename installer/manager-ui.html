@@ -1259,13 +1259,13 @@
       const statusHelp = isCorrupted
         ? t("检测到部分核心文件缺失（可能是旧版残留或安全软件误删），点击“立即修复”即可安全替换并恢复服务。", "Core runtime files are missing (often from a partial legacy install or antivirus quarantine). Click Repair to restore cleanly.")
         : isOff
-          ? t("点击安装会自动部署本机 Runtime 并为已安装的浏览器（含 Firefox）启用连接，无需手动导入 .xpi。", "Installs the local runtime and bridges all detected browsers (including Firefox) automatically without requiring an .xpi file.")
+          ? t("安装运行时后会为检测到的浏览器开启连接。插件需要单独安装，Firefox 使用已签名的 .xpi。", "Installs the runtime and enables bridges for detected browsers. Install extensions separately. Firefox needs a signed .xpi.")
           : isMismatch
             ? t("后台运行的旧版服务与当前协议不兼容，点击“立即更新”会自动停止旧服务并部署当前版本。", "An older running runtime uses an incompatible protocol. Click Update to stop it and install this version.")
             : isUnhealthy
               ? t("后台进程存在但本地健康检查未通过，点击“重启”或“立即修复”即可恢复。", "The background process is present but failed the local health check. Click Restart or Repair.")
               : isIdle
-                ? t("当前 0 进程 0 内存占用；下次打开 Web# 网页时浏览器会自动唤醒。", "0 processes & 0 MB RAM at rest; wakes automatically when a Web# page connects.")
+                ? t("运行时已退出，网页连接时自动唤醒。Windows 上的在线插件仍会监听重载请求。", "The runtime wakes on demand. Connected Windows extensions keep listening for reload requests.")
                 : t("轻量 Rust 后台服务正在运行，关闭本窗口后不会常驻托盘。", "Lightweight Rust service is running. Closing this window leaves no tray app behind.");
 
       const subline = isCorrupted
@@ -1332,7 +1332,7 @@
               <div class="metric-val mono">v${esc(S.version || S.bundledVersion)}</div>
             </div>
             <div class="metric">
-              <div class="metric-label">${t("内存", "Memory")}</div>
+              <div class="metric-label">${t("运行时内存", "Runtime memory")}</div>
               <div class="metric-val mono">${memText}</div>
             </div>
             <div class="metric">
@@ -1375,7 +1375,7 @@
       }
       if (st === "reload_needed") {
         return `<span class="pill warn">${t("插件 ", "Ext ")}${esc(v)} · ${t("需刷新", "Reload")}</span>`
-          + helpBtn(t("磁盘扩展已更新至 " + staged + "，但浏览器仍加载旧版 " + v + "。请打开扩展页点击“重新加载”。", "Unpacked files are updated to " + staged + ", but the browser still runs " + v + ". Open extensions page and click Reload."), false);
+          + helpBtn(t("磁盘扩展已更新至 " + staged + "，但浏览器仍加载旧版 " + v + "。请点击重载按钮。", "Unpacked files are updated to " + staged + ", but the browser still runs " + v + ". Use the reload button."), false);
       }
       if (st === "outdated") {
         return `<span class="pill warn">${t("插件 ", "Ext ")}${esc(v)} · ${t("版本不一致", "Outdated")}</span>`
@@ -1466,7 +1466,7 @@
         <div class="setting-row">
           <div class="setting-title">
             <span>${t("空闲自动休眠", "Sleep when idle")}</span>
-            ${helpBtn(t("所有 Web# 网页关闭且无任务 10 分钟后自动退出（0 MB 内存），下次访问网页自动唤醒。", "Exits after 10 minutes with no active pages or jobs (0 MB RAM at rest) and wakes automatically on next visit."), true)}
+            ${helpBtn(t("所有 Web# 网页关闭且无任务 10 分钟后，运行时自动退出。下次连接时自动唤醒。", "The runtime exits after 10 minutes with no active pages or jobs and wakes on the next connection."), true)}
           </div>
           ${m3Switch('data-opt="idleSleep"', !!S.opts.idleSleep, !S.installed || S.busy)}
         </div>
@@ -1495,7 +1495,7 @@
       });
       on("actStart", () => runBusy("start", null, "Runtime 已启动", "Runtime started"));
       on("actRestart", () => runBusy("restart", null, "Runtime 已重启", "Runtime restarted"));
-      on("actSleep", () => runBusy("sleep", null, "已休眠（0 MB 内存）", "Asleep (0 MB RAM)"));
+      on("actSleep", () => runBusy("sleep", null, "运行时已休眠", "Runtime asleep"));
       on("actCheck", () => runBusy("checkUpdate", null, "", ""));
       on("actDoctor", () => runBusy("doctor", null, "", ""));
       on("actOpenDir", () => callNative("openDir"));

@@ -307,8 +307,11 @@ internal class Setup : Form {
                 if (await Task.Run(() => runtime.ReloadBrowser(browser)))
                     okMessage = L("已请求插件重载。请刷新使用中的网页。", "Reload requested. Refresh pages using Web#.");
                 else {
-                    OpenExtensionsPage(browser);
-                    errMessage = L("插件未连接。请在扩展管理页启用或手动重载一次。", "Not connected. Enable or reload Web# in the extensions page first.");
+                    bool opened = OpenExtensionsPage(browser);
+                    var page = Runtime.ExtensionsPageUrl(browser);
+                    errMessage = opened
+                        ? L("插件未连接。请在扩展管理页启用或手动重载一次。", "Not connected. Enable or reload Web# in the extensions page first.")
+                        : L("请在目标浏览器打开 " + page + "，启用或重载 Web#。", "Open " + page + " in your browser to enable or reload Web#.");
                 }
             } else if (action == "setBrowser") {
                 string browser = GetString(msg, "browser");
@@ -371,10 +374,7 @@ internal class Setup : Form {
                     }
                 }
             }
-            try { Clipboard.SetText(runtime.FirefoxPackage); } catch { }
-            try { Process.Start("explorer.exe", "/select,\"" + runtime.FirefoxPackage + "\""); } catch { }
-            OpenExtensionsPage(browser);
-            SendReply(id, true, L("已打开 Firefox 扩展页并定位 .xpi", "Opened about:addons and located .xpi"), null, null);
+            ShowExtensionFiles(id, browser, runtime.FirefoxPackage);
             return;
         }
 
@@ -383,10 +383,21 @@ internal class Setup : Form {
             SendReply(id, false, null, L("请先开启该浏览器的开关。", "Enable this browser first."), null);
             return;
         }
-        try { Clipboard.SetText(folder); } catch { }
-        try { Process.Start("explorer.exe", "\"" + folder + "\""); } catch { }
-        OpenExtensionsPage(browser);
-        SendReply(id, true, L("已复制扩展目录并打开扩展管理页", "Copied extension folder and opened extensions page"), null, null);
+        ShowExtensionFiles(id, browser, folder);
+    }
+
+    void ShowExtensionFiles(string id, string browser, string path) {
+        bool copied = false;
+        try { Clipboard.SetText(path); copied = true; } catch { }
+        var select = browser == "Firefox" ? "/select," : "";
+        try { Process.Start("explorer.exe", select + "\"" + path + "\""); } catch { }
+        var page = Runtime.ExtensionsPageUrl(browser);
+        var message = copied ? L("已复制扩展路径。", "Extension path copied. ") : path + " ";
+        message += OpenExtensionsPage(browser)
+            ? L("请在扩展页加载。", "Load it on the extensions page.")
+            : L("请在目标浏览器打开 " + page + " 并加载。", "Open " + page + " in your browser to load it.");
+        if (webViewActive) SendReply(id, true, message, null, null);
+        else MessageBox.Show(this, message);
     }
 
     static void OpenUrl(string url) {
@@ -394,16 +405,16 @@ internal class Setup : Form {
         catch { }
     }
 
-    internal void OpenExtensionsPage(string browser) {
+    internal bool OpenExtensionsPage(string browser) {
         var exe = Runtime.FindBrowserExe(browser);
         var url = Runtime.ExtensionsPageUrl(browser);
         if (exe != null) {
             try {
                 Process.Start(new ProcessStartInfo(exe, url) { UseShellExecute = false });
-                return;
+                return true;
             } catch { }
         }
-        try { Clipboard.SetText(url); } catch { }
+        return false;
     }
 
     // Minimal native WinForms fallback when WebView2 Runtime is unavailable or disabled in headless tests.
@@ -506,7 +517,7 @@ internal class Setup : Form {
                     ? (healthy
                         ? L("运行中 · Web# Runtime v" + snap["version"], "Running · Web# Runtime v" + snap["version"])
                         : L("服务异常 · 请点击重启或修复", "Unhealthy · Click Restart or Repair"))
-                    : L("休眠中 · 0 MB 内存（打开 Web# 网页自动唤醒）", "Asleep · 0 MB RAM (wakes on demand)"));
+                    : L("运行时休眠中，网页连接时自动唤醒", "Runtime asleep, wakes on demand"));
         fbPrimary.Text = corrupted ? L("修复 Runtime", "Repair Runtime") : (!installed ? L("安装 Runtime", "Install Runtime") : (running ? L("重启", "Restart") : L("启动", "Start")));
         fbSecondary.Text = L("休眠", "Sleep");
         fbSecondary.Visible = installed && running;
