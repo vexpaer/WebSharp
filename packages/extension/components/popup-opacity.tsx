@@ -16,10 +16,14 @@ export function PopupOpacity({
         <span className="ws-opt-label">
           {t("Popup background opacity", "弹窗底色不透明度")}
         </span>
-        <output className="ws-mono">{popupOpacity(value)}%</output>
+        <span className="ws-mono" aria-hidden="true">
+          {popupOpacity(value)}%
+        </span>
       </span>
       <input
         type="range"
+        aria-label={t("Popup background opacity", "弹窗底色不透明度")}
+        aria-valuetext={`${popupOpacity(value)}%`}
         min="0"
         max="100"
         value={popupOpacity(value)}

@@ -14,6 +14,24 @@ if ($running) {
  $running.WaitForExit(5000) | Out-Null
  if (!$running.HasExited) { throw 'Supervisor is still running' }
 }
+# A sleeping manager listener can still hold the host executable open.
+# Only detach listeners for this installation. Never kill a working session.
+$config = Get-Content -LiteralPath "$root\config\install.json" -Raw | ConvertFrom-Json
+foreach ($listener in (Get-Process -Name websharp-host -ErrorAction SilentlyContinue | Where-Object Path -eq "$root\bin\websharp-host.exe")) {
+ if ($listener.HasExited) { continue }
+ if ($config.pipe -notmatch '^\\\\\.\\pipe\\(websharp-[a-zA-Z0-9-]+)$') { throw 'Invalid WebSharp pipe name' }
+ $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "$($Matches[1])-extension-$($listener.Id)", [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Anonymous)
+ try {
+  $pipe.Connect(250)
+  $hello = [byte[]]::new(80)
+  $read = $pipe.ReadAsync($hello, 0, $hello.Length)
+  if (!$read.Wait(500) -or !$read.Result) { throw 'No listener response' }
+  $pipe.WriteByte(88) # X
+ } catch {
+  if (!$listener.HasExited) { throw 'Close the browser using WebSharp and retry uninstall.' }
+ } finally { $pipe.Dispose() }
+ if (!$listener.WaitForExit(1200)) { throw 'WebSharp host is still running' }
+}
 $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if ((Get-ItemPropertyValue -LiteralPath $run -Name 'WebSharp Supervisor' -ErrorAction SilentlyContinue) -eq ('"'+$root+'\bin\supervisor.exe"')) {
  Remove-ItemProperty -LiteralPath $run -Name 'WebSharp Supervisor' -Confirm:$false
@@ -31,7 +49,7 @@ foreach ($path in $manifests) {
 $extensions="$root\extensions"
 if (Test-Path -LiteralPath $extensions) {
  if ((Get-Item -LiteralPath $extensions -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected extension link' }
- foreach ($browser in 'Edge','Chrome','Opera','Firefox') {
+ foreach ($browser in 'Edge','Chrome','Opera','Firefox','Brave','Vivaldi','Chromium') {
   $folder=Join-Path $extensions $browser
   if (!(Test-Path -LiteralPath $folder)) { continue }
   if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected browser link' }
