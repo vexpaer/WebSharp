@@ -129,21 +129,13 @@ export async function buildExtensions() {
     await xpi.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }),
   );
 
-  // Emit deterministic 5-browser identity table for cross-platform installers
+  // Emit deterministic browser identity table for cross-platform installers
   const keys = JSON.parse(readFileSync("installer/browser-keys.json", "utf8"));
   const browserIds = {
-    chrome: {
-      extensionId: chromiumExtensionId(keys.Chrome),
-      origin: `chrome-extension://${chromiumExtensionId(keys.Chrome)}/`,
-    },
-    edge: {
-      extensionId: chromiumExtensionId(keys.Edge),
-      origin: `chrome-extension://${chromiumExtensionId(keys.Edge)}/`,
-    },
-    opera: {
-      extensionId: chromiumExtensionId(keys.Opera),
-      origin: `chrome-extension://${chromiumExtensionId(keys.Opera)}/`,
-    },
+    ...Object.fromEntries(Object.entries(keys).map(([name, key]) => {
+      const extensionId = chromiumExtensionId(key);
+      return [name.toLowerCase(), { extensionId, origin: `chrome-extension://${extensionId}/` }];
+    })),
     firefox: {
       addonId: firefoxId,
     },

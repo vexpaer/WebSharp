@@ -1,3 +1,6 @@
+#[cfg(windows)]
+#[path = "../manager_watch.rs"]
+mod manager;
 use anyhow::{ensure, Result};
 use serde_json::Value;
 use std::path::Path;
@@ -29,14 +32,21 @@ fn permitted(c: &Value, args: &[String], manifest: &Path) -> bool {
 
 fn main() -> Result<()> {
     let c = config()?;
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
     ensure!(
-        permitted(
-            &c,
-            &std::env::args().skip(1).collect::<Vec<_>>(),
-            &home().join("config/dev.websharp.runtime.json")
-        ),
+        permitted(&c, &args, &home().join("config/dev.websharp.runtime.json")),
         "DENIED"
     );
+    let first = read(&mut std::io::stdin().lock())?;
+    #[cfg(windows)]
+    if first["op"] == "manager.watch" {
+        // Use the origin supplied by the browser, never an ID inside a message.
+        let extension = args[0]
+            .strip_prefix("chrome-extension://")
+            .and_then(|v| v.strip_suffix('/'))
+            .unwrap_or(FIREFOX_ID);
+        return manager::watch(&c, extension, &first);
+    }
     // Browser startup can race OS login. The supervisor's exclusive lock makes
     // simultaneous starts safe across all browsers.
     let mut p = match pipe(&c) {
@@ -61,6 +71,8 @@ fn main() -> Result<()> {
     auth(&mut p, &c)?;
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
+    send(&mut p, &first)?;
+    send(&mut stdout, &read(&mut p)?)?;
     while let Ok(v) = read(&mut stdin) {
         send(&mut p, &v)?;
         send(&mut stdout, &read(&mut p)?)?

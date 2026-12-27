@@ -36,7 +36,7 @@ try {
       return {
         onMessage: { addListener: (fn) => callbacks.set(key, fn) },
         onDisconnect: { addListener() {} },
-        postMessage: (q) => send({ key, q }),
+        postMessage: (q) => { if (q.op !== "manager.watch") return send({ key, q }); },
         disconnect: () => {
           callbacks.delete(key);
           send({ key });
@@ -252,6 +252,16 @@ document.getElementById("send").onclick = async () => {
       { polling: 50 },
     );
   };
+  const ordinary = join(rt.root, "ordinary.html");
+  writeFileSync(ordinary, "<!doctype html><title>Ordinary local page</title>");
+  await app.goto(pathToFileURL(ordinary).href);
+  await app.reload();
+  const idle = (await admin.call("admin.status")).result;
+  assert.deepEqual(idle.origins, []);
+  assert.deepEqual(idle.grants, []);
+  assert.deepEqual(idle.liveSessions, []);
+  console.log("PASS ordinary HTML has no session or saved grant");
+
   await app.goto(origin);
   const connected = () => app.getByText(/^(已连接|Connected)$/).waitFor();
   await connected();
@@ -555,7 +565,7 @@ document.getElementById("send").onclick = async () => {
       };
     });
     assert.equal(frame.border, "0px", "the browser already draws the popup frame");
-    assert.equal(frame.radius, "0px", "the surface must fill the native corners");
+    assert.ok(parseFloat(frame.radius) > 0, "rounded popup surface");
     assert.equal(frame.width, 0, "popup width");
     assert.equal(frame.height, 0, "popup shell should fit without overflow");
     assert.equal(frame.bodyHeight, 0, "default modular popup tiles should fit");

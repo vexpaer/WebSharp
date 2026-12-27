@@ -2,7 +2,7 @@
 
 Web# 让第三方网页在用户授权后使用本机文件、进程、终端和网络。网页通过 `@websharp/sdk` 发起请求。浏览器验证当前页面并展示授权面板，Rust 运行时执行权限检查和原生操作。
 
-**开发版 0.1.9** 使用控制协议 v4 和 PB2 数据通道。SDK、扩展和运行时需要一起更新，离线 HTML 需要重新打包。开发阶段允许删除旧接口，不迁移旧数据。详见 [架构边界](ARCHITECTURE.md)、[API](docs/API.md) 和[操作表](contracts/request.schema.json)。
+**开发版 0.1.10** 使用控制协议 v4 和 PB2 数据通道。SDK、扩展和运行时需要一起更新，离线 HTML 需要重新打包。开发阶段允许删除旧接口，不迁移旧数据。详见 [架构边界](ARCHITECTURE.md)、[API](docs/API.md) 和[操作表](contracts/request.schema.json)。
 
 Windows 使用 AppContainer，macOS 和 Linux 有各自的进程隔离实现。Android 与 iOS 仅提供移动核心及容器接入代码。以会话返回的能力为准。「本地访问权限」三档互斥（禁止访问 / 沙箱访问 / 全局访问 ⚠️）同时约束文件操作与程序运行，完全访问与全局访问请仅对你掌握并信任的代码使用。
 
@@ -28,7 +28,7 @@ Windows 使用 AppContainer，macOS 和 Linux 有各自的进程隔离实现。A
 
 ## 安装向导（Windows / macOS / Linux）
 
-- **Windows**：双击 `release/WebSharp.exe`，界面自动跟随 Windows 系统语言切换中/英文。选择一个或多个浏览器安装完成后，点击**「打开插件管理页面」**即可一键直达对应浏览器的扩展管理页并加载扩展目录。
+- **Windows**：双击 `release/WebSharp.exe`，界面自动跟随 Windows 系统语言切换中/英文。安装后打开「浏览器」，通过「离线加载」选取扩展。未识别的浏览器可用「找不到浏览器？」手动开启连接并查看内核教程。
 - **macOS / Linux**：运行 `bash installer/install-unix.sh`（卸载运行 `bash installer/uninstall-unix.sh`），自动完成 Chrome / Chromium / Edge / Opera / Firefox（macOS 含 Safari）的 Native Messaging 注册与登录自启；打包使用 `pnpm package:macos` / `pnpm package:linux`。
 
 | 浏览器 | 插件管理页 | 加载方式 |
@@ -36,10 +36,13 @@ Windows 使用 AppContainer，macOS 和 Linux 有各自的进程隔离实现。A
 | Edge | `edge://extensions` | 点击安装器「打开插件管理页面」，开启开发人员模式并加载指定目录 |
 | Opera | `opera://extensions` | 点击安装器「打开插件管理页面」，开启开发者模式并加载指定目录 |
 | Chrome | `chrome://extensions` | 点击安装器「打开插件管理页面」，开启开发者模式并加载指定目录 |
+| Brave、Vivaldi、Chromium（Windows） | `chrome://extensions` | 使用各自的离线目录。其他 Chromium 浏览器可尝试 Chromium 目录，需支持 Chrome 原生消息注册位置 |
 | Firefox 140+ | `about:addons` | 点击安装器「打开插件管理页面」，从文件安装已签名 `.xpi`（含 Firefox Android） |
 | Safari（macOS / iOS） | Safari → 设置 → 扩展 | 使用 [`platforms/apple/`](platforms/apple/README.md) 容器与 `dist/safari/` |
 
-Chrome 和 Opera 共用 Chrome Native Messaging 注册位置，向导为各浏览器生成独立扩展 ID。Edge 独立登记。Firefox 的已签名文件可放在 EXE 旁命名为 `WebSharp-Firefox.xpi`，也可以在向导中选择。打包前放入 release 目录会自动嵌入。向导比对内容，由 Firefox 验证签名。不要将未签名的 ZIP 改名安装。
+Windows 管理器优先显示插件上报的在线版本，离线时读取浏览器配置。新版插件在线后可点击「重新加载」，这会断开该浏览器所用同一扩展 ID 的所有在线配置的会话。请先保存工作，重载后刷新相关网页。从 0.1.9 升级需先手动重载一次，Firefox 需安装新版签名包。
+
+Chrome、Opera、Brave、Vivaldi 和 Chromium 共用 Chrome Native Messaging 注册位置，向导为各浏览器生成独立扩展 ID。Edge 独立登记。Firefox 的已签名文件可放在 EXE 旁命名为 `WebSharp-Firefox.xpi`，也可以在向导中选择。打包前放入 release 目录会自动嵌入。向导比对内容，由 Firefox 验证签名。不要将未签名的 ZIP 改名安装。
 
 ## 自动连接与授权
 

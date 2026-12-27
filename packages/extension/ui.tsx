@@ -308,22 +308,17 @@ function App() {
     [run, t, refresh],
   );
 
-  const effectiveOrigin = isPopup
-    ? (tabSignal.origin === origin && tabSignal.grantOrigin) || origin
-    : "";
-
-  const tabDetected =
-    isPopup &&
-    !!origin &&
-    (!!status?.origins.includes(origin) ||
-      !!status?.origins.includes(effectiveOrigin) ||
-      !!status?.selections.some(
-        (s) => s.origin === origin || s.origin === effectiveOrigin,
-      ) ||
-      !!status?.jobs.some(
-        (j) => j.origin === origin || j.origin === effectiveOrigin,
-      ) ||
-      (tabSignal.detected && (!tabSignal.origin || tabSignal.origin === origin)));
+  // A local path is display metadata. Never substitute it for an identity
+  // when the current document has not probed or connected to the runtime.
+  const activeDoc = tabSignal.origin === origin ? tabSignal.doc : undefined;
+  const session = activeDoc && status?.liveSessions?.find(
+    (s) => s.doc === activeDoc && s.location === origin,
+  );
+  const effectiveOrigin = !isPopup ? "" : origin.startsWith("file:")
+    ? (session && session.origin) || (activeDoc && tabSignal.grantOrigin) || ""
+    : origin;
+  const tabDetected = !!effectiveOrigin && !!activeDoc &&
+    (tabSignal.signal === "connected" || tabSignal.signal === "probed");
 
   const accentStyle = useMemo(
     () =>
@@ -343,11 +338,13 @@ function App() {
     >
       {isPopup ? (
         <PopupApp
+          opacity={appearance.popupOpacity}
+          updateAppearance={updateAppearance}
           status={status}
           offline={offline}
           origin={origin}
           effectiveOrigin={effectiveOrigin}
-          activeDoc={tabSignal.doc}
+          activeDoc={activeDoc}
           tabDetected={tabDetected}
           busy={busy}
           t={t}

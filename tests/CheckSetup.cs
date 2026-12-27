@@ -43,11 +43,11 @@ class Check {
             var secret=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path))["secret"];
 
             Console.WriteLine("CheckSetup: upgrade + Firefox without XPI");
-            rt.Install(new[]{"Opera","Chrome","Firefox"});
+            rt.Install(Runtime.Browsers);
             rt.Install(new[]{"Edge"});
             Require(rt.Registrations.Count==3);
             var cfg=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
-            Require(secret.Equals(cfg["secret"]) && ((System.Collections.IEnumerable)cfg["origins"]).Cast<string>().Distinct().Count()==3);
+            Require(secret.Equals(cfg["secret"]) && ((System.Collections.IEnumerable)cfg["origins"]).Cast<string>().Distinct().Count()==Runtime.Browsers.Length - 1);
             foreach(var file in rt.Registrations.Values) Require(File.Exists(file));
             var ffManifest=Path.Combine(root,"config",Runtime.Name+".json");
             Require(File.Exists(ffManifest) && File.ReadAllText(ffManifest).Contains(Runtime.Gecko));
@@ -82,6 +82,38 @@ class Check {
             Require(rt.GetSupervisorMemoryMb()>0.0);
             rt.StopSupervisor();
             Require(!rt.Doctor());
+
+            Console.WriteLine("CheckSetup: live extension overrides disk; reload is targeted and does not wake supervisor");
+            using (var watch = Process.Start(new ProcessStartInfo(rt.Bin("websharp-host"),
+                    "chrome-extension://akndfhhbhdnmlmpdpnkppefgkjifliji/") {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true })) {
+                try {
+                    var reader = new BinaryReader(watch.StandardOutput.BaseStream);
+                    Func<string> read = () => {
+                        int length = reader.ReadInt32();
+                        Require(length > 0 && length < 1024);
+                        return System.Text.Encoding.UTF8.GetString(reader.ReadBytes(length));
+                    };
+                    var writer = new BinaryWriter(watch.StandardInput.BaseStream);
+                    var message = System.Text.Encoding.UTF8.GetBytes(json.Serialize(new {op="manager.watch", version=Runtime.Version}));
+                    writer.Write(message.Length);
+                    writer.Write(message);
+                    writer.Flush();
+                    var ready = System.Threading.Tasks.Task.Run(read);
+                    Require(ready.Wait(5000) && ready.Result.Contains("manager.ready"));
+                    var rows = (Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"];
+                    var edge = rows.Single(row => (string)row["id"] == "Edge");
+                    Require((bool)edge["online"] && (string)edge["extStatus"] == "ok");
+                    Require(!rt.ReloadBrowser("Chrome"));
+                    Require(rt.ReloadBrowser("Edge"));
+                    var response = System.Threading.Tasks.Task.Run(read);
+                    Require(response.Wait(5000) && response.Result.Contains("manager.reload"));
+                    Require(watch.WaitForExit(5000) && watch.ExitCode == 0);
+                    Require(!rt.IsSupervisorRunning() && !rt.ReloadBrowser("Edge"));
+                } finally {
+                    if (!watch.HasExited) watch.Kill();
+                }
+            }
 
             // The first authorized native host should recover the runtime on demand.
             foreach(var file in rt.Registrations.Values) {
@@ -129,6 +161,14 @@ class Check {
                 "{\"extensions\":{\"settings\":{\"akndfhhbhdnmlmpdpnkppefgkjifliji\":{\"state\":1,\"location\":4,\"manifest\":{\"name\":\"Web#\",\"version\":\"0.1.2\"}}}}}");
             var edgeReload = rt.InspectBrowserExtension("Edge", Runtime.Version);
             Require((string)edgeReload["extStatus"] == "reload_needed" && (string)edgeReload["extVersion"] == "0.1.2");
+            var custom = Path.Combine(fakeProfiles, "Edge", "Work Profile");
+            Directory.CreateDirectory(custom);
+            File.Delete(Path.Combine(edgeDef, "Preferences"));
+            var pref = Path.Combine(custom, "Secure Preferences");
+            File.WriteAllText(pref, "{\"extensions\":{\"settings\":{\"akndfhhbhdnmlmpdpnkppefgkjifliji\":{\"location\":4,\"disable_reasons\":[]}}}}");
+            Require((string)rt.InspectBrowserExtension("Edge", Runtime.Version)["extStatus"] == "installed");
+            File.WriteAllText(pref, File.ReadAllText(pref).Replace("[]", "[1]"));
+            Require((string)rt.InspectBrowserExtension("Edge", Runtime.Version)["extStatus"] == "disabled");
             File.WriteAllText(Path.Combine(chromeDef, "Preferences"),
                 "{\"extensions\":{\"settings\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":{\"state\":1,\"location\":4,\"manifest\":{\"name\":\"Web#\",\"version\":\"" + Runtime.Version + "\"}}}}}");
             var chromeWrong = rt.InspectBrowserExtension("Chrome", Runtime.Version);
@@ -180,6 +220,6 @@ class Check {
                 }
             }
         }
-        Console.WriteLine("PASS manager + Firefox zero-XPI + toggles + cold start + 4 browser handshakes + uninstall");
+        Console.WriteLine("PASS manager + Firefox zero-XPI + toggles + cold start + browser handshakes + uninstall");
     }
 }

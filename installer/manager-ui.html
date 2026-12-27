@@ -432,7 +432,12 @@
       gap: 10px;
     }
     .list { display: flex; flex-direction: column; gap: 9px; }
+    .browser-tools, .browser-guides { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+    .browser-guides { margin:12px 0; padding:14px; border-radius:18px; background:var(--surface-low) }
+    .browser-guides p { flex-basis:100%; font-size:13px; margin:4px 0 8px; color:var(--muted); line-height:1.5 }
+    .browser-guides select { background:var(--surface-card); color:var(--fg); border:1px solid var(--border); border-radius:14px; padding:8px }
     .browser-row {
+      flex-wrap:wrap;
       padding: 12px 15px;
       border-radius: 22px;
       background: var(--surface-low);
@@ -475,6 +480,9 @@
     .pill.warn { background: var(--warn-bg); color: var(--warn); }
     .pill.err { background: var(--err-bg); color: var(--err); }
     .browser-right {
+      margin-left:auto;
+      flex-wrap:wrap;
+      max-width:100%;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -739,8 +747,8 @@
       running: false,
       healthy: false,
       doctorError: "",
-      version: "0.1.9",
-      bundledVersion: "0.1.9",
+      version: "0.1.10",
+      bundledVersion: "0.1.10",
       latestVersion: "",
       releaseUrl: "",
       memoryMb: 0,
@@ -754,6 +762,8 @@
         idleSleep: true,
         langPref: "auto"
       },
+      manualOpen: false,
+      manualId: "Chromium",
       browsers: [
         { id: "Firefox", name: "Firefox", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
         { id: "Edge", name: "Edge", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
@@ -1097,6 +1107,13 @@
 
     function applyState(snap) {
       if (!snap || typeof snap !== "object") return;
+      if (Array.isArray(snap.browsers) && Object.keys(snap).length === 1) {
+        if (JSON.stringify(S.browsers) !== JSON.stringify(snap.browsers)) {
+          S.browsers = snap.browsers;
+          if (S.tab === "browsers") render();
+        }
+        return;
+      }
       if (typeof snap.platform === "string" && snap.platform) S.platform = snap.platform;
       if (typeof snap.dark === "boolean") { S.dark = snap.dark; applyTheme(); }
       if (typeof snap.sysLang === "string") S.sysLang = snap.sysLang;
@@ -1177,7 +1194,7 @@
 
     function hasBrowserExtIssue() {
       return S.installed && S.browsers.some((b) =>
-        b.bridged && (b.extStatus === "reload_needed" || b.extStatus === "outdated" || b.extStatus === "wrong_id" || b.extStatus === "disabled")
+        (S.platform !== "windows" || b.detected || b.manual) && b.bridged && (b.extStatus === "reload_needed" || b.extStatus === "outdated" || b.extStatus === "wrong_id" || b.extStatus === "disabled")
       );
     }
 
@@ -1214,7 +1231,7 @@
         </button>`;
       }).join("");
       nav.querySelectorAll("button").forEach((b) => {
-        b.onclick = () => { S.tab = b.dataset.tab; render(); };
+        b.onclick = () => { S.tab = b.dataset.tab; render(); pollState(); };
       });
     }
 
@@ -1352,8 +1369,9 @@
       const st = b.extStatus || "unknown";
       const v = b.extVersion ? "v" + b.extVersion : "";
       const staged = b.stagedVersion ? "v" + b.stagedVersion : ("v" + (S.version || S.bundledVersion));
+      if (st === "installed") return `<span class="pill">${t("已安装", "Installed")}</span>`;
       if (st === "ok") {
-        return `<span class="pill ok">${v ? esc(v) + " · " : ""}${t("就绪", "Ready")}</span>`;
+        return `<span class="pill ok">${v ? esc(v) + " · " : ""}${b.online ? t("在线", "Online") : t("已安装", "Installed")}</span>`;
       }
       if (st === "reload_needed") {
         return `<span class="pill warn">${t("插件 ", "Ext ")}${esc(v)} · ${t("需刷新", "Reload")}</span>`
@@ -1371,14 +1389,16 @@
         return `<span class="pill warn">${t("插件已禁用", "Disabled")}</span>`;
       }
       if (st === "not_installed") {
-        return `<span class="pill">${t("未装插件", "No Extension")}</span>`;
+        return `<span class="pill">${t("未找到插件记录", "No saved entry")}</span>`;
       }
-      return `<span class="pill ok">${t("就绪", "Ready")}</span>`;
+      return `<span class="pill">${t("状态未知", "Unknown")}</span>`;
     }
 
     function renderBrowsers() {
       const off = !S.installed || S.busy;
-      const rows = S.browsers.map((b) => {
+      const windows = S.platform === "windows";
+      const visible = S.browsers.filter(b => !windows || b.detected || b.manual);
+      const rows = visible.map((b) => {
         const isFf = b.id === "Firefox";
         const isSafari = b.id === "Safari";
         const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : (isSafari ? t("扩展设置", "Settings") : t("离线加载", "Unpacked"));
@@ -1390,8 +1410,9 @@
             ${renderBrowserStatus(b)}
           </div>
           <div class="browser-right">
+            ${windows && b.bridged ? `<button type="button" data-reload="${esc(b.id)}" ${off ? "disabled" : ""} class="m3-btn tonal sm" title="${t("重载会断开当前网页会话，之后请刷新网页", "Reload disconnects sessions. Refresh your pages afterwards.")}">${b.online ? t("重新加载","Reload") : t("手动重载","Manual reload")}</button>` : ""}
             <button type="button" data-store="${esc(b.id)}" class="m3-btn soft sm">${storeLbl} &#8599;</button>
-            <button type="button" data-local="${esc(b.id)}" ${off ? "disabled" : ""} class="m3-btn ghost sm">${localLbl}</button>
+            <button type="button" data-local="${esc(b.id)}" ${off || !b.bridged ? "disabled" : ""} class="m3-btn ghost sm">${localLbl}</button>
             ${m3Switch(`data-bridge="${esc(b.id)}"`, !!b.bridged, off)}
           </div>
         </div>`;
@@ -1402,9 +1423,20 @@
           <h2>${t("浏览器", "Browsers")}</h2>
           ${helpBtn(t("开启右侧开关即允许该浏览器的 Web# 插件与本机通信，并自动检测浏览器中已加载的插件版本。", "Toggle on to bridge that browser's Web# extension to this Runtime and inspect its loaded extension version."), false)}
         </div>
-        <button type="button" id="actBridgeAll" ${off ? "disabled" : ""} class="m3-btn tonal sm">${t("全部开启", "Enable All")}</button>
+        <div class="browser-tools">
+          ${windows ? `<button class="m3-btn ghost sm" id="actScan">${t("重新检测", "Rescan")}</button>
+          <button class="m3-btn soft sm" id="actManual" aria-expanded="${S.manualOpen}">${t("找不到浏览器？", "Missing browser?")}</button>` : ""}
+          <button type="button" id="actBridgeAll" ${off || !S.browsers.some(b => b.detected) ? "disabled" : ""} class="m3-btn tonal sm">${t("全部开启", "Enable All")}</button>
+        </div>
       </div>
-      <div class="list">${rows}</div>`;
+      ${windows && S.manualOpen ? `<div class="browser-guides">
+        <p>${t("选择浏览器并开启连接，再用「离线加载」安装插件。其他浏览器可按内核选择 Chromium 或 Firefox，兼容性取决于浏览器对原生消息的支持。","Choose a browser and enable its bridge, then load the extension. For other browsers, choose Chromium or Firefox by engine. Native Messaging support varies.")}</p>
+        <select aria-label="${t("手动选择浏览器", "Choose a browser")}" id="manualBrowser">${S.browsers.map(b => `<option value="${esc(b.id)}" ${S.manualId === b.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+        <button class="m3-btn tonal sm" id="actAdd" ${off ? "disabled" : ""}>${t("开启连接", "Enable bridge")}</button>
+        <button class="m3-btn ghost sm" data-guide="chromium">Chromium ${t("教程", "guide")} ↗</button>
+        <button class="m3-btn ghost sm" data-guide="firefox">Firefox ${t("教程", "guide")} ↗</button>
+      </div>` : ""}
+      <div class="list">${rows || `<p>${t("未检测到浏览器。可以手动选择浏览器或查看安装教程。","No browsers detected. Choose a browser manually or open the installation guides.")}</p>`}</div>`;
     }
 
     function renderSettings() {
@@ -1452,7 +1484,7 @@
 
     function bindEvents() {
       const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
-      on("actInstall", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "安装完成，浏览器已自动就绪", "Installed — browsers are ready"));
+      on("actInstall", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "安装完成，请在浏览器页确认插件状态", "Installed. Check the extension in Browsers."));
       on("actRepair", () => runBusy("install", { loginAutoStart: S.opts.loginAutoStart, idleSleep: S.opts.idleSleep }, "修复完成，Runtime v" + S.bundledVersion + " 已就绪", "Repaired — Runtime v" + S.bundledVersion + " ready"));
       on("actUpgrade", () => {
         if (S.needsRepair || (S.bundledVersion && S.version && S.bundledVersion !== S.version)) {
@@ -1473,6 +1505,17 @@
           try { await navigator.clipboard.writeText(res.clipboard); } catch (e) {}
         }
         showSnack(res && res.ok === false ? (res.error || t("复制失败", "Copy failed")) : t("已复制诊断信息", "Diagnostics copied"), res && res.ok === false);
+      });
+      on("actScan", () => pollState(true));
+      on("actManual", () => { S.manualOpen = !S.manualOpen; render(); });
+      const manual = document.getElementById("manualBrowser");
+      if (manual) manual.onchange = () => { S.manualId = manual.value; };
+      on("actAdd", () => runBusy("setBrowser", { browser: S.manualId, enabled: true }));
+      document.querySelectorAll("[data-guide]").forEach(btn => {
+        btn.onclick = () => callNative("openGuide", {engine: btn.dataset.guide});
+      });
+      document.querySelectorAll("[data-reload]").forEach(btn => {
+        btn.onclick = () => runBusy("reloadBrowser", { browser: btn.dataset.reload });
       });
       on("actBridgeAll", () => runBusy("bridgeAll", null, "已开启全部已检测浏览器", "Enabled all detected browsers"));
 
@@ -1499,7 +1542,7 @@
       document.querySelectorAll("[data-local]").forEach((btn) => {
         btn.onclick = async () => {
           const res = await callNative("openLocalExt", { browser: btn.dataset.local });
-          if (res && res.message) showSnack(res.message, res.ok === false);
+          if (res && (res.message || res.error)) showSnack(res.error || res.message, res.ok === false);
         };
       });
       document.querySelectorAll("[data-opt]").forEach((btn) => {
@@ -1553,12 +1596,29 @@
       runBusy("uninstall", { keepGrants }, "Web# 已卸载", "Web# uninstalled");
     };
 
+    let polling = false;
+    async function pollState(manual = false) {
+      if (!hasNative || S.busy || polling || document.hidden || S.tab === "settings") return;
+      polling = true;
+      try {
+        const browsers = S.platform === "windows" && S.tab === "browsers";
+        const res = await callNative(browsers ? "pollBrowsers" : "poll");
+        if (manual || res.ok === false)
+          showSnack(res.error || t("已重新检测", "Scan complete"), res.ok === false);
+      } catch (e) { if (manual) showSnack(String(e), true); }
+      finally { polling = false; }
+    }
+
     render();
     if (hasNative) {
       callNative("ready");
+      window.addEventListener("focus", () => pollState());
+      document.addEventListener("visibilitychange", () => pollState());
       setInterval(() => {
-        if (!S.busy && (S.tab === "runtime" || S.tab === "browsers") && (S.installed || S.corrupted))
-          callNative("poll");
+        if (S.tab === "browsers" && S.platform === "windows") pollState();
+      }, 1500);
+      setInterval(() => {
+        if (S.tab === "runtime" || (S.tab === "browsers" && S.platform !== "windows")) pollState();
       }, 4000);
     }
   </script>

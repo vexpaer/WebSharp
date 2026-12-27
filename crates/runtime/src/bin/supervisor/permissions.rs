@@ -205,6 +205,13 @@ impl State {
         self.revoke_streams(conn, |_| true);
         self.cursors.retain(|_, x| x.owner != conn);
         if let Some(v) = self.sessions.remove(conn) {
+            if let Some(app) = v["app"].as_str() {
+                if self.grants.get(app).is_some_and(|g| flag(g, "transient"))
+                    && !self.sessions.values().any(|other| other["app"] == app)
+                {
+                    self.grants.remove(app);
+                }
+            }
             for key in &self.running {
                 if let Some(j) = self
                     .jobs
@@ -408,11 +415,6 @@ impl State {
         } else {
             site.restrictions(self, prefix)
         };
-        if !probe {
-            if let Some(g) = &carried {
-                self.save_grant(&app, g.clone())?;
-            }
-        }
         let grant = self
             .grants
             .get(&app)
@@ -470,6 +472,12 @@ impl State {
             "mode":mode,"localAccess":local_access.as_str(),"storageGranted":false,
             "review":review,"prior":prior_key,"doc":q["doc"],"sessionId":session_id,"revision":id(),
         }));
+        // A changed document still obeys restrictions, but opening it is not
+        // a decision. Keep the overlay only until the last connection closes.
+        if let Some(mut restrictions) = carried {
+            restrictions["transient"] = true.into();
+            self.grants.insert(app.clone(), restrictions);
+        }
         Ok(session_id.into())
     }
 
@@ -481,7 +489,10 @@ impl State {
         Ok(new_grant(origin, "basic"))
     }
 
-    fn save_grant(&mut self, app: &str, grant: V) -> Result<()> {
+    fn save_grant(&mut self, app: &str, mut grant: V) -> Result<()> {
+        if let Some(fields) = grant.as_object_mut() {
+            fields.remove("transient");
+        }
         self.db.execute(
             "INSERT OR REPLACE INTO grants(app,data) VALUES(?,?)",
             params![app, grant.to_string()],
@@ -1671,6 +1682,26 @@ mod tests {
         )?;
         assert_eq!(probe_none["localAccess"], "none");
         assert_eq!(probe_none["identity"]["contentChanged"], true);
+        let before: i64 = st
+            .db
+            .query_row("SELECT count(*) FROM grants", [], |r| r.get(0))?;
+        for conn in ["changed-a", "changed-b"] {
+            st.request(
+                conn,
+                "test",
+                &json!({"op":"session.open","origin":origin,"doc":conn}),
+            )?;
+            assert_eq!(st.sessions[conn]["localAccess"], "none");
+        }
+        st.close("changed-a");
+        let changed = format!("test|{}", probe_none["grantOrigin"].as_str().unwrap());
+        assert_eq!(st.grants[&changed]["transient"], true);
+        st.close("changed-b");
+        assert!(!st.grants.contains_key(&changed));
+        let after: i64 = st
+            .db
+            .query_row("SELECT count(*) FROM grants", [], |r| r.get(0))?;
+        assert_eq!(before, after);
 
         // Switch v2 to global, then modify file to v3 -> automatically downgrades back to sandbox!
         st.request(

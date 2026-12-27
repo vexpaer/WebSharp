@@ -768,3 +768,44 @@ test("overlapping audit controls acknowledge the correct storage snapshot", asyn
     assert.deepEqual(disk.auditLog.map(e => e.site), expected);
   }
 });
+
+test("manager reload requires a live Windows host handshake on a private port", async () => {
+  const { watchManager } = await import("../packages/extension/manager.ts");
+  const previous = globalThis.chrome;
+  let os = "linux", connections = 0, reloads = 0, message, closed;
+  const posted = [];
+  globalThis.chrome = { runtime: {
+    getPlatformInfo: async () => ({os}),
+    getManifest: () => ({version:"1.2.3"}),
+    reload: () => reloads++,
+    connectNative: () => {
+      connections++;
+      return {
+        postMessage: value => posted.push(value),
+        onMessage: {addListener: fn => { message = fn; }},
+        onDisconnect: {addListener: fn => { closed = fn; }},
+      };
+    },
+  }};
+  try {
+    await watchManager();
+    assert.equal(connections, 0);
+    os = "win";
+    await Promise.all([watchManager(), watchManager()]);
+    assert.equal(connections, 1);
+    assert.deepEqual(posted, [{op:"manager.watch",version:"1.2.3"}]);
+    message({op:"manager.reload"});
+    assert.equal(reloads, 0);
+    message({op:"manager.ready"});
+    message({op:"manager.reload"});
+    message({op:"manager.reload"});
+    assert.equal(reloads, 1);
+    closed();
+    message({op:"manager.ready"});
+    message({op:"manager.reload"});
+    assert.equal(reloads, 1);
+  } finally {
+    if (previous === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previous;
+  }
+});

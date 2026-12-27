@@ -116,6 +116,7 @@ impl Site {
             .iter()
             .filter(|(key, g)| {
                 key.starts_with(prefix)
+                    && !flag(g, "transient")
                     && g["lastOrigin"] == self.location
                     && local_key(&key[prefix.len()..])
             })
@@ -133,6 +134,7 @@ impl Site {
             .iter()
             .filter(|(key, g)| {
                 key.starts_with(prefix)
+                    && !flag(g, "transient")
                     && g["lastOrigin"] == self.location
                     && g["identity"]["mode"] == "unsigned"
             })

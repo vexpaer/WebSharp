@@ -1,3 +1,5 @@
+import { PopupOpacity } from "./components/popup-opacity";
+import { OverviewBoard } from "./components/overview";
 import { readAuditEntries } from "./audit";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -32,6 +34,7 @@ import { AuditPanel, auditSourceMeta } from "./components/audit-panel";
 import { resolveLocalAccessView } from "./components/local-access";
 import {
   Permissions,
+  managedSites,
   localAccessLabel,
   running,
   siteLabel,
@@ -44,6 +47,7 @@ import {
   REPO_RELEASES_URL,
   SEEDS,
   channelLabel,
+  channelHint,
   compareSemver,
   defaultPopupLayout,
   type AuditEntry,
@@ -301,16 +305,7 @@ export function DashboardApp({
       Math.max(1, Number(metrics.memory.totalBytes))
     : null;
 
-  const allSites = useMemo(() => {
-    if (!status) return [];
-    return Array.from(
-      new Set([
-        ...status.origins,
-        ...status.grants.map((g) => g.origin),
-        ...status.jobs.filter(running).map((j) => j.origin),
-      ]),
-    ).sort();
-  }, [status]);
+  const allSites = useMemo(() => status ? managedSites(status) : [], [status]);
 
   const controls: Controls | undefined = status
     ? {
@@ -580,23 +575,12 @@ export function DashboardApp({
 
         {/* PAGE 1: OVERVIEW */}
         {tab === "Overview" && (
-          <div className="ws-page-wrap">
-            <div className="ws-page-head">
-              <h1 className="ws-page-title">{t("Overview", "概览")}</h1>
-              <div className="ws-page-actions">
-                <button
-                  type="button"
-                  className="ws-btn soft sm"
-                  onClick={refresh}
-                >
-                  <RefreshCw size={14} />
-                  {t("Refresh", "刷新")}
-                </button>
-              </div>
-            </div>
-
-            {/* Hero Card + Version Status Place #1 */}
-            <section className="ws-card ws-hero-card">
+          <OverviewBoard t={t} notice={offlineCard}
+            refresh={<button type="button" className="ws-btn soft sm" onClick={refresh}>
+              <RefreshCw size={14} />{t("Refresh", "刷新")}
+            </button>}
+            modules={{
+              status: <>
               <div className="ws-hero-left">
                 <M3StatusBadge
                   kind={status ? "ok" : offline ? "off" : "idle"}
@@ -667,12 +651,8 @@ export function DashboardApp({
                   />
                 </div>
               </div>
-            </section>
-
-            {offlineCard}
-
-            {/* 270° Radial Arc Gauges */}
-            <section className="ws-card">
+              </>,
+              resources: <>
               <div className="ws-sec-head">
                 <span className="ws-sec-title">
                   {t("Local resources", "本机资源")}
@@ -715,11 +695,8 @@ export function DashboardApp({
                   dark={dark}
                 />
               </div>
-            </section>
-
-            <div className="ws-two-col">
-              {/* Active & Saved Sites */}
-              <section className="ws-card">
+              </>,
+              sites: <>
                 <div className="ws-sec-head">
                   <span className="ws-sec-title">
                     {t("Sites", "网站状态")}
@@ -773,10 +750,8 @@ export function DashboardApp({
                     </div>
                   )}
                 </div>
-              </section>
-
-              {/* Recent Audit Activity */}
-              <section className="ws-card">
+              </>,
+              activity: <>
                 <div className="ws-sec-head">
                   <span className="ws-sec-title">
                     {t("Recent activity", "最近操作")}
@@ -816,9 +791,27 @@ export function DashboardApp({
                     </div>
                   )}
                 </div>
-              </section>
-            </div>
-          </div>
+              </>,
+              processes: <>
+                <div className="ws-sec-head">
+                  <span className="ws-sec-title"><Terminal size={16}/>{t("Running processes", "运行中的进程")}</span>
+                  <button className="ws-btn ghost xs" onClick={() => setTab("Processes")}>{t("Monitor", "监控")}<ArrowUpRight size={13}/></button>
+                </div>
+                {activeJobs.slice(0, 5).map(job => <div className="ws-row-item" key={job.id}>
+                  <span className="ws-row-title">{job.executable}</span><span className="ws-pill">PID {job.pid}</span>
+                </div>)}
+                {!activeJobs.length && <div className="ws-empty-box">{t("No running processes", "没有运行中的进程")}</div>}
+              </>,
+              workspace: <>
+                <div className="ws-sec-head">
+                  <span className="ws-sec-title"><Folder size={16}/>{t("Workspace", "工作区")}</span>
+                  <button className="ws-btn ghost xs" onClick={() => setTab("Sandbox")}>{t("Manage", "管理")}<ArrowUpRight size={13}/></button>
+                </div>
+                <div className="ws-path-box ws-mono">{workspacePrefPath || defaultPlatformWorkspace}</div>
+                <span className="ws-muted-sm">{t("Selected items", "已选择的项目")} · {status?.selections.length ?? 0}</span>
+              </>,
+            }}
+          />
         )}
 
         {/* PAGE 2: SITES & PERMISSIONS */}
@@ -1135,6 +1128,7 @@ export function DashboardApp({
                           (channel) => (
                             <button
                               key={channel}
+                              title={channelHint(channel, lang)}
                               type="button"
                               className="ws-btn soft xs"
                               onClick={() =>
@@ -1214,6 +1208,7 @@ export function DashboardApp({
                       <X size={14} />
                     </button>
                   </div>
+                  <p className="ws-muted-sm">{channelHint(logs.channel, lang)}</p>
                   <pre className="ws-console-pre">
                     {logs.text || t("(empty output)", "（无输出内容）")}
                   </pre>
@@ -1255,6 +1250,7 @@ export function DashboardApp({
                   {t("Synced with Popup", "弹窗与详细页面实时同步")}
                 </span>
               </div>
+              <PopupOpacity value={appearance.popupOpacity} update={updateAppearance} t={t} />
               <div className="ws-style-cards">
                 {(
                   [

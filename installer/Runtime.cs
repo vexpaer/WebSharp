@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.IO.Pipes;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -16,7 +17,7 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.9";
+    internal const string Version = "0.1.10";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
@@ -24,8 +25,8 @@ internal sealed class Runtime {
     internal const string ReleasesLatestApi = "https://api.github.com/repos/vexpaer/WebSharp/releases/latest";
     internal const string ReleasesLatestPage = "https://github.com/vexpaer/WebSharp/releases/latest";
 
-    internal static readonly string[] Browsers = { "Edge", "Firefox", "Opera", "Chrome" };
-    internal static readonly string[] DisplayOrder = { "Firefox", "Edge", "Chrome", "Opera" };
+    internal static readonly string[] Browsers = { "Firefox", "Edge", "Chrome", "Brave", "Vivaldi", "Opera", "Chromium" };
+    static bool UsesChromeBridge(string browser) { return browser != "Edge" && browser != "Firefox"; }
 
     static readonly bool IsZh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
     static string L(string zh, string en) { return IsZh ? zh : en; }
@@ -96,12 +97,16 @@ internal sealed class Runtime {
         else if (browser == "Firefox") { exeName = "firefox.exe"; relDir = @"Mozilla Firefox"; }
         else if (browser == "Opera") { exeName = "opera.exe"; relDir = @"Opera"; }
         else if (browser == "Chrome") { exeName = "chrome.exe"; relDir = @"Google\Chrome\Application"; }
+        else if (browser == "Brave") { exeName = "brave.exe"; relDir = @"BraveSoftware\Brave-Browser\Application"; }
+        else if (browser == "Vivaldi") { exeName = "vivaldi.exe"; relDir = @"Vivaldi\Application"; }
+        else if (browser == "Chromium") { exeName = "chrome.exe"; relDir = @"Chromium\Application"; }
         else return null;
 
         var appPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exeName;
         foreach (string prefix in new[] { "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE" }) {
             var file = (Registry.GetValue(prefix + @"\" + appPath, "", null) as string ?? "").Trim('"');
-            if (File.Exists(file)) return file;
+            if (File.Exists(file) && (exeName != "chrome.exe" ||
+                (file.IndexOf(@"\Chromium\", StringComparison.OrdinalIgnoreCase) >= 0) == (browser == "Chromium"))) return file;
         }
         foreach (string basePath in new[] {
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -129,7 +134,7 @@ internal sealed class Runtime {
     internal static string StoreUrl(string browser) {
         if (browser == "Firefox") return "https://addons.mozilla.org/firefox/search/?q=WebSharp";
         if (browser == "Edge") return "https://microsoftedge.microsoft.com/addons/search/WebSharp";
-        if (browser == "Chrome") return "https://chromewebstore.google.com/search/WebSharp";
+        if (UsesChromeBridge(browser)) return "https://chromewebstore.google.com/search/WebSharp";
         return ReleasesLatestPage;
     }
 
@@ -201,10 +206,10 @@ internal sealed class Runtime {
         return String.IsNullOrEmpty(s) ? fallback : s;
     }
 
-    static HashSet<string> ReadBrowsers(Map map) {
+    static HashSet<string> ReadBrowsers(Map map, string field = "browsers") {
         var set = new HashSet<string>();
-        if (map != null && map.ContainsKey("browsers") && map["browsers"] is System.Collections.IEnumerable) {
-            foreach (var item in (System.Collections.IEnumerable)map["browsers"]) {
+        if (map != null && map.ContainsKey(field) && map[field] is System.Collections.IEnumerable) {
+            foreach (var item in (System.Collections.IEnumerable)map[field]) {
                 var s = item as string;
                 if (!String.IsNullOrEmpty(s) && Browsers.Contains(s)) set.Add(s);
             }
@@ -407,16 +412,13 @@ internal sealed class Runtime {
 
     internal void InstallAll(bool loginAutoStart, bool idleSleep) {
         var detected = Browsers.Where(b => FindBrowserExe(b) != null).ToList();
-        if (detected.Count == 0) {
-            detected.Add("Firefox");
-            detected.Add("Edge");
-            detected.Add("Chrome");
-        }
+        foreach (var manual in ReadBrowsers(ReadConfigOrNull(), "manualBrowsers"))
+            if (!detected.Contains(manual)) detected.Add(manual);
         InstallCore(detected.ToArray(), loginAutoStart, idleSleep, false);
     }
 
     void InstallCore(string[] selected, bool? loginAutoStartOpt, bool? idleSleepOpt, bool unionExisting) {
-        if (selected == null || selected.Length == 0 || selected.Except(Browsers).Any())
+        if (selected == null || (unionExisting && selected.Length == 0) || selected.Except(Browsers).Any())
             throw new ArgumentException(L("请选择浏览器", "Please select at least one browser."));
         Guard(root);
         var acl = new DirectorySecurity();
@@ -442,7 +444,7 @@ internal sealed class Runtime {
         Registrations.Clear();
         if (all.Contains("Edge")) PrepareRegistration(@"Microsoft\Edge", Config("edge"));
         if (all.Contains("Firefox")) PrepareRegistration("Mozilla", Config(Name));
-        if (all.Contains("Opera") || all.Contains("Chrome")) PrepareRegistration(@"Google\Chrome", Config("chromium"));
+        if (all.Any(UsesChromeBridge)) PrepareRegistration(@"Google\Chrome", Config("chromium"));
 
         var ids = new Dictionary<string, string>();
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
@@ -480,6 +482,9 @@ internal sealed class Runtime {
                 }
                 if (!File.Exists(Path.Combine(dest, "manifest.json"))) throw new IOException(L("扩展包不完整", "Extension package is incomplete."));
             }
+            if (File.Exists(Bin("websharp-host")) &&
+                !File.ReadAllBytes(Bin("websharp-host")).SequenceEqual(Bytes(zip.GetEntry("bin/websharp-host.exe"))))
+                LiveBrowsers(config, null, true);
             foreach (var exe in new[] { "supervisor", "websharp-host", "websharp" })
                 Save(Bin(exe), Bytes(zip.GetEntry("bin/" + exe + ".exe")));
             var obsoleteBackend = Bin("websharp-backend");
@@ -531,6 +536,10 @@ internal sealed class Runtime {
 
         var all = ReadBrowsers(config);
         if (enabled) all.Add(browser); else all.Remove(browser);
+        var manual = ReadBrowsers(config, "manualBrowsers");
+        if (!enabled) manual.Remove(browser);
+        else if (FindBrowserExe(browser) == null) manual.Add(browser);
+        config["manualBrowsers"] = manual.ToArray();
 
         var ids = new Dictionary<string, string>();
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
@@ -575,11 +584,9 @@ internal sealed class Runtime {
             RemoveHostRegistration("Mozilla", Config(Name));
         }
 
-        if (all.Contains("Chrome") || all.Contains("Opera")) {
+        if (all.Any(UsesChromeBridge)) {
             PrepareRegistration(@"Google\Chrome", Config("chromium"));
-            var origins = new List<string>();
-            if (ids.ContainsKey("Chrome")) origins.Add(ids["Chrome"]);
-            if (ids.ContainsKey("Opera")) origins.Add(ids["Opera"]);
+            var origins = ids.Where(x => UsesChromeBridge(x.Key)).Select(x => x.Value);
             var host = new Map {
                 { "name", Name }, { "description", "Web# Native Host" }, { "type", "stdio" },
                 { "path", Bin("websharp-host") }, { "allowed_origins", origins.ToArray() }
@@ -594,6 +601,7 @@ internal sealed class Runtime {
         config["opera"] = all.Contains("Opera");
         config["firefox"] = all.Contains("Firefox");
         SaveJson(Config("install"), config);
+        if (!enabled) LiveBrowsers(config, null, true, browser);
 
         if (!sandbox) {
             foreach (var pair in Registrations)
@@ -603,7 +611,7 @@ internal sealed class Runtime {
 
     internal void BridgeAllDetected() {
         var detected = Browsers.Where(b => FindBrowserExe(b) != null).ToList();
-        if (detected.Count == 0) detected.AddRange(Browsers);
+
         foreach (var b in detected) SetBrowserBridge(b, true);
     }
 
@@ -719,6 +727,7 @@ internal sealed class Runtime {
         }
 
         if (File.Exists(Bin("supervisor")) || IsSupervisorRunning()) StopSupervisor(true);
+        LiveBrowsers(ReadConfigOrNull(), null, true);
         ApplyLoginAutoStartRegistry(false);
         RemoveHostRegistration(@"Microsoft\Edge", Config("edge"));
         RemoveHostRegistration(@"Google\Chrome", Config("chromium"));
@@ -1017,6 +1026,9 @@ internal sealed class Runtime {
             userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Edge\User Data");
         } else if (browser == "Chrome") {
             userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\User Data");
+        } else if (browser == "Brave" || browser == "Vivaldi" || browser == "Chromium") {
+            string dir = browser == "Brave" ? @"BraveSoftware\Brave-Browser" : browser;
+            userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), dir, "User Data");
         } else if (browser == "Opera") {
             userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Opera Software\Opera Stable");
         } else {
@@ -1031,11 +1043,9 @@ internal sealed class Runtime {
         }
         try {
             foreach (var dir in Directory.GetDirectories(userData)) {
-                string name = Path.GetFileName(dir);
-                if (String.Equals(name, "Default", StringComparison.OrdinalIgnoreCase) ||
-                    name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase)) {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0 &&
+                    (File.Exists(Path.Combine(dir, "Preferences")) || File.Exists(Path.Combine(dir, "Secure Preferences"))))
                     profileDirs.Add(dir);
-                }
             }
         } catch { }
         foreach (var dir in profileDirs) {
@@ -1066,14 +1076,19 @@ internal sealed class Runtime {
                 var entry = kv.Value as Map;
                 if (entry == null) continue;
                 var manifest = entry.ContainsKey("manifest") ? entry["manifest"] as Map : null;
-                if (manifest == null) continue;
+                // Chromium can omit the manifest for unpacked extensions.
+                bool expected = String.Equals(kv.Key, expectedId, StringComparison.OrdinalIgnoreCase);
+                if (!expected && manifest == null) continue;
                 int state = ReadInt(entry, "state", 1);
                 int location = ReadInt(entry, "location", 0);
-                string ver = ReadString(manifest, "version", "");
-                bool enabled = state == 1;
+                string ver = manifest == null ? "" : ReadString(manifest, "version", "");
+                var reasons = entry.ContainsKey("disable_reasons") ? entry["disable_reasons"] : null;
+                var flags = reasons as System.Collections.IEnumerable;
+                bool disabled = flags != null ? flags.Cast<object>().Any() : ReadInt(entry, "disable_reasons", 0) != 0;
+                bool enabled = state == 1 && !disabled;
                 bool unpacked = location == 4;
 
-                if (String.Equals(kv.Key, expectedId, StringComparison.OrdinalIgnoreCase)) {
+                if (expected) {
                     if (!hasExpected || (enabled && !expEnabled) || (enabled && ver == targetVersion)) {
                         hasExpected = true;
                         expVer = ver;
@@ -1094,6 +1109,8 @@ internal sealed class Runtime {
             result["extVersion"] = expVer;
             if (!expEnabled) {
                 result["extStatus"] = "disabled";
+            } else if (String.IsNullOrEmpty(expVer)) {
+                result["extStatus"] = "installed";
             } else if (!String.IsNullOrEmpty(targetVersion) && expVer == targetVersion) {
                 result["extStatus"] = "ok";
             } else if (expUnpacked && !String.IsNullOrEmpty(stagedVersion) && stagedVersion == targetVersion && expVer != targetVersion) {
@@ -1110,6 +1127,99 @@ internal sealed class Runtime {
         }
         result["extStatus"] = "not_installed";
         return result;
+    }
+
+    // One local named pipe per connected extension profile. Use the install's
+    // random pipe namespace and only inspect our own native host processes.
+    Dictionary<string, string> LiveBrowsers(Map cfg, string reload = null, bool detach = false, string only = null) {
+        var live = new Dictionary<string, string>();
+        var pipe = ReadString(cfg, "pipe", "");
+        if (!pipe.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)) return live;
+        var ids = GetExpectedBrowserIds();
+        foreach (var proc in Process.GetProcessesByName("websharp-host")) {
+            using (proc) {
+                try {
+                    if (!String.Equals(proc.MainModule.FileName, Bin("websharp-host"), StringComparison.OrdinalIgnoreCase)) continue;
+                    using (var client = new NamedPipeClientStream(".", pipe.Substring(@"\\.\pipe\".Length) + "-extension-" + proc.Id,
+                        PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous)) {
+                        client.Connect(15);
+                        var data = new byte[80];
+                        int count = 0;
+                        while (count < data.Length) {
+                            var read = client.ReadAsync(data, count, data.Length - count);
+                            if (!read.Wait(300) || read.Result == 0) break;
+                            count += read.Result;
+                            if (data[count - 1] == 10) break;
+                        }
+                        if (count == 0 || data[count - 1] != 10) continue;
+                        var parts = Encoding.ASCII.GetString(data, 0, count - 1).Split(' ');
+                        if (parts.Length != 2 || parts[1].Length > 32 || !parts[1].All(ch => Char.IsDigit(ch) || ch == '.')) continue;
+                        string browser = parts[0] == Gecko ? "Firefox" : ids.FirstOrDefault(x => x.Value == parts[0]).Key;
+                        if (browser == null || (only != null && browser != only)) continue;
+                        client.WriteByte((byte)(detach ? 'X' : browser == reload ? 'R' : '?'));
+                        client.Flush();
+                        live[browser] = parts[1];
+                    }
+                    if (detach) proc.WaitForExit(1200);
+                } catch (Exception ex) {
+                    if (!(ex is IOException || ex is TimeoutException || ex is InvalidOperationException ||
+                        ex is UnauthorizedAccessException || ex is System.ComponentModel.Win32Exception ||
+                        ex is AggregateException)) throw;
+                }
+            }
+        }
+        return live;
+    }
+
+    internal bool ReloadBrowser(string browser) {
+        var cfg = ReadConfigOrNull();
+        return ReadBrowsers(cfg).Contains(browser) && LiveBrowsers(cfg, browser).ContainsKey(browser);
+    }
+
+    internal Map BrowserSnapshot() {
+        var cfg = ReadConfigOrNull();
+        return new Map { { "browsers", BrowserRows(cfg, IsInstalled, ReadString(cfg, "version", Version)) } };
+    }
+
+    List<Map> BrowserRows(Map cfg, bool installed, string targetExtVersion) {
+        var live = installed ? LiveBrowsers(cfg) : new Dictionary<string, string>();
+        var manual = ReadBrowsers(cfg, "manualBrowsers");
+        var bridgedSet = ReadBrowsers(cfg);
+        var browsers = new List<Map>();
+        foreach (var b in Browsers) {
+            bool regOk = bridgedSet.Contains(b);
+            if (installed && !sandbox && regOk) {
+                string vendor = b == "Edge" ? @"Microsoft\Edge" : (b == "Firefox" ? "Mozilla" : @"Google\Chrome");
+                try {
+                    using (var k = Registry.CurrentUser.OpenSubKey(HostRegistryKey(vendor))) {
+                        regOk = k != null && !String.IsNullOrEmpty(k.GetValue("") as string);
+                    }
+                } catch { }
+            }
+            string version;
+            bool online = live.TryGetValue(b, out version);
+            bool detected = online || FindBrowserExe(b) != null;
+            var extInfo = detected || manual.Contains(b) ? InspectBrowserExtension(b, targetExtVersion) : new Map {
+                { "extStatus", "unknown" }, { "extVersion", "" }, { "stagedVersion", "" }
+            };
+            if (online) {
+                extInfo["extVersion"] = version;
+                extInfo["extStatus"] = version == targetExtVersion ? "ok" :
+                    ((string)extInfo["stagedVersion"] == targetExtVersion ? "reload_needed" : "outdated");
+            }
+            browsers.Add(new Map {
+                { "id", b },
+                { "name", b },
+                { "detected", detected },
+                { "manual", manual.Contains(b) },
+                { "online", online },
+                { "bridged", installed && regOk },
+                { "extStatus", extInfo["extStatus"] },
+                { "extVersion", extInfo["extVersion"] },
+                { "stagedVersion", extInfo["stagedVersion"] }
+            });
+        }
+        return browsers;
     }
 
     internal Map GetStatusSnapshot(bool dark) {
@@ -1152,29 +1262,7 @@ internal sealed class Runtime {
         bool needsRepair = corrupted || (installed && (!binariesMatch || (running && !healthy)));
 
         string targetExtVersion = !String.IsNullOrEmpty(reportedVersion) ? reportedVersion : Version;
-        var bridgedSet = ReadBrowsers(cfg);
-        var browsers = new List<Map>();
-        foreach (var b in DisplayOrder) {
-            bool regOk = bridgedSet.Contains(b);
-            if (installed && !sandbox && regOk) {
-                string vendor = b == "Edge" ? @"Microsoft\Edge" : (b == "Firefox" ? "Mozilla" : @"Google\Chrome");
-                try {
-                    using (var k = Registry.CurrentUser.OpenSubKey(HostRegistryKey(vendor))) {
-                        regOk = k != null && !String.IsNullOrEmpty(k.GetValue("") as string);
-                    }
-                } catch { }
-            }
-            var extInfo = InspectBrowserExtension(b, targetExtVersion);
-            browsers.Add(new Map {
-                { "id", b },
-                { "name", b },
-                { "detected", FindBrowserExe(b) != null },
-                { "bridged", installed && regOk },
-                { "extStatus", extInfo["extStatus"] },
-                { "extVersion", extInfo["extVersion"] },
-                { "stagedVersion", extInfo["stagedVersion"] }
-            });
-        }
+        var browsers = BrowserRows(cfg, installed, targetExtVersion);
         return new Map {
             { "platform", "windows" },
             { "dark", dark },

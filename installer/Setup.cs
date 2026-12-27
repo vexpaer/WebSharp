@@ -41,6 +41,7 @@ internal class Setup : Form {
     WebView2Host webView;
     bool webViewActive;
     bool busy;
+    bool polling;
     bool fallbackBuilt;
     string latestVersion = "";
     string releaseUrl = "";
@@ -203,9 +204,27 @@ internal class Setup : Form {
         string action = GetString(msg, "action");
         if (String.IsNullOrEmpty(action)) return;
 
-        if (action == "ready" || action == "poll") {
-            var snap = await Task.Run(() => BuildSnapshot());
-            SendReply(id, true, null, null, snap);
+        if (action == "ready" || action == "poll" || action == "pollBrowsers") {
+            if (busy || polling) { SendReply(id, true, null, null, null); return; }
+            polling = true;
+            try {
+                var snap = await Task.Run(() => action == "pollBrowsers" ? runtime.BrowserSnapshot() : BuildSnapshot());
+                SendReply(id, true, null, null, busy ? null : snap);
+            } catch (Exception ex) {
+                SendReply(id, false, null, ex.Message, null);
+            } finally { polling = false; }
+            return;
+        }
+        if ((action == "openLocalExt" || action == "openStore" || action == "reloadBrowser" ||
+             action == "setBrowser") && !Runtime.Browsers.Contains(GetString(msg, "browser"))) {
+            SendReply(id, false, null, "Unknown browser", null);
+            return;
+        }
+        if (action == "openGuide") {
+            OpenUrl(GetString(msg, "engine") == "firefox"
+                ? "https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/"
+                : "https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked");
+            SendReply(id, true, null, null, null);
             return;
         }
         if (action == "openRelease") {
@@ -283,6 +302,14 @@ internal class Setup : Form {
             } else if (action == "uninstall") {
                 bool keepGrants = GetBool(msg, "keepGrants", true);
                 await Task.Run(() => runtime.Uninstall(keepGrants));
+            } else if (action == "reloadBrowser") {
+                string browser = GetString(msg, "browser");
+                if (await Task.Run(() => runtime.ReloadBrowser(browser)))
+                    okMessage = L("已请求插件重载。请刷新使用中的网页。", "Reload requested. Refresh pages using Web#.");
+                else {
+                    OpenExtensionsPage(browser);
+                    errMessage = L("插件未连接。请在扩展管理页启用或手动重载一次。", "Not connected. Enable or reload Web# in the extensions page first.");
+                }
             } else if (action == "setBrowser") {
                 string browser = GetString(msg, "browser");
                 bool enabled = GetBool(msg, "enabled", true);
@@ -410,7 +437,8 @@ internal class Setup : Form {
         Controls.Add(fbUninstall);
 
         int y = 180;
-        foreach (string b in Runtime.DisplayOrder) {
+        AutoScroll = true;
+        foreach (string b in Runtime.Browsers.Where(name => Runtime.FindBrowserExe(name) != null)) {
             string browser = b;
             var cb = new CheckBox {
                 Text = "  " + browser,
@@ -427,9 +455,25 @@ internal class Setup : Form {
             var extBtn = MakeFallbackButton(L("打开插件管理页面", "Open Extensions Page"), 280, y - 2, 180, false, (s, e) => OpenExtensionsPage(browser));
             extBtn.Height = 32;
             Controls.Add(extBtn);
+            var reload = MakeFallbackButton(L("重新加载", "Reload"), 478, y - 2, 140, false,
+                (s, e) => { if (!runtime.ReloadBrowser(browser)) OpenExtensionsPage(browser); });
+            reload.Height = 32;
+            Controls.Add(reload);
             y += 46;
         }
+        Controls.Add(MakeFallbackButton(L("其他 Chromium 浏览器", "Other Chromium browsers"), 36, y, 220, false,
+            (s, e) => HandleFallbackBrowser("Chromium")));
+        Controls.Add(MakeFallbackButton(L("其他 Firefox 浏览器", "Other Firefox browsers"), 280, y, 220, false,
+            (s, e) => HandleFallbackBrowser("Firefox")));
         RefreshFallbackUi();
+    }
+
+    void HandleFallbackBrowser(string browser) {
+        try {
+            runtime.SetBrowserBridge(browser, true);
+            HandleOpenLocalExtension("", browser);
+            RefreshFallbackUi();
+        } catch (Exception ex) { MessageBox.Show(this, ex.Message); }
     }
 
     Button MakeFallbackButton(string text, int x, int y, int w, bool primary, EventHandler click) {

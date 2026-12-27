@@ -1,3 +1,5 @@
+import { PopupOpacity } from "./components/popup-opacity";
+import { popupOpacity, type UiAppearance } from "./theme";
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid,
@@ -317,6 +319,8 @@ function isRowRect(item: PopupGridItem, r: Rect) {
 }
 
 export type PopupAppProps = {
+  opacity: number;
+  updateAppearance: (patch: Partial<UiAppearance>) => void;
   status?: Status;
   offline: string;
   origin: string;
@@ -335,6 +339,8 @@ export type PopupAppProps = {
 };
 
 export function PopupApp({
+  opacity,
+  updateAppearance,
   status,
   offline,
   origin,
@@ -459,7 +465,7 @@ export function PopupApp({
     });
   };
 
-  const activeOrigin = effectiveOrigin || origin;
+  const activeOrigin = effectiveOrigin;
   const grant = status?.grants.find((g) => g.origin === activeOrigin);
   const accessView = resolveLocalAccessView(status, activeOrigin, activeDoc);
   const localAccess = accessView.effective;
@@ -480,7 +486,9 @@ export function PopupApp({
     ? status
       ? siteLabel(activeOrigin, status)
       : displaySite(activeOrigin).replace(/^https?:\/\//, "")
-    : t("No active website", "当前无管理网页");
+    : origin.startsWith("file:")
+      ? t("No runtime request", "此页面未请求运行时")
+      : t("No active website", "当前无管理网页");
 
   // Grid geometry
   const canvasW = layout.width - 24;
@@ -975,7 +983,7 @@ export function PopupApp({
 
     if (item.type === "status") {
       const isOff = !status && !!offline;
-      const isIdle = !!status && !tabDetected && !grant && !!activeOrigin;
+      const isIdle = !!status && !tabDetected && !grant && !!origin;
       const kind: "ok" | "idle" | "off" = isOff
         ? "off"
         : isIdle
@@ -1071,6 +1079,9 @@ export function PopupApp({
         </div>
       );
     }
+
+    if ((item.type === "sandbox" || item.type === "permissions") && !activeOrigin && origin.startsWith("file:"))
+      return <div className="ws-tile-empty">{t("No runtime request", "未请求运行时")}</div>;
 
     if (item.type === "sandbox") {
       const isGlob = localAccess === "global";
@@ -1611,7 +1622,7 @@ export function PopupApp({
   return (
     <main
       className="popup ws-popup-shell"
-      style={{ width: layout.width, height: layout.height }}
+      style={{ width: layout.width, height: layout.height, "--popup-alpha": popupOpacity(opacity) / 100 } as React.CSSProperties}
     >
       <GlassWallpaper scoped />
 
@@ -1745,7 +1756,7 @@ export function PopupApp({
             }
 
             const isOff = !status && !!offline;
-            const isIdle = !!status && !tabDetected && !grant && !!activeOrigin;
+            const isIdle = !!status && !tabDetected && !grant && !!origin;
             const typeCls =
               item.type === "status"
                 ? `tile-status ${isOff ? "is-off" : isIdle ? "is-idle" : ""}`
@@ -2359,6 +2370,7 @@ export function PopupApp({
               />
             </div>
 
+            <PopupOpacity value={opacity} update={updateAppearance} t={t} />
             <div className="ws-opt-box">
               <span className="ws-opt-label">{t("Columns", "横向列数")}</span>
               <div className="ws-seg full">

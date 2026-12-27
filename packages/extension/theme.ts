@@ -7,6 +7,7 @@ export type UiAppearance = {
   theme: ThemeMode;
   seed: SeedColor;
   customAccent: string;
+  popupOpacity: number;
   lang: "zh" | "en";
 };
 
@@ -339,6 +340,7 @@ export function defaultAppearance(): UiAppearance {
     theme: "normal",
     seed: "indigo",
     customAccent: "",
+    popupOpacity: 96,
     lang: navigator.language.startsWith("zh") ? "zh" : "en",
   };
 }
@@ -500,12 +502,20 @@ export async function fetchLatestRelease(): Promise<UpdateCheckState> {
 }
 
 export function channelLabel(ch: string, lang: "zh" | "en"): string {
-  if (lang === "en") {
-    if (ch === "pty") return "PTY";
-    return ch;
-  }
-  if (ch === "pty") return "交互终端";
-  if (ch === "stdout") return "标准输出";
-  if (ch === "stderr") return "错误输出";
+  const zh = lang === "zh";
+  if (ch === "pty") return zh ? "终端记录" : "Terminal";
+  if (ch === "stdout") return zh ? "程序输出" : "Output";
+  if (ch === "stderr") return zh ? "诊断信息" : "Diagnostics";
   return ch;
+}
+
+export function channelHint(ch: string, lang: "zh" | "en") {
+  const zh = lang === "zh";
+  if (ch === "pty") return zh ? "PTY 记录交互终端中显示的内容，普通输出和诊断信息会混在一起。" : "PTY shows the interactive terminal, including both output and diagnostics.";
+  if (ch === "stdout") return zh ? "stdout 是程序的标准输出，通常包含命令结果或程序打印的内容。" : "Standard output (stdout) usually contains results or text printed by the program.";
+  return zh ? "stderr 是程序的诊断通道，也可能包含进度和警告。判断程序是否失败可查看退出码。" : "Standard error (stderr) may contain progress, warnings or errors. Check the exit code for failure.";
+}
+
+export function popupOpacity(value: number) {
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 96;
 }

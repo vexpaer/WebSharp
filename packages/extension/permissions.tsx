@@ -45,6 +45,7 @@ export type Grant = {
   localAccess?: LocalAccess;
   identity?: AppIdentity;
   lastOrigin?: string;
+  transient?: boolean;
   rules?: Record<
     string,
     {
@@ -105,6 +106,15 @@ export const LOCAL_SCOPED_CATEGORIES: Category[] = [
   "terminal",
   "programs",
 ];
+
+// A selected URL is a draft. Only runtime state belongs in the site lists.
+export function managedSites(status: Status) {
+  return Array.from(new Set([
+    ...status.origins,
+    ...status.grants.filter(g => !g.transient).map(g => g.origin),
+    ...status.jobs.filter(running).map(j => j.origin),
+  ])).sort();
+}
 
 export function siteLabels({
   grants,
@@ -519,7 +529,9 @@ export function SitePermissions(props: Controls & { origin: string }) {
                 <span>
                   {status.origins.includes(origin)
                     ? t("Connected", "已连接")
-                    : t("Saved site", "已保存")}
+                    : grant && !grant.transient
+                      ? t("Saved site", "已保存")
+                      : t("Not saved", "尚未保存")}
                 </span>
                 {identityBadge && <span>· {identityBadge}</span>}
               </div>
@@ -760,28 +772,16 @@ export function SitePermissions(props: Controls & { origin: string }) {
 export function Permissions(props: Controls & { initial: string }) {
   const { t, status, initial } = props;
   const [site, choose] = useState(initial);
+  const [draft, setDraft] = useState("");
   const [group, pick] = useState<PermissionGroup>("localAccess");
   const [view, setView] = useState<"sites" | "categories">();
   const [search, find] = useState("");
-
-  const sites = Array.from(
-    new Set(
-      [
-        site,
-        ...status.origins,
-        ...status.grants.map((g) => g.origin),
-        ...status.jobs.filter(running).map((j) => j.origin),
-      ].filter(Boolean),
-    ),
-  ).sort();
-
-  const current = site || sites[0];
-
-  useEffect(() => {
-    if (!site && current) choose(current);
-  }, [site, current]);
-
+  const sites = managedSites(status);
+  const current = draft || (sites.includes(site) ? site : sites[0]);
   const byCategory = view ? view === "categories" : !current;
+  useEffect(() => {
+    if (draft && sites.includes(draft)) setDraft("");
+  }, [draft, sites]);
   const matches = sites.filter((origin) =>
     siteLabel(origin, status)
       .toLowerCase()
@@ -790,6 +790,7 @@ export function Permissions(props: Controls & { initial: string }) {
   const address = grantKey(search.trim());
   const selectSite = (origin: string) => {
     choose(origin);
+    setDraft(sites.includes(origin) ? "" : origin);
     setView("sites");
     find("");
   };
@@ -922,7 +923,7 @@ export function Permissions(props: Controls & { initial: string }) {
                       className="ws-site-item nav-item"
                       aria-pressed={current === origin}
                       aria-selected={current === origin}
-                      onClick={() => choose(origin)}
+                      onClick={() => selectSite(origin)}
                     >
                       <span className="ws-row-inline ws-min0" style={{ flex: 1 }}>
                         <span className="ws-site-ico">

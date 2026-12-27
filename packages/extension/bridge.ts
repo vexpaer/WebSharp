@@ -115,10 +115,10 @@ if (self === top && siteKey(location.href) && !scope.websharpInjected) {
     }
   });
   addEventListener("pagehide", () => {
+    if (announcedSignal || port) reportSignal("clear");
     port?.disconnect();
     port = undefined;
     selecting = undefined;
-    reportSignal("clear");
   });
 }
 export {};
