@@ -11,12 +11,7 @@ use tokio::{
 
 pub fn watch(config: &Value, extension: &str, msg: &Value) -> Result<()> {
     let version = msg["version"].as_str().unwrap_or_default();
-    ensure!(
-        !version.is_empty()
-            && version.len() <= 32
-            && version.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.'),
-        "INVALID_ARGUMENT"
-    );
+    ensure!(crate::presence::valid_version(version), "INVALID_ARGUMENT");
     let pipe = format!(
         "{}-extension-{}",
         websharp::control_endpoint(config)?,
@@ -37,6 +32,8 @@ pub fn watch(config: &Value, extension: &str, msg: &Value) -> Result<()> {
                 .reject_remote_clients(true)
                 .first_pipe_instance(true)
                 .create(pipe)?;
+            let _presence =
+                crate::presence::publish(config, extension, version, &msg["instance"], "control")?;
             websharp::send(&mut io::stdout().lock(), &json!({"op":"manager.ready"}))?;
             loop {
                 tokio::select! {

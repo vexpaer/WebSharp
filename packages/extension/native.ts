@@ -1,6 +1,6 @@
 import { protectStorage } from "./browser";
 import { protocolVersion } from "./protocol";
-import { watchManager } from "./manager";
+import { portInfo, watchManager } from "./manager";
 
 type Args = Record<string, unknown>;
 const uuid = () => crypto.randomUUID();
@@ -82,7 +82,7 @@ export function native() {
     });
   }
   const ready = credentials
-    .then((c) => send("hello", {}, c))
+    .then((c) => send("hello", {}, { ...c, ...portInfo() }))
     .then(({ result: r }) => {
       if (r.protocol !== protocolVersion) throw Error("VERSION_MISMATCH");
       void watchManager();
@@ -91,7 +91,9 @@ export function native() {
   return {
     async call(op: string, params?: unknown, meta?: Args) {
       await ready;
-      return (await send(op, params, meta)).result;
+      const reply = await send(op, params, meta);
+      if (op === "admin.status") void watchManager();
+      return reply.result;
     },
     async callWithMeta(op: string, params?: unknown, meta?: Args) {
       await ready;

@@ -13,7 +13,7 @@ test("public operations are unique and exclude private controls", () => {
   assert.equal(names.length, new Set(names).size);
   for (const spec of specs) {
     const name = spec.const;
-    assert.doesNotMatch(name, /^(?:hello$|(?:admin|grant|local)\.)/);
+    assert.doesNotMatch(name, /^(?:hello$|(?:admin|grant|local|manager)\.)/);
     assert.equal(
       spec["x-permission"] === "session",
       name.startsWith("session."),
@@ -67,6 +67,10 @@ test("platform TypeScript imports respect the SDK and extension boundaries", () 
       const target = local(
         mod?.resolvedFileName ?? resolve(dirname(file), spec),
       );
+      if (target === "packages/extension/manager.ts") {
+        assert.ok(["packages/extension/native.ts", "packages/extension/worker.ts"].includes(source),
+          source + " must not control manager connections");
+      }
       const allowed =
         target.startsWith("packages/" + layer + "/") ||
         target.startsWith("contracts/") ||

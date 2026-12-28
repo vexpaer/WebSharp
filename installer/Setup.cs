@@ -42,6 +42,8 @@ internal class Setup : Form {
     bool webViewActive;
     bool busy;
     bool polling;
+    long mutation;
+    readonly Dictionary<string, Button> fbActions = new Dictionary<string, Button>();
     bool fallbackBuilt;
 
     // Minimal native WinForms fallback controls (used only if WebView2 Runtime is absent or disabled in offscreen tests).
@@ -202,16 +204,17 @@ internal class Setup : Form {
 
         if (action == "ready" || action == "poll" || action == "pollBrowsers") {
             if (busy || polling) { SendReply(id, true, null, null, null); return; }
+            long started = mutation;
             polling = true;
             try {
                 var snap = await Task.Run(() => action == "pollBrowsers" ? runtime.BrowserSnapshot() : BuildSnapshot());
-                SendReply(id, true, null, null, busy ? null : snap);
+                SendReply(id, true, null, null, busy || mutation != started ? null : snap);
             } catch (Exception ex) {
                 SendReply(id, false, null, ex.Message, null);
             } finally { polling = false; }
             return;
         }
-        if ((action == "openLocalExt" || action == "openStore" || action == "reloadBrowser" ||
+        if ((action == "openExtensions" || action == "openLocalExt" || action == "openStore" || action == "reloadBrowser" ||
              action == "setBrowser") && !Runtime.Browsers.Contains(GetString(msg, "browser"))) {
             SendReply(id, false, null, "Unknown browser", null);
             return;
@@ -246,6 +249,12 @@ internal class Setup : Form {
             } catch (Exception ex) {
                 SendReply(id, false, null, ex.Message, null);
             }
+            return;
+        }
+        if (action == "openExtensions") {
+            var browser = GetString(msg, "browser");
+            bool opened = OpenExtensionsPage(browser);
+            SendReply(id, opened, null, opened ? null : L("请在浏览器中打开 ", "Open in the browser ") + Runtime.ExtensionsPageUrl(browser), null);
             return;
         }
         if (action == "openStore") {
@@ -289,6 +298,7 @@ internal class Setup : Form {
             SendReply(id, false, null, L("正在执行操作，请稍候。", "Another operation is in progress."), null);
             return;
         }
+        mutation++;
         busy = true;
         string okMessage = null;
         string errMessage = null;
@@ -310,13 +320,8 @@ internal class Setup : Form {
                 string browser = GetString(msg, "browser");
                 if (await Task.Run(() => runtime.ReloadBrowser(browser)))
                     okMessage = L("已请求插件重载。请刷新使用中的网页。", "Reload requested. Refresh pages using Web#.");
-                else {
-                    bool opened = OpenExtensionsPage(browser);
-                    var page = Runtime.ExtensionsPageUrl(browser);
-                    errMessage = opened
-                        ? L("插件未连接。请在扩展管理页启用或手动重载一次。", "Not connected. Enable or reload Web# in the extensions page first.")
-                        : L("请在目标浏览器打开 " + page + "，启用或重载 Web#。", "Open " + page + " in your browser to enable or reload Web#.");
-                }
+                else
+                    errMessage = L("未能向所有配置发送重载请求，请检查连接或打开扩展管理页。", "Could not request reload for all profiles. Check connections or open Extensions.");
             } else if (action == "setBrowser") {
                 string browser = GetString(msg, "browser");
                 bool enabled = GetBool(msg, "enabled", true);
@@ -341,10 +346,15 @@ internal class Setup : Form {
             }
         } catch (Exception ex) {
             errMessage = ex.Message;
+        }
+        Map finalSnap = null;
+        try {
+            finalSnap = await Task.Run(() => BuildSnapshot());
+        } catch (Exception ex) {
+            if (errMessage == null) errMessage = ex.Message;
         } finally {
             busy = false;
         }
-        var finalSnap = await Task.Run(() => BuildSnapshot());
         SendReply(id, errMessage == null, okMessage, errMessage, finalSnap);
     }
 
@@ -460,7 +470,10 @@ internal class Setup : Form {
             extBtn.Height = 32;
             Controls.Add(extBtn);
             var reload = MakeFallbackButton(L("重新加载", "Reload"), 478, y - 2, 140, false,
-                (s, e) => { if (!runtime.ReloadBrowser(browser)) OpenExtensionsPage(browser); });
+                (s, e) => {
+                    if (!runtime.ReloadBrowser(browser)) RefreshFallbackUi();
+                });
+            fbActions[browser] = reload;
             reload.Height = 32;
             Controls.Add(reload);
             y += 46;
@@ -521,6 +534,13 @@ internal class Setup : Form {
                 var match = list.FirstOrDefault(x => (string)x["id"] == (string)cb.Tag);
                 cb.Enabled = installed && !busy;
                 cb.Checked = match != null && (bool)match["bridged"];
+                fbActions[(string)cb.Tag].Enabled = cb.Enabled && cb.Checked && GetBool(match,"canReload",false);
+                string state = GetString(match,"connection");
+                cb.BackColor = state == "connected" ? Color.Honeydew : state == "mismatch" ? Color.LemonChiffon : Color.WhiteSmoke;
+                string text = state == "connected" ? L("已连接","Connected") :
+                    state == "mismatch" ? L("版本不一致","Mismatch") : state == "missing" ? L("未安装","Not installed") :
+                    state == "disconnected" ? L("已安装，未连接","Disconnected") : L("未确认","Unknown");
+                cb.Text = "  " + cb.Tag + " · " + text;
             }
         }
     }

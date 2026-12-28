@@ -478,6 +478,13 @@
       justify-content: center;
       flex-shrink: 0;
     }
+    .browser-meta { display:grid; gap:3px; }
+    .browser-meta > div, .browser-extra { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .browser-meta small { font-size:11px; color:var(--muted); line-height:1.4; }
+    .browser-extra { flex-basis:100%; border-top:1px solid var(--border); padding-top:8px; }
+    .browser-extra small { flex-basis:100%; color:var(--muted); font-size:12px; }
+    .browser-row [data-more] { font-size:18px; min-width:34px; padding-inline:8px; }
+    .browser-row [data-more][aria-expanded=true] { background:var(--surface-card); }
     .browser-name { font-size: 13.5px; font-weight: 600; }
     .pill {
       display: inline-flex;
@@ -760,8 +767,8 @@
       running: false,
       healthy: false,
       doctorError: "",
-      version: "0.1.11",
-      bundledVersion: "0.1.11",
+      version: "0.1.12",
+      bundledVersion: "0.1.12",
       latestVersion: "",
       releaseUrl: "",
       checkingRelease: false,
@@ -779,6 +786,7 @@
         langPref: "auto"
       },
       manualOpen: false,
+      expandedBrowser: "",
       manualId: "Chromium",
       browsers: [
         { id: "Firefox", name: "Firefox", detected: false, bridged: false, extStatus: "unknown", extVersion: "", stagedVersion: "" },
@@ -1174,6 +1182,7 @@
         if (JSON.stringify(S.browsers) !== JSON.stringify(snap.browsers)) {
           S.browsers = snap.browsers;
           if (S.tab === "browsers") render();
+          else renderNav();
         }
         return;
       }
@@ -1430,42 +1439,65 @@
       ${metrics}`;
     }
 
-    function browserState(b) {
-      const installed = b.online || b.extVersion ||
-        ["ok", "installed", "disabled", "wrong_id", "outdated", "reload_needed"].includes(b.extStatus);
-      if (!installed) return "missing";
-      const target = S.installed && S.version;
-      if (target && (b.extStatus === "reload_needed" || b.extStatus === "outdated" ||
-          (b.extVersion && b.extVersion !== target))) return "mismatch";
-      return b.online && b.bridged && S.installed ? "connected" : "disconnected";
-    }
-
-    function windowsBrowserStatus(b, state) {
-      const v = b.extVersion ? "v" + b.extVersion : "";
-      const status = {
+    // Windows owns the connection verdict. These functions only translate the
+    // evidence and select actions that the current channel can actually take.
+    function windowsBrowserStatus(b) {
+      const state = b.connection;
+      const labels = {
         missing: t("未安装", "Not installed"),
         disconnected: t("已安装，未连接", "Installed, disconnected"),
         connected: t("已连接", "Connected"),
-        mismatch: t("版本不一致", "Version mismatch")
-      }[state];
-      let hint = "";
-      if (state === "mismatch") {
-        hint = t("插件 ", "Extension ") + (v || "—") + " · Runtime v" + S.version + " " +
-          (b.extStatus === "reload_needed" ? t("请重载插件。", "Reload the extension.")
-            : t("请将插件与运行时更新至同一版本。", "Update the extension and runtime to the same version."));
-      } else if (state === "disconnected") {
-        hint = b.extStatus === "wrong_id" ? t("扩展 ID 不匹配，请使用「离线加载」重新安装。", "Wrong extension ID. Reinstall via Unpacked.")
-          : b.extStatus === "disabled" ? t("请先在浏览器中启用插件。", "Enable the extension in your browser.")
-          : !S.installed ? t("请先安装运行时。", "Install the runtime first.")
-          : !b.bridged ? t("请打开右侧连接开关。", "Turn on the browser bridge.")
-          : t("请在浏览器中打开插件，再重新检测。", "Open the extension and rescan.");
-      } else if (state === "missing") {
-        hint = t("未找到安装记录。若已安装，请打开插件并重新检测。", "No installation record found. If installed, open the extension and rescan.");
-      }
+        mismatch: t("版本不一致", "Version mismatch"),
+        unknown: t("未确认安装状态", "Installation unknown")
+      };
       const cls = state === "connected" ? "ok" : state === "mismatch" ? "warn" : "";
-      return `<span class="pill ${cls}">${status}</span>` +
-        (v ? `<span class="mono" style="font-size:11px">${esc(v)}</span>` : "") +
-        (hint ? helpBtn(hint, false) : "");
+      const version = b.liveVersions?.length ? b.liveVersions.join(" / ") : b.extVersion;
+      const hint = !S.installed ? t("请先安装运行时", "Install the runtime first")
+        : !b.bridged ? t("未开启浏览器连接", "Bridge disabled")
+        : b.extStatus === "wrong_id" ? t("扩展 ID 不匹配，请加载对应目录", "Wrong ID. Load this browser’s directory.")
+        : b.extStatus === "disabled" ? t("插件已停用", "Extension disabled")
+        : state === "mismatch" ? "Runtime v" + b.targetVersion
+        : b.dataConnected && !b.canReload ? t("通信正常，自动重载暂不可用", "Runtime connected · reload unavailable")
+        : state === "disconnected" ? t("未收到插件连接，请打开 Web# 检查", "Open Web# to check the connection")
+        : state === "missing" ? t("请在浏览器中加载插件", "Load the extension in your browser")
+        : state === "unknown" ? t("未读到浏览器配置", "Profile unavailable") : "";
+      return `<div class="browser-meta"><div><span class="browser-name">${esc(b.name)}</span>
+        <span class="pill ${cls}">${labels[state] || labels.unknown}</span></div>
+        <small>${[version ? "v"+version : "", hint].filter(Boolean).map(esc).join(" · ")}</small></div>`;
+    }
+
+    function windowsActions(b) {
+      const id = esc(b.id);
+      const open = S.expandedBrowser === b.id;
+      const canUse = S.installed && b.bridged;
+      const disabled = S.busy ? "disabled" : "";
+      const load = b.id === "Firefox" ? t("加载 XPI", "Load XPI") : t("离线加载", "Load unpacked");
+      const names = {
+        local: b.extStatus === "wrong_id" ? t("重新加载目录","Load correct folder") : load,
+        extensions: b.extStatus === "disabled" ? t("去启用","Enable in browser") : t("扩展管理","Extensions"),
+        reload: b.connection === "mismatch" ? t("重载更新","Reload update") : t("重新加载","Reload"),
+        scan: t("检查连接", "Check connection")
+      };
+      const primary = !canUse ? "" :
+        b.connection === "missing" || b.extStatus === "wrong_id" || b.extStatus === "outdated" ? "local" :
+        b.extStatus === "disabled" || b.connection === "unknown" ? "extensions" :
+        b.canReload ? "reload" : "scan";
+      const main = primary ? `<button type="button" class="m3-btn tonal sm" data-${primary}="${id}" ${disabled}
+        ${primary === "reload" ? `title="${t("重载将断开此浏览器各配置的网页会话，请先保存工作。","Save first. Reload disconnects all profiles in this browser.")}"` : ""}>${names[primary]}</button>` : "";
+      const evidence = [
+        b.dataConnected ? t("数据通道已连接","Data connected") : t("无活动数据连接","No active data port"),
+        b.controlConnected ? t("重载通道已连接","Control connected") : t("重载通道未连接","Control disconnected"),
+        b.canReload ? "" : t("自动重载不可用","Automatic reload unavailable")
+      ].filter(Boolean).join(" · ");
+      return `<div class="browser-right">${main}
+        <button type="button" class="m3-btn ghost sm" data-more="${id}" aria-label="${esc(b.name)} ${t("更多操作","More actions")}" aria-expanded="${open}">⋯</button>
+        ${m3Switch(`data-bridge="${id}" aria-label="${esc(b.name)} ${t("允许连接","Allow connection")}"`, b.bridged, !S.installed || S.busy)}
+      </div>${open ? `<div class="browser-extra">
+        <small>${esc(evidence)}</small>
+        ${primary !== "extensions" ? `<button class="m3-btn soft sm" data-extensions="${id}">${names.extensions}</button>` : ""}
+        ${primary !== "local" && canUse ? `<button class="m3-btn soft sm" data-local="${id}">${load}</button>` : ""}
+        <button class="m3-btn ghost sm" data-store="${id}">${t("商店搜索","Search store")} ↗</button>
+      </div>` : ""}`;
     }
 
     function renderBrowserStatus(b) {
@@ -1509,15 +1541,16 @@
         const isSafari = b.id === "Safari";
         const localLbl = isFf ? t("本地 .xpi", "Local .xpi") : (isSafari ? t("扩展设置", "Settings") : t("离线加载", "Unpacked"));
         const storeLbl = isFf ? t("商店", "AMO") : (isSafari ? "Safari" : (b.id === "Opera" ? t("扩展页", "Add-ons") : t("商店", "Store")));
-        const state = windows ? browserState(b) : "";
-        return `<div class="browser-row" ${windows ? `data-state="${state}"` : ""}>
+        if (windows) return `<div class="browser-row" data-state="${esc(b.connection || "unknown")}">
+          <div class="browser-left"><div class="browser-ico">${esc(b.name.slice(0, 2))}</div>${windowsBrowserStatus(b)}</div>
+          ${windowsActions(b)}</div>`;
+        return `<div class="browser-row">
           <div class="browser-left">
             <div class="browser-ico">${esc(b.name.slice(0, 2))}</div>
             <span class="browser-name">${esc(b.name)}</span>
-            ${windows ? windowsBrowserStatus(b, state) : renderBrowserStatus(b)}
+            ${renderBrowserStatus(b)}
           </div>
           <div class="browser-right">
-            ${windows && b.bridged ? `<button type="button" data-reload="${esc(b.id)}" ${off ? "disabled" : ""} class="m3-btn tonal sm" title="${t("重载会断开当前网页会话，之后请刷新网页", "Reload disconnects sessions. Refresh your pages afterwards.")}">${b.online ? t("重新加载","Reload") : t("手动重载","Manual reload")}</button>` : ""}
             <button type="button" data-store="${esc(b.id)}" class="m3-btn soft sm">${storeLbl} &#8599;</button>
             <button type="button" data-local="${esc(b.id)}" ${off || !b.bridged ? "disabled" : ""} class="m3-btn ghost sm">${localLbl}</button>
             ${m3Switch(`data-bridge="${esc(b.id)}"`, !!b.bridged, off)}
@@ -1635,6 +1668,22 @@
       document.querySelectorAll("[data-guide]").forEach(btn => {
         btn.onclick = () => callNative("openGuide", {engine: btn.dataset.guide});
       });
+      document.querySelectorAll("[data-more]").forEach(btn => {
+        btn.onclick = () => {
+          S.expandedBrowser = S.expandedBrowser === btn.dataset.more ? "" : btn.dataset.more;
+          render();
+          document.querySelector('[data-more="' + btn.dataset.more + '"]')?.focus();
+        };
+      });
+      document.querySelectorAll("[data-scan]").forEach(btn => {
+        btn.onclick = () => pollState(true);
+      });
+      document.querySelectorAll("[data-extensions]").forEach(btn => {
+        btn.onclick = async () => {
+          const res = await callNative("openExtensions", {browser:btn.dataset.extensions});
+          if (res.error) showSnack(res.error,true);
+        };
+      });
       document.querySelectorAll("[data-reload]").forEach(btn => {
         btn.onclick = () => runBusy("reloadBrowser", { browser: btn.dataset.reload });
       });
@@ -1724,8 +1773,8 @@
       try {
         const browsers = S.platform === "windows" && S.tab === "browsers";
         const res = await callNative(browsers ? "pollBrowsers" : "poll");
-        if (manual || res.ok === false)
-          showSnack(res.error || t("已重新检测", "Scan complete"), res.ok === false);
+        if (res.ok === false) showSnack(res.error || t("检测失败", "Scan failed"), true);
+        else if (manual) showSnack(res.state ? t("已重新检测", "Scan complete") : t("正在更新，请稍后重试", "Updating, retry shortly"), !res.state);
       } catch (e) { if (manual) showSnack(String(e), true); }
       finally { polling = false; }
     }

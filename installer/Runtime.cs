@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.IO.Pipes;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -17,7 +18,7 @@ using Microsoft.Win32;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
 internal sealed class Runtime {
-    internal const string Version = "0.1.11";
+    internal const string Version = "0.1.12";
     internal const string Gecko = "websharp@vexpaer.com";
     internal const string Name = "dev.websharp.runtime";
     internal const string Xpi = "WebSharp-Firefox.xpi";
@@ -484,7 +485,7 @@ internal sealed class Runtime {
             }
             if (File.Exists(Bin("websharp-host")) &&
                 !File.ReadAllBytes(Bin("websharp-host")).SequenceEqual(Bytes(zip.GetEntry("bin/websharp-host.exe"))))
-                LiveBrowsers(config, null, true);
+                SendBrowserCommand(config, null, true);
             foreach (var exe in new[] { "supervisor", "websharp-host", "websharp" })
                 Save(Bin(exe), Bytes(zip.GetEntry("bin/" + exe + ".exe")));
             var obsoleteBackend = Bin("websharp-backend");
@@ -601,7 +602,7 @@ internal sealed class Runtime {
         config["opera"] = all.Contains("Opera");
         config["firefox"] = all.Contains("Firefox");
         SaveJson(Config("install"), config);
-        if (!enabled) LiveBrowsers(config, null, true, browser);
+        if (!enabled) SendBrowserCommand(config, browser, true);
 
         if (!sandbox) {
             foreach (var pair in Registrations)
@@ -727,7 +728,7 @@ internal sealed class Runtime {
         }
 
         if (File.Exists(Bin("supervisor")) || IsSupervisorRunning()) StopSupervisor(true);
-        LiveBrowsers(ReadConfigOrNull(), null, true);
+        SendBrowserCommand(ReadConfigOrNull(), null, true);
         ApplyLoginAutoStartRegistry(false);
         RemoveHostRegistration(@"Microsoft\Edge", Config("edge"));
         RemoveHostRegistration(@"Google\Chrome", Config("chromium"));
@@ -1129,12 +1130,94 @@ internal sealed class Runtime {
         return result;
     }
 
-    // One local named pipe per connected extension profile. Use the install's
-    // random pipe namespace and only inspect our own native host processes.
-    Dictionary<string, string> LiveBrowsers(Map cfg, string reload = null, bool detach = false, string only = null) {
-        var live = new Dictionary<string, string>();
+    // One record per live host, created after authentication (data) or pipe
+    // creation (control). These records are observational only. Never use a
+    // record as authority to send commands or enable an unregistered browser.
+    internal sealed class BrowserPorts {
+        internal readonly HashSet<string> Data = new HashSet<string>();
+        internal readonly HashSet<string> Control = new HashSet<string>();
+        internal readonly SortedSet<string> Versions = new SortedSet<string>(StringComparer.Ordinal);
+        internal bool Online { get { return Data.Count + Control.Count != 0; } }
+        internal bool Reloadable { get { return Control.Count != 0 && Data.IsSubsetOf(Control); } }
+        internal bool Add(string role, string version, string instance) {
+            Guid id;
+            if ((role != "data" && role != "control") || !Guid.TryParseExact(instance, "D", out id)
+                || String.IsNullOrEmpty(version) || version.Length > 32 ||
+                version.Split('.').Any(n => n.Length == 0 || !n.All(c => c >= '0' && c <= '9'))) return false;
+            Versions.Add(version);
+            (role == "control" ? Control : Data).Add(id.ToString("D"));
+            return true;
+        }
+    }
+
+    // The data port and control port have independent lifetimes. A slow or
+    // busy command pipe must never affect a snapshot or wake the supervisor.
+    Dictionary<string, BrowserPorts> ReadBrowserPorts(Map cfg) {
+        var found = Browsers.ToDictionary(b => b, b => new BrowserPorts());
         var pipe = ReadString(cfg, "pipe", "");
-        if (!pipe.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)) return live;
+        const string prefix = @"\\.\pipe\";
+        if (!pipe.StartsWith(prefix + "websharp-", StringComparison.Ordinal)) return found;
+        var scope = pipe.Substring(prefix.Length);
+        if (!scope.All(c => Char.IsLetterOrDigit(c) || c == '-')) return found;
+        var ids = GetExpectedBrowserIds().ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
+        ids[Gecko] = "Firefox";
+        foreach (var proc in Process.GetProcessesByName("websharp-host")) {
+            using (proc) {
+                try {
+                    string name = @"Local\" + scope + "-presence-" + proc.Id;
+                    using (var record = MemoryMappedFile.OpenExisting(name, MemoryMappedFileRights.Read))
+                    using (var view = record.CreateViewAccessor(0, 128, MemoryMappedFileAccess.Read)) {
+                        byte[] data = new byte[128];
+                        view.ReadArray(0, data, 0, data.Length);
+                        int line = Array.IndexOf(data, (byte)10);
+                        if (line < 0) continue;
+                        string[] fields = Encoding.ASCII.GetString(data, 0, line).Split(' ');
+                        string browser;
+                        if (fields.Length != 5 || fields[0] != "WS1" || !ids.TryGetValue(fields[2], out browser)) continue;
+                        found[browser].Add(fields[1], fields[3], fields[4]);
+                    }
+                } catch (FileNotFoundException) {
+                    // Non-extension CLI host, startup or a concurrent close.
+                } catch (UnauthorizedAccessException) {
+                    // A different Windows account/session has no accessible mapping.
+                } catch (IOException) {
+                    // Host exit raced with opening its read-only view.
+                }
+            }
+        }
+        return found;
+    }
+
+    // This is the single Windows state reducer, shared by both snapshot
+    // paths, the WebView and the native fallback. Disk cannot assert liveness.
+    internal static void ResolveBrowser(Map info, BrowserPorts ports, string targetVersion) {
+        string version = ReadString(info, "extVersion", "");
+        string status = ReadString(info, "extStatus", "unknown");
+        if (ports.Online) {
+            // Deterministic even for multiple profiles with different versions.
+            version = ports.Versions.FirstOrDefault(v => v != targetVersion) ?? targetVersion;
+            status = version == targetVersion ? "ok" :
+                (ReadString(info, "stagedVersion", "") == targetVersion ? "reload_needed" : "outdated");
+        }
+        bool mismatch = status == "reload_needed" || status == "outdated" ||
+            (version.Length > 0 && version != targetVersion);
+        info["extVersion"] = version;
+        info["extStatus"] = status;
+        info["online"] = ports.Online;
+        info["dataConnected"] = ports.Data.Count != 0;
+        info["controlConnected"] = ports.Control.Count != 0;
+        info["canReload"] = ports.Reloadable;
+        info["liveVersions"] = ports.Versions.ToArray();
+        info["connection"] = mismatch ? "mismatch" : ports.Online ? "connected" :
+            status == "not_installed" ? "missing" : status == "unknown" ? "unknown" : "disconnected";
+    }
+
+    // Commands still require the host at this installation's executable path,
+    // a live pipe in its namespace, and the verified extension identity.
+    int SendBrowserCommand(Map cfg, string only, bool detach) {
+        int sent = 0;
+        var pipe = ReadString(cfg, "pipe", "");
+        if (!pipe.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)) return sent;
         var ids = GetExpectedBrowserIds();
         foreach (var proc in Process.GetProcessesByName("websharp-host")) {
             using (proc) {
@@ -1142,7 +1225,7 @@ internal sealed class Runtime {
                     if (!String.Equals(proc.MainModule.FileName, Bin("websharp-host"), StringComparison.OrdinalIgnoreCase)) continue;
                     using (var client = new NamedPipeClientStream(".", pipe.Substring(@"\\.\pipe\".Length) + "-extension-" + proc.Id,
                         PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous)) {
-                        client.Connect(15);
+                        client.Connect(250);
                         var data = new byte[80];
                         int count = 0;
                         while (count < data.Length) {
@@ -1156,9 +1239,9 @@ internal sealed class Runtime {
                         if (parts.Length != 2 || parts[1].Length > 32 || !parts[1].All(ch => Char.IsDigit(ch) || ch == '.')) continue;
                         string browser = parts[0] == Gecko ? "Firefox" : ids.FirstOrDefault(x => x.Value == parts[0]).Key;
                         if (browser == null || (only != null && browser != only)) continue;
-                        client.WriteByte((byte)(detach ? 'X' : browser == reload ? 'R' : '?'));
+                        client.WriteByte((byte)(detach ? 'X' : 'R'));
                         client.Flush();
-                        live[browser] = parts[1];
+                        sent++;
                     }
                     if (detach) proc.WaitForExit(1200);
                 } catch (Exception ex) {
@@ -1168,21 +1251,26 @@ internal sealed class Runtime {
                 }
             }
         }
-        return live;
+        return sent;
     }
 
     internal bool ReloadBrowser(string browser) {
         var cfg = ReadConfigOrNull();
-        return ReadBrowsers(cfg).Contains(browser) && LiveBrowsers(cfg, browser).ContainsKey(browser);
+        if (!Browsers.Contains(browser) || !ReadBrowsers(cfg).Contains(browser)) return false;
+        var ports = ReadBrowserPorts(cfg)[browser];
+        return ports.Reloadable && SendBrowserCommand(cfg, browser, false) >= ports.Control.Count;
     }
 
     internal Map BrowserSnapshot() {
         var cfg = ReadConfigOrNull();
-        return new Map { { "browsers", BrowserRows(cfg, IsInstalled, ReadString(cfg, "version", Version)) } };
+        return new Map { { "browsers", BrowserRows(cfg, IsInstalled) } };
     }
 
-    Map[] BrowserRows(Map cfg, bool installed, string targetExtVersion) {
-        var live = installed ? LiveBrowsers(cfg) : new Dictionary<string, string>();
+    Map[] BrowserRows(Map cfg, bool installed) {
+        // Compare with the installed release. Polls must not alternate between
+        // the supervisor, the EXE in Downloads and the installed package.
+        string targetExtVersion = installed ? ReadString(cfg, "version", "0.1.0") : Version;
+        var live = ReadBrowserPorts(cfg);
         var manual = ReadBrowsers(cfg, "manualBrowsers");
         var bridgedSet = ReadBrowsers(cfg);
         var browsers = new List<Map>();
@@ -1196,28 +1284,19 @@ internal sealed class Runtime {
                     }
                 } catch { }
             }
-            string version;
-            bool online = live.TryGetValue(b, out version);
-            bool detected = online || FindBrowserExe(b) != null;
+            var ports = live[b];
+            bool detected = ports.Online || FindBrowserExe(b) != null;
             var extInfo = detected || manual.Contains(b) ? InspectBrowserExtension(b, targetExtVersion) : new Map {
                 { "extStatus", "unknown" }, { "extVersion", "" }, { "stagedVersion", "" }
             };
-            if (online) {
-                extInfo["extVersion"] = version;
-                extInfo["extStatus"] = version == targetExtVersion ? "ok" :
-                    ((string)extInfo["stagedVersion"] == targetExtVersion ? "reload_needed" : "outdated");
-            }
-            browsers.Add(new Map {
-                { "id", b },
-                { "name", b },
-                { "detected", detected },
-                { "manual", manual.Contains(b) },
-                { "online", online },
-                { "bridged", installed && regOk },
-                { "extStatus", extInfo["extStatus"] },
-                { "extVersion", extInfo["extVersion"] },
-                { "stagedVersion", extInfo["stagedVersion"] }
-            });
+            ResolveBrowser(extInfo, ports, targetExtVersion);
+            extInfo["targetVersion"] = targetExtVersion;
+            extInfo["id"] = b;
+            extInfo["name"] = b;
+            extInfo["detected"] = detected;
+            extInfo["manual"] = manual.Contains(b);
+            extInfo["bridged"] = installed && regOk;
+            browsers.Add(extInfo);
         }
         return browsers.ToArray();
     }
@@ -1261,8 +1340,7 @@ internal sealed class Runtime {
         if (installed && String.IsNullOrEmpty(reportedVersion)) reportedVersion = "0.1.0";
         bool needsRepair = corrupted || (installed && (!binariesMatch || (running && !healthy)));
 
-        string targetExtVersion = !String.IsNullOrEmpty(reportedVersion) ? reportedVersion : Version;
-        var browsers = BrowserRows(cfg, installed, targetExtVersion);
+        var browsers = BrowserRows(cfg, installed);
         return new Map {
             { "platform", "windows" },
             { "dark", dark },

@@ -793,7 +793,8 @@ test("manager reload requires a live Windows host handshake on a private port", 
     os = "win";
     await Promise.all([watchManager(), watchManager()]);
     assert.equal(connections, 1);
-    assert.deepEqual(posted, [{op:"manager.watch",version:"1.2.3"}]);
+    assert.match(posted[0].instance, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(posted, [{op:"manager.watch",version:"1.2.3",instance:posted[0].instance}]);
     message({op:"manager.reload"});
     assert.equal(reloads, 0);
     message({op:"manager.ready"});
@@ -807,5 +808,69 @@ test("manager reload requires a live Windows host handshake on a private port", 
   } finally {
     if (previous === undefined) delete globalThis.chrome;
     else globalThis.chrome = previous;
+  }
+});
+
+test("Windows control port recovers from failed and stalled handshakes without replaying reloads", async () => {
+  const previous = globalThis.chrome;
+  const oldSet = globalThis.setTimeout, oldClear = globalThis.clearTimeout;
+  const timers = new Map(), ports = [];
+  let reloads = 0;
+  const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+  const tick = async () => {
+    const entry = timers.entries().next().value;
+    assert.ok(entry, "missing bounded recovery timer");
+    timers.delete(entry[0]);
+    entry[1]();
+    await flush();
+  };
+  try {
+    globalThis.setTimeout = (fn) => { const id = Symbol(); timers.set(id, fn); return id; };
+    globalThis.clearTimeout = (id) => timers.delete(id);
+    globalThis.chrome = { runtime: {
+      getPlatformInfo: async () => ({os:"win"}),
+      getManifest: () => ({version:"0.1.12"}), reload: () => reloads++,
+      connectNative() {
+        const port = {
+          onDisconnect: {addListener: fn => {port.close=fn;}},
+          onMessage: {addListener: fn => {port.receive=fn;}},
+          postMessage: q => {port.sent=q;}, disconnect: () => port.close(),
+        };
+        ports.push(port);
+        return port;
+      }
+    }};
+    const {watchManager} = await import("../packages/extension/manager.ts?recovery");
+    await watchManager();
+    ports[0].close(); // first native host failed before manager.ready
+    assert.equal(timers.size, 1);
+    await tick();
+    assert.equal(ports.length, 2);
+    await tick(); // second host never replies
+    await tick(); // retry
+    const live = ports.at(-1);
+    assert.equal(ports.length, 3);
+    live.receive({op:"manager.ready"});
+    assert.equal(timers.size,0);
+    ports[0].receive({op:"manager.reload"});
+    assert.equal(reloads, 0);
+    live.close();
+    while (timers.size) {
+      await tick();
+      ports.at(-1).close();
+      assert.ok(ports.length <= 8, "unbounded retry loop");
+    }
+    const stopped = ports.length;
+    await Promise.all([watchManager(),watchManager()]);
+    assert.equal(ports.length, stopped+1);
+    ports.at(-1).receive({op:"manager.ready"});
+    ports.at(-1).receive({op:"manager.reload"});
+    ports.at(-1).close();
+    assert.equal(reloads,1);
+    assert.equal(timers.size,0);
+  } finally {
+    globalThis.setTimeout=oldSet;globalThis.clearTimeout=oldClear;
+    if(previous===undefined) delete globalThis.chrome;
+    else globalThis.chrome=previous;
   }
 });

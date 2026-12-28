@@ -17,7 +17,32 @@ class Check {
             bmp.Save(Path.Combine("dist",name+".png"));
         }
     }
+    static void VerifyBrowserStates() {
+        var ports = new Runtime.BrowserPorts();
+        var info = new Dictionary<string,object> {
+            {"extStatus","installed"}, {"extVersion",""}, {"stagedVersion",Runtime.Version}
+        };
+        string a=Guid.NewGuid().ToString(), b=Guid.NewGuid().ToString();
+        Require(!ports.Add("data","broken",a) && !ports.Add("untrusted",Runtime.Version,b));
+        Runtime.ResolveBrowser(info, ports, Runtime.Version);
+        Require((string)info["connection"]=="disconnected" && !(bool)info["online"]);
+        Require(ports.Add("data",Runtime.Version,a));
+        Runtime.ResolveBrowser(info, ports, Runtime.Version);
+        Require((string)info["connection"]=="connected" && !(bool)info["canReload"]);
+        Require(ports.Add("control",Runtime.Version,b));
+        Runtime.ResolveBrowser(info, ports, Runtime.Version);
+        Require(!(bool)info["canReload"]); // a second profile cannot reload the first
+        Require(ports.Add("control",Runtime.Version,a));
+        Runtime.ResolveBrowser(info, ports, Runtime.Version);
+        Require((bool)info["canReload"]);
+        Require(ports.Add("data","0.1.8",b) && ports.Add("data",Runtime.Version,a));
+        Runtime.ResolveBrowser(info, ports, Runtime.Version);
+        Require((string)info["connection"]=="mismatch" && (string)info["extVersion"]=="0.1.8");
+        Require(((string[])info["liveVersions"]).Length==2);
+        Console.WriteLine("PASS connection evidence, multi-profile coverage and version priority");
+    }
     [STAThread] static int Main() {try{Run();return 0;}catch(Exception e){Console.WriteLine(e.GetType().Name+" "+e.Message+" "+e.StackTrace);return 1;}} static void Run() {
+        VerifyBrowserStates();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         var temp=Path.GetFullPath(Path.GetTempPath());
@@ -40,7 +65,6 @@ class Check {
                 new[] { "websharp.exe", "websharp-host.exe", "supervisor.exe" }));
             var json=new JavaScriptSerializer();
             var schema=json.Deserialize<dynamic>(File.ReadAllText("contracts/request.schema.json"));
-            var hello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"]});
             var path=Path.Combine(root,"config","install.json");
             var secret=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path))["secret"];
 
@@ -106,6 +130,16 @@ class Check {
                     var rows = (Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"];
                     var edge = rows.Single(row => (string)row["id"] == "Edge");
                     Require((bool)edge["online"] && (string)edge["extStatus"] == "ok");
+                    Require((bool)edge["canReload"] && (bool)edge["controlConnected"] && !(bool)edge["dataConnected"]);
+                    // A busy command pipe must never change the liveness verdict.
+                    using (var held = new System.IO.Pipes.NamedPipeClientStream(".", ((string)cfg["pipe"]).Substring(@"\\.\pipe\".Length) + "-extension-" + watch.Id,
+                        System.IO.Pipes.PipeDirection.InOut)) {
+                        held.Connect(2000);
+                        Require(held.ReadByte() >= 0);
+                        var during = (Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"];
+                        Require((bool)during.Single(row => (string)row["id"]=="Edge")["online"]);
+                        held.WriteByte((byte)'?');
+                    }
                     Require(!rt.ReloadBrowser("Chrome"));
                     Require(rt.ReloadBrowser("Edge"));
                     var response = System.Threading.Tasks.Task.Run(read);
@@ -134,12 +168,30 @@ class Check {
                             Require(bytes.Length==size);
                             return System.Text.Encoding.UTF8.GetString(bytes);
                         });
-                        var msg=System.Text.Encoding.UTF8.GetBytes(hello);
+                        var versionedHello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"],
+                            profile=Guid.NewGuid().ToString(),token=Guid.NewGuid().ToString("N"),
+                            instance=Guid.NewGuid().ToString(),extensionVersion=Runtime.Version});
+                        var msg=System.Text.Encoding.UTF8.GetBytes(versionedHello);
                         var writer=new BinaryWriter(p.StandardInput.BaseStream);
                         writer.Write(msg.Length);writer.Write(msg);writer.Flush();
+                        Require(reply.Wait(10000) && reply.Result.Contains("\"ok\":true"));
+                        var before=(Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"];
+                        var connected=before.Single(row => (bool)row["online"]);
+                        var name=(string)connected["id"];
+                        Require((string)connected["connection"]=="connected" && (bool)connected["dataConnected"]);
+                        Require(!(bool)connected["controlConnected"] && !(bool)connected["canReload"] && !rt.ReloadBrowser(name));
+                        if (file==rt.Config("edge")) Require(name=="Edge");
+                        if (file==rt.Config(Runtime.Name)) Require(name=="Firefox");
+                        if (name=="Edge") {
+                            var full=(Dictionary<string,object>[])rt.GetStatusSnapshot(false)["browsers"];
+                            Require((string)full.Single(row=>(string)row["id"]==name)["connection"]=="connected");
+                        }
+                        Console.WriteLine("PASS authenticated data without manager.watch: " + name);
                         p.StandardInput.Close();
                         if(!p.WaitForExit(15000)){p.Kill();throw new TimeoutException("Native host did not exit");}
-                        Require(p.ExitCode==0 && reply.Wait(5000) && reply.Result.Contains("\"ok\":true"));
+                        Require(p.ExitCode==0);
+                        var after=(Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"];
+                        Require(after.All(row => !(bool)row["online"]));
                     }
                 }
             }

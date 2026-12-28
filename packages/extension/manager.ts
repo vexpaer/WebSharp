@@ -1,38 +1,75 @@
-// Only the Windows Native Messaging host can request a reload. Nothing from
-// content scripts, the page protocol, or extension UI messages reaches here.
+// Private to this worker instance. Correlates data and control ports in the
+// manager, never carries a browser identity, credential or grant.
+const instance = crypto.randomUUID();
+export function portInfo() {
+  return { instance, extensionVersion: chrome.runtime.getManifest().version };
+}
+
 let listener: chrome.runtime.Port | undefined;
 let opening = false;
-export async function watchManager() {
-  if (listener || opening) return;
+let pending: ReturnType<typeof setTimeout> | undefined;
+const backoff = [250, 1000, 4000];
+
+// Only a Windows native host on the current, acknowledged control port may
+// request reload. A fresh startup or successful runtime RPC can restart a
+// depleted retry budget. Never replay a command or reconnect after reload.
+export function watchManager() {
+  return open(0);
+}
+
+async function open(attempt: number) {
+  if (opening || listener || pending !== undefined) return;
   opening = true;
+  let port: chrome.runtime.Port | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let ready = false,
+    done = false;
+  function lost() {
+    if (done || listener !== port) return;
+    done = true;
+    clearTimeout(deadline);
+    listener = undefined;
+    const index = ready ? 0 : attempt;
+    if (index < backoff.length) {
+      pending = setTimeout(() => {
+        pending = undefined;
+        void open(index + 1);
+      }, backoff[index]);
+    }
+  }
   try {
     if ((await chrome.runtime.getPlatformInfo()).os !== "win") return;
-    const port = chrome.runtime.connectNative("dev.websharp.runtime");
-    listener = port;
-    let ready = false;
-    port.onMessage.addListener((message) => {
-      if (listener !== port) return;
-      if (message?.op === "manager.ready") ready = true;
-      else if (ready && message?.op === "manager.reload") {
-        ready = false;
+    const current = chrome.runtime.connectNative("dev.websharp.runtime");
+    port = listener = current;
+    current.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      lost();
+    });
+    current.onMessage.addListener((message) => {
+      if (done || listener !== current) return;
+      if (message?.op === "manager.ready") {
+        ready = true;
+        clearTimeout(deadline);
+      } else if (ready && message?.op === "manager.reload") {
+        done = true;
+        listener = undefined;
         chrome.runtime.reload();
       }
     });
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      if (listener !== port) return;
-      listener = undefined;
-      // A confirmed listener may have been closed for a binary upgrade.
-      // Retry once. A missing or disabled host never starts a retry loop.
-      if (ready) setTimeout(() => void watchManager(), 1500);
-    });
-    port.postMessage({
+    deadline = setTimeout(() => {
+      if (!ready && !done) {
+        lost();
+        current.disconnect();
+      }
+    }, 5000);
+    current.postMessage({
       op: "manager.watch",
       version: chrome.runtime.getManifest().version,
+      instance,
     });
   } catch {
-    listener?.disconnect();
-    listener = undefined;
+    lost();
+    port?.disconnect();
   } finally {
     opening = false;
   }
