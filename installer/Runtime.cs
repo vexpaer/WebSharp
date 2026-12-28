@@ -1136,6 +1136,7 @@ internal sealed class Runtime {
     internal sealed class BrowserPorts {
         internal readonly HashSet<string> Data = new HashSet<string>();
         internal readonly HashSet<string> Control = new HashSet<string>();
+        internal readonly HashSet<int> ControlHosts = new HashSet<int>();
         internal readonly SortedSet<string> Versions = new SortedSet<string>(StringComparer.Ordinal);
         internal bool Online { get { return Data.Count + Control.Count != 0; } }
         internal bool Reloadable { get { return Control.Count != 0 && Data.IsSubsetOf(Control); } }
@@ -1174,7 +1175,8 @@ internal sealed class Runtime {
                         string[] fields = Encoding.ASCII.GetString(data, 0, line).Split(' ');
                         string browser;
                         if (fields.Length != 5 || fields[0] != "WS1" || !ids.TryGetValue(fields[2], out browser)) continue;
-                        found[browser].Add(fields[1], fields[3], fields[4]);
+                        if (found[browser].Add(fields[1], fields[3], fields[4]) && fields[1] == "control")
+                            found[browser].ControlHosts.Add(proc.Id);
                     }
                 } catch (FileNotFoundException) {
                     // Non-extension CLI host, startup or a concurrent close.
@@ -1214,7 +1216,7 @@ internal sealed class Runtime {
 
     // Commands still require the host at this installation's executable path,
     // a live pipe in its namespace, and the verified extension identity.
-    int SendBrowserCommand(Map cfg, string only, bool detach) {
+    int SendBrowserCommand(Map cfg, string only, bool detach, HashSet<int> targets = null) {
         int sent = 0;
         var pipe = ReadString(cfg, "pipe", "");
         if (!pipe.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase)) return sent;
@@ -1222,6 +1224,9 @@ internal sealed class Runtime {
         foreach (var proc in Process.GetProcessesByName("websharp-host")) {
             using (proc) {
                 try {
+                    // Skip unrelated data hosts. Only detach during replacement or
+                    // uninstall needs to find listeners from the previous version.
+                    if (targets != null && !targets.Contains(proc.Id)) continue;
                     if (!String.Equals(proc.MainModule.FileName, Bin("websharp-host"), StringComparison.OrdinalIgnoreCase)) continue;
                     using (var client = new NamedPipeClientStream(".", pipe.Substring(@"\\.\pipe\".Length) + "-extension-" + proc.Id,
                         PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous)) {
@@ -1258,7 +1263,8 @@ internal sealed class Runtime {
         var cfg = ReadConfigOrNull();
         if (!Browsers.Contains(browser) || !ReadBrowsers(cfg).Contains(browser)) return false;
         var ports = ReadBrowserPorts(cfg)[browser];
-        return ports.Reloadable && SendBrowserCommand(cfg, browser, false) >= ports.Control.Count;
+        return ports.Reloadable && ports.ControlHosts.Count > 0 &&
+            SendBrowserCommand(cfg, browser, false, ports.ControlHosts) == ports.ControlHosts.Count;
     }
 
     internal Map BrowserSnapshot() {

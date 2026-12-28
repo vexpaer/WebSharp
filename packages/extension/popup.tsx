@@ -1002,9 +1002,11 @@ export function PopupApp({
             : t("Running", "正在运行");
       const shortTitle = isOff
         ? t("Offline", "未连接")
-        : isIdle
-          ? t("Standby", "待机")
-          : t("Running", "运行中");
+        : !status
+          ? t("Checking…", "连接中…")
+          : isIdle
+            ? t("Standby", "待机")
+            : t("Running", "运行中");
 
       if (
         (r.width < 105 && r.height < 95) ||

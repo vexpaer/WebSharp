@@ -1109,8 +1109,7 @@ test("Mobile Companion WebSocket bridge runs @websharp/sdk with zero app changes
   }
 });
 
-test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk upgrades monotonically, navigation clears, non-UI callers isolated", async () => {
-  const vm = await import("node:vm");
+function extensionWorker(vm, configure = () => {}) {
   const listeners = { onMessage: [], onUpdated: [] };
   const badges = new Map();
   const EXT_ID = "conformance-ext-id";
@@ -1158,6 +1157,7 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
       },
     },
   };
+  configure(sandbox.chrome.runtime);
   vm.runInNewContext(readFileSync("dist/extension/worker.js", "utf8"), sandbox);
   const dispatch = (msg, sender) =>
     new Promise((resolve) => {
@@ -1167,6 +1167,50 @@ test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk u
     id: EXT_ID,
     url: `chrome-extension://${EXT_ID}/popup.html`,
   };
+  return { dispatch, popupSender, EXT_ID, listeners, badges };
+}
+
+test("bundled worker pairs native ports without depending on the control handshake", async () => {
+  const messages = [];
+  let control;
+  const { dispatch, popupSender } = extensionWorker(await import("node:vm"), (runtime) => {
+    runtime.getPlatformInfo = async () => ({os:"win"});
+    runtime.getManifest = () => ({version:runtimeVersion});
+    runtime.connectNative = () => {
+      let receive, close;
+      return {
+        onMessage: {addListener: f => { receive = f; }},
+        onDisconnect: {addListener: f => { close = f; }},
+        disconnect: () => close(),
+        postMessage(q) {
+          messages.push(q);
+          if (q.op === "manager.watch") {
+            control = receive;
+            return; // control port has not acknowledged the handshake
+          }
+          queueMicrotask(() => receive({id:q.id,ok:true,result:q.op === "hello"
+            ? {protocol:q.v} : {version:runtimeVersion}}));
+        }
+      };
+    };
+  });
+  const getStatus = () => dispatch({op:"admin.status"},popupSender);
+  assert.equal((await getStatus()).result.version, runtimeVersion);
+  const hello = messages.find(m => m.op === "hello");
+  const watch = messages.find(m => m.op === "manager.watch");
+  assert.equal(hello.extensionVersion,runtimeVersion);
+  assert.equal(watch.version,hello.extensionVersion);
+  assert.match(hello.instance,/^[0-9a-f-]{36}$/);
+  assert.equal(watch.instance,hello.instance);
+  assert.equal(watch.token,undefined);
+  assert.equal(watch.profile,undefined);
+  control({op:"manager.ready"});
+  assert.equal((await getStatus()).ok,true);
+  assert.equal(messages.filter(m => m.op === "manager.watch").length,1);
+});
+
+test("Extension 3-state presence detection: ordinary site stays idle, meta/sdk upgrades monotonically, navigation clears, non-UI callers isolated", async () => {
+  const { dispatch, popupSender, EXT_ID, listeners, badges } = extensionWorker(await import("node:vm"));
   const tabSender = (tabId, url) => ({
     id: EXT_ID,
     frameId: 0,

@@ -168,9 +168,10 @@ class Check {
                             Require(bytes.Length==size);
                             return System.Text.Encoding.UTF8.GetString(bytes);
                         });
+                        string instance = Guid.NewGuid().ToString();
                         var versionedHello=json.Serialize(new {op="hello",id="setup",v=schema["properties"]["v"]["const"],
                             profile=Guid.NewGuid().ToString(),token=Guid.NewGuid().ToString("N"),
-                            instance=Guid.NewGuid().ToString(),extensionVersion=Runtime.Version});
+                            instance,extensionVersion=Runtime.Version});
                         var msg=System.Text.Encoding.UTF8.GetBytes(versionedHello);
                         var writer=new BinaryWriter(p.StandardInput.BaseStream);
                         writer.Write(msg.Length);writer.Write(msg);writer.Flush();
@@ -185,6 +186,29 @@ class Check {
                         if (name=="Edge") {
                             var full=(Dictionary<string,object>[])rt.GetStatusSnapshot(false)["browsers"];
                             Require((string)full.Single(row=>(string)row["id"]==name)["connection"]=="connected");
+                            // Reconnect a real control host while preserving the open data port.
+                            Func<Dictionary<string,object>> edgeRow = () =>
+                                ((Dictionary<string,object>[])rt.BrowserSnapshot()["browsers"]).Single(row=>(string)row["id"]=="Edge");
+                            using (var watch = Process.Start(info)) {
+                                try {
+                                    var hand = System.Text.Encoding.UTF8.GetBytes(json.Serialize(new {op="manager.watch", version=Runtime.Version, instance}));
+                                    var send = new BinaryWriter(watch.StandardInput.BaseStream);
+                                    send.Write(hand.Length);send.Write(hand);send.Flush();
+                                    var input = new BinaryReader(watch.StandardOutput.BaseStream);
+                                    var ready = System.Threading.Tasks.Task.Run(() =>
+                                        System.Text.Encoding.UTF8.GetString(input.ReadBytes(input.ReadInt32())));
+                                    Require(ready.Wait(5000) && ready.Result.Contains("manager.ready"));
+                                    var both=edgeRow();
+                                    Require((bool)both["canReload"] && (bool)both["dataConnected"]);
+                                    watch.Kill();
+                                    Require(watch.WaitForExit(5000));
+                                    var dataOnly=edgeRow();
+                                    Require((string)dataOnly["connection"]=="connected" && !(bool)dataOnly["canReload"]);
+                                    Console.WriteLine("PASS Edge control host crash preserves authenticated data connection");
+                                } finally {
+                                    if (!watch.HasExited) watch.Kill();
+                                }
+                            }
                         }
                         Console.WriteLine("PASS authenticated data without manager.watch: " + name);
                         p.StandardInput.Close();
