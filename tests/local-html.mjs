@@ -704,7 +704,7 @@ document.getElementById("send").onclick = async () => {
   await row.getByRole("combobox").selectOption("metrics");
   await row.locator("summary").getByText("Allow device activity").waitFor();
   await https.bringToFront();
-  const policyReview = prompt("Keep for page", /Identity uncertain[\s\S]*System information/);
+  const policyReview = prompt("Allow once", /Continue trusting this app[\s\S]*System information/);
   assert.equal(
     await https.evaluate(
       async () => typeof (await window.rt.system.snapshot()).cpu.usage,
@@ -736,7 +736,7 @@ document.getElementById("send").onclick = async () => {
   await https.evaluate(async () => {
     window.rt = await WebSharp.connect();
   });
-  const confirmRisk = prompt("Keep for page", /Identity uncertain[\s\S]*System information[\s\S]*Global access is active/);
+  const confirmRisk = prompt("Allow once", /Continue trusting this app[\s\S]*System information[\s\S]*Global access is active/);
   await https.evaluate(()=>window.rt.system.snapshot());
   await confirmRisk;
   console.log("PASS unverified HTTPS document reviews previous access before use");
@@ -932,27 +932,25 @@ document.getElementById("send").onclick = async () => {
     server.close();
   }
 
-  // A review decision belongs to one document. Dismissing or declining must
-  // never promote saved access. Starting fresh must restore the sandbox.
-  for (const choice of ["dismiss", "Deny", "Ask again", "Keep for page"]) {
+  // Only explicit origin trust survives a new document with unverified grants.
+  for (const choice of ["dismiss", "Deny", "Allow once", "Always trust"]) {
     await https.reload();
     await https.getByText(/^(已连接|Connected)$/).waitFor();
-    const reviewing = prompt(choice,/Identity uncertain[\s\S]*Keep for page/);
-    const request = https.evaluate(async fresh => {
+    const reviewing = prompt(choice, /Continue trusting this app[\s\S]*Allow once[\s\S]*Always trust[\s\S]*Deny/);
+    const request = https.evaluate(async () => {
       try {
-        if (fresh) await sess.fs.stat({root:"host",path:"C:\\Windows"});
-        else await sess.system.snapshot();
+        await sess.system.snapshot();
         return "ok";
-      } catch(e) {return e.code;}
-    },choice==="Ask again");
+      } catch (e) { return e.code; }
+    });
     await reviewing;
-    const result=await request;
-    if (choice === "dismiss") assert.equal(result,"CANCELLED");
-    if (choice === "Deny") assert.equal(result,"DENIED");
-    if (choice === "Ask again") assert.equal(result,"SANDBOX_RESTRICTED");
-    if (choice === "Keep for page") assert.equal(result,"ok");
+    const result = await request;
+    assert.equal(result, choice === "dismiss" ? "CANCELLED" : choice === "Deny" ? "DENIED" : "ok");
   }
-  console.log("PASS document review dismiss, decline, fresh sandbox, retained permissions");
+  await https.reload();
+  await https.getByText(/^(已连接|Connected)$/).waitFor();
+  await https.evaluate(() => sess.system.snapshot());
+  console.log("PASS HTTPS review dismiss, decline, one connection and persistent trust after reload");
 
   const invalid=await ctx.newPage();
   const damaged=join(rt.root,"invalid.html");
