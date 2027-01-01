@@ -1,3 +1,4 @@
+import { scriptHash } from "./script-hash";
 import { bridgeName } from "./browser";
 import { operations } from "./protocol";
 import { siteKey } from "./site";
@@ -57,7 +58,7 @@ if (self === top && siteKey(location.href) && !scope.websharpInjected) {
       once: true,
     });
   }
-  window.addEventListener("message", (e) => {
+  window.addEventListener("message", async (e) => {
     if (
       e.source !== self ||
       (local
@@ -97,7 +98,19 @@ if (self === top && siteKey(location.href) && !scope.websharpInjected) {
       const q = { v, id, op, params, sessionId, operationKey };
       if (new TextEncoder().encode(JSON.stringify(q)).length > 254000)
         throw Error();
-      (port ??= open()).postMessage(q);
+      const channel = (port ??= open());
+      if (!local && op === "session.open") {
+        // Wait for parsing, not for load or deferred module completion.
+        if (document.readyState === "loading") {
+          await new Promise<void>((resolve) =>
+            document.addEventListener("readystatechange", () => resolve(), { once: true }),
+          );
+        }
+        const hash = await scriptHash(document.scripts).catch(() => undefined);
+        if (port === channel) channel.postMessage({ ...q, scriptHash: hash });
+      } else {
+        channel.postMessage(q);
+      }
       if (op === "fs.select") selecting = id;
     } catch {
       reply({

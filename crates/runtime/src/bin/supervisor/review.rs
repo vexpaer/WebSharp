@@ -1,5 +1,5 @@
 //! A grant is not proof that an unverified document is unchanged.
-//! Confirmation belongs to this connection and revision, never to page input.
+//! Only the trusted extension may supply a script hint or a review decision.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -31,6 +31,18 @@ pub(super) fn scopes(grant: &V) -> BTreeSet<&str> {
         );
     }
     keys
+}
+
+pub(super) fn fingerprint(q: &V) -> Option<&str> {
+    q["scriptHash"]
+        .as_str()
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub(super) fn clear_broad(grant: &mut V) {
+    if let Some(saved) = grant["confirmedScripts"].as_object_mut() {
+        saved.remove("broad");
+    }
 }
 
 pub(super) fn once_only(session: &V) -> bool {
@@ -66,20 +78,28 @@ impl State {
         );
         let choice = s(&q["params"], "choice")?;
         ensure!(
-            matches!(choice, "keep" | "fresh" | "reject"),
+            matches!(choice, "keep" | "trust" | "fresh" | "reject"),
             "INVALID_ARGUMENT"
         );
-        if choice != "keep" {
+        if choice == "trust" {
+            ensure!(session["identity"]["mode"] == "https", "DENIED");
+            let app = s(session, "app")?.to_owned();
+            let saved = self.grants.get(&app).ok_or(anyhow::anyhow!("REVOKED"))?;
+            let mut grant = saved.clone();
+            for key in scopes(saved) {
+                grant["confirmedScripts"][key] = "origin".into();
+            }
+            self.save_grant(&app, grant)?;
+        }
+        let session = self.sessions.get_mut(conn).unwrap();
+        let allow = matches!(choice, "keep" | "trust");
+        if !allow {
             session["mode"] = "basic".into();
             if session["localAccess"] == "global" {
                 session["localAccess"] = "sandbox".into();
             }
         }
-        session["review"] = if choice == "keep" {
-            json!([])
-        } else {
-            choice.into()
-        };
+        session["review"] = if allow { json!([]) } else { choice.into() };
         session["revision"] = id().into();
         Ok(V::Null)
     }

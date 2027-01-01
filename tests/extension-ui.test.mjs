@@ -874,3 +874,17 @@ test("Windows control port recovers from failed and stalled handshakes without r
     else globalThis.chrome=previous;
   }
 });
+
+import { scriptHash } from "../packages/extension/script-hash.ts";
+
+test("script hints ignore data and presentation but track code and URLs", async () => {
+  const a = { type: "", src: "", integrity: "", textContent: "run()" };
+  const b = { ...a, src: "https://example.org/main.js" };
+  const data = { ...a, type: "application/json", textContent: "123" };
+  const hash = await scriptHash([a, b]);
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  assert.equal(await scriptHash([{ ...a, nonce: "random" }, data, b]), hash);
+  assert.notEqual(await scriptHash([{ ...a, textContent: "run(1)" }, b]), hash);
+  assert.notEqual(await scriptHash([a, { ...b, src: b.src + "?v=2" }]), hash);
+  assert.equal(await scriptHash([data]), undefined);
+});

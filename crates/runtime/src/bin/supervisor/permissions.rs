@@ -359,6 +359,9 @@ impl State {
                             }
                         }
                     }
+                    if grant["localAccess"] != next.as_str() {
+                        review::clear_broad(&mut grant);
+                    }
                     grant["localAccess"] = next.as_str().into();
                     site::stamp(&mut grant, &site.identity, &site.location);
                     self.save_grant(&app, grant.clone())?;
@@ -395,6 +398,9 @@ impl State {
                         grant = new_grant(&site.key, mode);
                         grant["localAccess"] = LocalAccess::None.as_str().into();
                     }
+                    if grant["mode"] != mode {
+                        review::clear_broad(&mut grant);
+                    }
                     grant["mode"] = mode.into();
                     site::stamp(&mut grant, &site.identity, &site.location);
                     self.save_grant(&app, grant.clone())?;
@@ -425,11 +431,15 @@ impl State {
             .as_ref()
             .and_then(|key| self.grants.get(key))
             .unwrap_or(&V::Null);
-        let review = review::scopes(if site.identity["mode"] == "https" {
-            grant
-        } else {
-            prior
-        });
+        let https = site.identity["mode"] == "https";
+        let fingerprint = review::fingerprint(q).filter(|_| https);
+        let mut review = review::scopes(if https { grant } else { prior });
+        if https {
+            review.retain(|key| {
+                let saved = grant["confirmedScripts"][*key].as_str();
+                saved != Some("origin") && (saved.is_none() || saved != fingerprint)
+            });
+        }
         let mode = match grant["mode"].as_str() {
             _ if prior["mode"] == "blocked" => "blocked",
             Some("blocked") => "blocked",
@@ -470,7 +480,7 @@ impl State {
         self.sessions.insert(conn.into(),json!({
             "app":app,"origin":site.location,"grantOrigin":site.key,"identity":site.identity,
             "mode":mode,"localAccess":local_access.as_str(),"storageGranted":false,
-            "review":review,"prior":prior_key,"doc":q["doc"],"sessionId":session_id,"revision":id(),
+            "scriptHash":fingerprint,"review":review,"prior":prior_key,"doc":q["doc"],"sessionId":session_id,"revision":id(),
         }));
         // A changed document still obeys restrictions, but opening it is not
         // a decision. Keep the overlay only until the last connection closes.
@@ -489,7 +499,7 @@ impl State {
         Ok(new_grant(origin, "basic"))
     }
 
-    fn save_grant(&mut self, app: &str, mut grant: V) -> Result<()> {
+    pub(super) fn save_grant(&mut self, app: &str, mut grant: V) -> Result<()> {
         if let Some(fields) = grant.as_object_mut() {
             fields.remove("transient");
         }
@@ -509,6 +519,22 @@ impl State {
         let added: Vec<V> = after.difference(&before).map(|k| json!(k)).collect();
         let removed: std::collections::BTreeSet<String> =
             before.difference(&after).map(|k| (*k).to_owned()).collect();
+        let mut grant = grant;
+        if let Some(saved) = grant["confirmedScripts"].as_object_mut() {
+            for key in &removed {
+                saved.remove(key);
+            }
+            if let GrantChange::Dashboard { group } = change {
+                saved.remove(group);
+            }
+        }
+        if let GrantChange::Prompt { participant } = change {
+            if let Some(hash) = review::fingerprint(&self.sessions[participant]) {
+                for key in &added {
+                    grant["confirmedScripts"][key.as_str().unwrap()] = hash.into();
+                }
+            }
+        }
         self.save_grant(app, grant)?;
         let mut reset = Vec::new();
         for (conn, session) in &mut self.sessions {
@@ -827,6 +853,7 @@ impl State {
             if let Some(rules) = next["rules"].as_object_mut() {
                 rules.remove(&gkey);
             }
+            review::clear_broad(&mut next);
             next["localAccess"] = LocalAccess::Global.as_str().into();
             site::stamp(&mut next, &identity, &page_origin);
             if let Some(id_obj) = self

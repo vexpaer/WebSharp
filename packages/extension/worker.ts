@@ -298,7 +298,7 @@ function connectPanel(port: chrome.runtime.Port) {
     const choices = !p.challenge
       ? ["close"]
       : p.challenge.review
-        ? ["keep", "fresh", "reject"]
+        ? ["keep", p.challenge.identity?.mode === "https" ? "trust" : "fresh", "reject"]
         : ["once", "always", "deny"];
     if (Date.now() <= p.expiry && choices.includes(choice)) p.finish(choice);
   });
@@ -361,7 +361,7 @@ chrome.runtime.onConnect.addListener((port) => {
       statusChanged();
     }
   }
-  async function open() {
+  async function open(scriptHash?: string) {
     if (host?.dead) {
       host = undefined;
       sessionId = "";
@@ -377,7 +377,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
     }
     host ??= native();
-    const id = await host.call("session.open", {}, frame);
+    const id = await host.call("session.open", {}, { ...frame, scriptHash });
     statusChanged();
     return id;
   }
@@ -439,7 +439,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       if (m.op === "session.open") {
         recordTabSignal(frame.tabId, frame.origin, "probed");
-        opening ??= open()
+        opening ??= open(m.scriptHash)
           .catch((e) => {
             if (e.message === "SIGNATURE_INVALID" && !warnedInvalidSignature) {
               warnedInvalidSignature = true;

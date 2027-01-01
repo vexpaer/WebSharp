@@ -415,8 +415,8 @@ export function Consent() {
     const warning =
       identity?.mode === "https"
         ? t(
-            "Same website, but this page’s version could not be verified.",
-            "网站来源相同，但无法核实本次加载的内容是否有变。",
+            "Scripts changed or could not be checked. Always trust lets future versions on this origin reuse existing permissions.",
+            "脚本已变化或无法核验。始终信任将允许该来源的未来版本沿用已有权限。",
           )
         : t(
             "This file could not be verified. Its location matches a previous app.",
@@ -444,10 +444,9 @@ export function Consent() {
           <div>
             <b dir="ltr">{displaySite(origin).replace(/^https:\/\//, "")}</b>
             <h1 tabIndex={-1} ref={focusTitle}>
-              {t(
-                "Identity uncertain. Keep permissions?",
-                "身份存疑，沿用原有授权吗？",
-              )}
+              {identity?.mode === "https"
+                ? t("Continue trusting this app?", "是否继续信任此应用？")
+                : t("Identity uncertain. Keep permissions?", "身份存疑，沿用原有授权吗？")}
             </h1>
           </div>
         </div>
@@ -456,11 +455,19 @@ export function Consent() {
         </p>
         <div className="choices">
           <button onClick={() => answer("keep")}>
-            {t("Keep for page", "本页沿用")}
+            {identity?.mode === "https"
+              ? t("Allow once", "本次允许")
+              : t("Keep for page", "本页沿用")}
           </button>
-          <button className="primary" onClick={() => answer("fresh")}>
-            {t("Ask again", "重新询问")}
-          </button>
+          {identity?.mode === "https" ? (
+            <button className="primary" onClick={() => answer("trust")}>
+              {t("Always trust", "始终信任")}
+            </button>
+          ) : (
+            <button className="primary" onClick={() => answer("fresh")}>
+              {t("Ask again", "重新询问")}
+            </button>
+          )}
           <button className="decline" onClick={() => answer("reject")}>
             {t("Deny", "拒绝")}
           </button>

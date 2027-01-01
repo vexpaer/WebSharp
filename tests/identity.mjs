@@ -21,10 +21,10 @@ function cli(...args) {
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
-async function open(origin, credentials) {
+async function open(origin, credentials, scriptHash) {
   const h = await rt.host(credentials);
   const sessionId = ok(
-    await h.call("session.open", {}, { origin, doc: uuid() }),
+    await h.call("session.open", {}, { origin, doc: uuid(), scriptHash }),
   );
   const invoke = (op, params = {}, extra = {}) =>
     h.call(op, params, { sessionId, ...extra });
@@ -181,6 +181,30 @@ try {
   console.log(
     "PASS dashboard grant review for live and new pages, scoped updates, local identity, fresh and refused peers",
   );
+
+  const web = "https://updates.test";
+  const version = (hash) => open(web, undefined, hash);
+  const hash = "1".repeat(64);
+  const next = "2".repeat(64);
+  await (await version(hash)).allow();
+  ok(await (await version(hash)).inspect());
+  for (const hint of [undefined, "invalid", next]) {
+    const changed = await version(hint);
+    const check = (await changed.inspect()).error;
+    assert.equal(check.code, review);
+    ok(await changed.choice("keep", check.revision));
+    ok(await changed.inspect());
+  }
+  const changed = await version(next);
+  const staleReview = (await changed.inspect()).error;
+  assert.equal(staleReview.code, review);
+  ok(await changed.choice("trust", staleReview.revision));
+  ok(await (await version()).inspect());
+  assert.equal((await (await open(web + ":8443", undefined, next)).inspect()).error.code,
+    "PERMISSION_REQUIRED");
+  await policy(web, "system", "ask");
+  assert.equal((await (await version(hash)).inspect()).error.code, "PERMISSION_REQUIRED");
+  console.log("PASS script hint, one-time review, origin trust, port isolation and revocation");
 
   const site = "https://sample.test";
   const peer = await open(site);
